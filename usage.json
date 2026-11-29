@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-28T11:53:55Z",
+ "updated": "2026-11-29T12:02:38Z",
  "github": {
   "repo": "chenchenzi/citationtone_hub",
   "stars": 4,
@@ -198,6 +198,11 @@
    },
    {
     "date": "2026-11-28",
+    "views": 33,
+    "downloads": 2
+   },
+   {
+    "date": "2026-11-29",
     "views": 33,
     "downloads": 2
    }
