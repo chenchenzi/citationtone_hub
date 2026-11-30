@@ -107,9 +107,10 @@
 #'
 #' @param data A long-format data frame with one row per f0 sample.
 #' @param f0,time,token,tone,speaker,item Column names. Tone levels follow
-#'   a factor's own levels, or else [sort_tones()] with `natural = FALSE`,
-#'   which puts traditional Chinese tone names in their traditional order;
-#'   the first level is the reference.
+#'   a factor's own levels, or else [sort_tones()]: traditional Chinese tone
+#'   names in their traditional order, then the other labels in natural
+#'   order (`T2` before `T10`, `35` before `214`, whether the codes are
+#'   numbers or text). The first level is the reference.
 #' @param duration Optional column name with a per-sample duration
 #'   covariate. Use `NULL` to omit the duration smooth.
 #' @param k Basis dimension for the time smooth. Default `10`.
@@ -663,19 +664,33 @@ grouped_acf <- function(res, tok, rho = NULL, max_lag = 40, starts = NULL) {
 
 # Back-map the internal dotted term names (.time_norm, .tone_ord, .speaker, ...)
 # used inside the fitted model onto the user's original column names, so
-# diagnostic tables read in the same vocabulary as the rest of the app. Order
-# matters: the compound tokens (.tone_ord, .speaker_tone) must be substituted
-# before their prefixes (.tone, .speaker). Internal helper for diagnose_gamm().
+# diagnostic tables read in the same vocabulary as the rest of the app.
+# One pass: each internal name is found once and swapped for its column
+# name, and the column names put in are not searched again. So a column
+# named lexical.tone or spk.item stays as it is. A compound name
+# (.tone_ord, .speaker_tone) is tried before its prefix (.tone, .speaker),
+# and a name counts only where a term starts it: at the start, or after
+# "(", ",", ":" or a space. Internal helper for diagnose_gamm(); the GAMM
+# tab has the same rename for its summary tables.
 backmap_gamm_terms <- function(x, col_names) {
-  x <- gsub("\\.time_norm",    col_names$time,                                x)
-  x <- gsub("\\.tone_ord",     paste0(col_names$tone, ".ord"),                x)
-  x <- gsub("\\.tone",         col_names$tone,                                x)
-  x <- gsub("\\.speaker_tone", paste0(col_names$speaker, ".", col_names$tone), x)
-  x <- gsub("\\.speaker",      col_names$speaker,                             x)
-  x <- gsub("\\.item",         col_names$item,                                x)
-  if (!is.null(col_names$duration)) {
-    x <- gsub("\\.duration", col_names$duration, x)
-  }
+  tone    <- col_names$tone
+  speaker <- col_names$speaker
+  map <- c(time_norm    = col_names$time,
+           tone_ord     = if (!is.null(tone)) paste0(tone, ".ord"),
+           speaker_tone = if (!is.null(speaker) && !is.null(tone)) paste0(speaker, ".", tone),
+           tone         = tone,
+           speaker      = speaker,
+           item         = col_names$item,
+           duration     = col_names$duration)
+  x <- as.character(x)
+  ok <- !is.na(x)
+  if (!length(map) || !any(ok)) return(x)
+  pat <- paste0("(?<=^|[:(, ])\\.(", paste(names(map), collapse = "|"), ")")
+  y <- x[ok]
+  m <- gregexpr(pat, y, perl = TRUE)
+  regmatches(y, m) <- lapply(regmatches(y, m), function(hit)
+    unname(map[substring(hit, 2L)]))
+  x[ok] <- y
   x
 }
 

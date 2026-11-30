@@ -677,3 +677,82 @@ test_that("Model and GCA: a 0-1 column whose f0 misses 0 or 1 gets the notice, a
     })
   }
 })
+
+test_that("GCA tables name the tone column, not the fit's .tone, in terms and contrasts", {
+  skip_if_not_installed("lme4")
+  skip_if_not_installed("emmeans")
+  env <- mg_env()
+  d <- mg_data()
+  # Integer tones (emmeans writes .tone1 - .tone2 for levels that look like
+  # numbers), character tones, and a column name with regex characters and
+  # a backslash, which must go in as it is
+  odd <- "tone.cat(1)+\\1"
+  cases <- list(
+    list(tone = c(T1 = 1L, T2 = 2L), name = "tone", lv = c("1", "2")),
+    list(tone = c(T1 = "T1", T2 = "T2"), name = "tone", lv = c("T1", "T2")),
+    list(tone = c(T1 = 1L, T2 = 2L), name = odd, lv = c("1", "2")))
+  for (cs in cases) {
+    dd <- d
+    dd$tone <- NULL
+    dd[[cs$name]] <- unname(cs$tone[d$tone])
+    info <- paste(cs$name, class(cs$tone))
+    # Contrasts of integer tones carry the column name, as the terms do;
+    # character tones read T1 - T2
+    pre <- if (is.integer(cs$tone)) cs$name else ""
+    shiny::testServer(mg_gca(env, dd), {
+      mg_set_gca(session)
+      session$setInputs(gca_tone_var = cs$name)
+      suppressWarnings(suppressMessages(session$setInputs(gca_button = 1)))
+      t2 <- paste0(cs$name, cs$lv[2])
+      expect_identical(gca_fixef_table()$Term,
+                       c("(Intercept)", "ot1", "ot2", t2, paste0("ot", 1:2, ":", t2)), info = info)
+      pw <- gca_pairwise()
+      expect_identical(names(pw), c("Intercept", "ot1", "ot2"))
+      for (nm in names(pw))
+        expect_identical(as.character(pw[[nm]]$contrast),
+                         paste0(pre, cs$lv[1], " - ", pre, cs$lv[2]), info = paste(info, nm))
+      # The summary box with the comparisons shown: no internal name at all
+      session$setInputs(gca_show_pairwise = 1)
+      html <- mg_html(output$gca_summary)
+      expect_match(html, paste0(">ot1:", t2, "<"), fixed = TRUE, info = info)
+      expect_match(html, paste0(">", pre, cs$lv[1], " - ", pre, cs$lv[2], "<"), fixed = TRUE,
+                   info = info)
+      expect_no_match(html, "\\.(tone|speaker|item|f0)\\b", perl = TRUE, info = info)
+    })
+  }
+})
+
+test_that("a GCA fitting error names the user's columns, not the fit's own", {
+  skip_if_not_installed("lme4")
+  env <- mg_env()
+  d <- mg_data()
+  d$row_id <- seq_len(nrow(d))   # one row per level: lme4 refuses it as a grouping factor
+  toasts <- character(0)
+  srv <- mg_bind(env, "gca_ui", dataset = shiny::reactiveVal(d),
+                 normalised_data = shiny::reactiveVal(NULL), gca_pred_data = NULL,
+                 curated_data = NULL, cluster_data = NULL, curated_norm_data = NULL,
+                 start_cols = NULL, data_version = NULL, start_settings = NULL,
+                 showNotification = function(ui, ...) {
+                   toasts <<- c(toasts, paste(as.character(ui), collapse = " "))
+                   invisible(NULL)
+                 },
+                 removeNotification = function(id, ...) invisible(NULL))
+  shiny::testServer(srv, {
+    mg_set_gca(session)
+    session$setInputs(gca_item_var = "row_id", gca_ri_item = TRUE)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 1)))
+    expect_null(gca_model())
+    err <- grep("Model fitting error", toasts, value = TRUE)
+    expect_length(err, 1)
+    expect_match(err, "(problems: row_id)", fixed = TRUE)
+    expect_no_match(err, ".item", fixed = TRUE)
+
+    # The renaming itself: one pass, at the start and after ":", "(", a
+    # space or a comma, with each name put in as it is
+    cols <- c(.tone = ".item", .speaker = "spk\\1", .item = "w$", .f0 = "f0")
+    expect_identical(gca_user_names(c(".toneT2", "ot1:.toneT2", "(.tone1) - (.tone2)",
+                                      "problems: .speaker, .item", "x.tone", ".f0"), cols),
+                     c(".itemT2", "ot1:.itemT2", "(.item1) - (.item2)",
+                       "problems: spk\\1, w$", "x.tone", "f0"))
+  })
+})

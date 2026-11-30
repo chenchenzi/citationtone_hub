@@ -777,19 +777,21 @@ screened_f0_note <- function(data, f0_col, start_cols) {
 # ---------------------------------------------------------------------------
 # tone_factor_code(): the "Show R code" line that makes tone column `var` a
 # factor (ordered = TRUE: an ordered factor, named `to`) with the levels the
-# app uses. as.factor() sorts by locale, which puts Chinese tone names out of
-# order, so when shinytone::sort_tones() gives another order for `x` (the
-# column as the app has it), the line uses sort_tones() too.
+# app uses, those of shinytone::sort_tones() (the fits' tone_factor()).
+# as.factor() sorts text by locale, which puts Chinese tone names out of
+# order and T10 before T2, so when sort_tones() gives another order for `x`
+# (the column as the app has it), the line uses sort_tones() too. Integer
+# codes are in numeric order either way, so they keep as.factor().
 # ---------------------------------------------------------------------------
 tone_needs_levels <- function(x) {
   !is.null(x) && !is.factor(x) &&
-    !identical(sort_tones(x, natural = FALSE), levels(factor(x)))
+    !identical(sort_tones(x), levels(factor(x)))
 }
 tone_factor_code <- function(var, x = NULL, ordered = FALSE, to = var) {
   fun <- if (ordered) "ordered" else "factor"
   if (tone_needs_levels(x))
     paste0("dat$", to, " <- ", fun, "(dat$", var,
-           ", levels = shinytone::sort_tones(dat$", var, ", natural = FALSE))")
+           ", levels = shinytone::sort_tones(dat$", var, "))")
   else paste0("dat$", to, " <- as.", fun, "(dat$", var, ")")
 }
 
@@ -809,7 +811,8 @@ role_var <- function(d, role, vars, patterns, fallback_idx = 1) {
 # curated_key(): a fingerprint of the curated data that curated + normalised
 # data depends on: which tokens are kept, their tone labels, speakers and Hz
 # values (`cols`). Columns added by a later Normalise run on the base data do
-# not change it. Character values, so the "convert to factor" option does not.
+# not change it. Character values, so a factor column and a character column
+# with the same labels give the same key.
 # ---------------------------------------------------------------------------
 curated_key <- function(d, cols) {
   cols <- intersect(cols, names(d))

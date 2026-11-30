@@ -289,8 +289,7 @@ test_that("Visualise's R code starts with the Start page's steps", {
     got <- new.env()
     shiny::testServer(srv, {
       session$setInputs(dataset_name = sub("\\.csv$", "", f), x_var = "time", y_var = "f0",
-                        tone_var = "tone", speaker_var = "speaker",
-                        convert_tone_to_factor = FALSE, plot_facet = "none",
+                        tone_var = "tone", speaker_var = "speaker", plot_facet = "none",
                         plot_button = 1, show_code_button = 1)
       got$code <- cvnc_code(output$r_code_output)
     })
@@ -311,14 +310,17 @@ test_that("Visualise's R code starts with the Start page's steps", {
   at_read <- grep("read_csv_utf8", code, fixed = TRUE)
   at_drop <- grep('dat <- shinytone::drop_rows_without_f0(dat, token = "token", time = "time", f0 = "f0")',
                   code, fixed = TRUE)
+  at_conv <- grep("# Convert tone category to factor", code, fixed = TRUE)
   at_plot <- grep("# Create the plot", code, fixed = TRUE)
   expect_length(at_drop, 1)
-  expect_true(at_read < at_drop && at_drop < at_plot)
+  expect_length(at_conv, 1)
+  expect_true(at_read < at_drop && at_drop < at_conv && at_conv < at_plot)
   expect_true(any(grepl("# shinytone::screen_f0_rows(dat", code, fixed = TRUE)))
 
-  # The data part of the code gives the rows the plot was drawn from
+  # The read part of the code gives the rows the tabs read, and with tone
+  # made a factor, the rows the plot was drawn from
   run <- new.env()
-  eval(parse(text = code[3:(at_plot - 1)]), run)
+  eval(parse(text = code[3:(at_conv - 1)]), run)
   strip <- function(x) {
     x <- as.data.frame(x)
     attributes(x)[setdiff(names(attributes(x)), c("names", "row.names", "class"))] <- NULL
@@ -326,6 +328,9 @@ test_that("Visualise's R code starts with the Start page's steps", {
     x
   }
   expect_identical(nrow(run$dat), nrow(ds))
+  expect_equal(strip(run$dat), strip(ds))
+  eval(parse(text = code[at_conv:(at_plot - 1)]), run)
+  ds$tone <- factor(ds$tone)
   expect_equal(strip(run$dat), strip(ds))
 })
 
@@ -375,15 +380,16 @@ test_that("in the app's server the three tabs follow the Start page and clear on
     session$setInputs(screen_remove = TRUE)
     expect_identical(data_version(), 2L)
     session$setInputs(dataset_name = sub("\\.csv$", "", f), x_var = "time", y_var = "f0_corrected",
-                      tone_var = "tone", speaker_var = "speaker", convert_tone_to_factor = FALSE,
-                      plot_facet = "none", plot_button = 1, show_code_button = 1)
+                      tone_var = "tone", speaker_var = "speaker", plot_facet = "none",
+                      plot_button = 1, show_code_button = 1)
     code <- cvnc_code(output$r_code_output)
     expect_match(code[4], "stopifnot(utils::packageVersion(", fixed = TRUE)
     expect_true(any(code == paste0('dat <- shinytone::drop_rows_without_f0(dat, token = "token", ',
                                    'time = "time", f0 = "f0_corrected")')))
-    # Run up to the plot, it gives the rows the tabs read
+    # Run up to the tone factor, it gives the rows the tabs read
     run <- new.env()
-    eval(parse(text = code[3:(grep("# Create the plot", code, fixed = TRUE) - 1)]), run)
+    eval(parse(text = code[3:(grep("# Convert tone category to factor", code, fixed = TRUE) - 1)]),
+         run)
     strip <- function(x) {
       x <- as.data.frame(x)
       attributes(x)[setdiff(names(attributes(x)), c("names", "row.names", "class"))] <- NULL

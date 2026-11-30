@@ -293,6 +293,10 @@ start_code_ok <- function(s, f, settings, data) {
   expect_identical(run$dat, data)
   invisible(code)
 }
+# The R code without the file's path. A temporary path has random letters
+# and digits (/var/folders/..., Rtmp..., file...), so a check that a token
+# name such as z0 or p10 is not in the code must not look at the path.
+start_code_sans_path <- function(code, f) gsub(f, "", code, fixed = TRUE)
 # The Data screening boxes of an equal-point file: removal as in a frame
 # file (shown while rows without f0 are left), the drop when a token is
 # flagged, and never the short runs, as a gap there flags its token.
@@ -381,7 +385,7 @@ test_that("an equal-point file: removal as for frames, and the flagged tokens li
     expect_true(any(code == "# Remove the 16 rows without f0 and add voiced_run"))
     expect_false(any(grepl("leaving", code, fixed = TRUE)))
     expect_true(any(code == 'dat <- shinytone::drop_rows_without_f0(dat, token = "token", time = "time", f0 = "f0")'))
-    expect_false(any(grepl("p0", code, fixed = TRUE)))
+    expect_false(any(grepl("p0", start_code_sans_path(code, f), fixed = TRUE)))
     expect_false(any(grepl("points", code, fixed = TRUE)))
     at <- function(x) which(grepl(x, code, fixed = TRUE))[1]
     expect_true(at("flag_f0_tokens(") < at("drop_rows_without_f0("))
@@ -730,7 +734,7 @@ test_that("equal points: the wording at n = 1, and a token with no f0 as for fra
     expect_true(any(code == '# Flag 7 tokens in a screen_flag column ("" for the other tokens)'))
     expect_true(any(code == "# Remove the 22 rows without f0 and add voiced_run"))
     expect_false(any(grepl("flagged too", code, fixed = TRUE)))
-    expect_false(any(grepl("p10", code, fixed = TRUE)))
+    expect_false(any(grepl("p10", start_code_sans_path(code, f), fixed = TRUE)))
 
     # Removal unticked: the same 7 tokens, and the box's label stays
     dv <- data_version()
@@ -833,7 +837,7 @@ test_that("equal points: many flagged tokens, at most 5 a line", {
     expect_identical(start_toast_text(s$rec, "f0a_f0_screen"),
                      "63 of 550 rows have no f0 and are removed. 44 tokens are flagged. See the Start page.")
     code <- start_code_ok(s, f, start_settings(), dataset())
-    expect_false(any(grepl("m0", code, fixed = TRUE)))
+    expect_false(any(grepl("m0", start_code_sans_path(code, f), fixed = TRUE)))
     expect_true(any(code == "# Remove the 63 rows without f0 and add voiced_run"))
     # Removal unticked: the same 44 tokens, on the same three lines
     session$setInputs(screen_remove = FALSE)
@@ -1314,7 +1318,7 @@ test_that("frames: a token with 2 samples and a token with no f0 are flagged, wh
     expect_true(any(code == '# Flag 2 tokens in a screen_flag column ("" for the other tokens)'))
     expect_true(any(code == "# Remove the 24 rows without f0 and add voiced_run"))
     expect_false(any(grepl("flagged too", code, fixed = TRUE)))
-    expect_false(any(grepl("S3_two|S2_b", code)))
+    expect_false(any(grepl("S3_two|S2_b", start_code_sans_path(code, f))))
 
     # Removal unticked: the same two tokens, and the drop box as it was
     dv <- data_version()
@@ -1457,7 +1461,7 @@ test_that("frames: many flagged tokens follow inline, 5 and then the rest counte
     expect_identical(start_toast_text(s$rec, "f0a_f0_screen"),
                      "28 of 66 rows have no f0 and are removed. 9 tokens are flagged. See the Start page.")
     code <- start_code_ok(s, f, start_settings(), dataset())
-    expect_false(any(grepl("f0[0-9]|z0", code)))
+    expect_false(any(grepl("f0[0-9]|z0", start_code_sans_path(code, f))))
     # Removal unticked: the same 9
     session$setInputs(screen_remove = FALSE)
     expect_identical(screen_plan()$flagged$token[1], "z0")
@@ -2855,5 +2859,51 @@ test_that("frames with the same number in every token are points in both cards",
     rep <- start_text(output$f0_screen_report)
     expect_match(rep, "f0 data Pitch-tracker frames, one every 10 ms", fixed = TRUE)
     expect_no_match(rep, "points per token", fixed = TRUE)
+  })
+})
+
+test_that("the Start page has no 'as factors' box, and dataset() keeps text columns as text", {
+  # Neither this box nor Visualise's old tone box is read anywhere in the app
+  app <- system.file("app", package = "shinytone")
+  skip_if(!nzchar(app), "app not found")
+  src <- unlist(lapply(list.files(app, pattern = "\\.R$", recursive = TRUE, full.names = TRUE),
+                       readLines, warn = FALSE))
+  expect_false(any(grepl("convert_to_factor|convert_tone_to_factor", src)))
+
+  f <- start_write_csv(start_padded_fixture())
+  s <- start_server()
+  shiny::testServer(s$server, {
+    ui <- start_html(output$ui_fileUpload)
+    expect_match(ui, 'id="uploadfile"', fixed = TRUE)
+    expect_no_match(ui, "convert_to_factor", fixed = TRUE)
+    expect_no_match(ui, "as factors", fixed = TRUE)
+    session$setInputs(uploadfile = start_upload(f))
+    dat <- dataset()
+    expect_identical(dat, screened())
+    for (cn in c("token", "speaker", "tone")) expect_true(is.character(dat[[cn]]), label = cn)
+    expect_false(any(vapply(dat, is.factor, NA)))
+    # The R code the tabs show reads the same rows, with the same types
+    start_code_ok(s, f, start_settings(), dat)
+  })
+
+  # An integer tone column stays integer
+  d <- start_padded_fixture()
+  d$tone <- unname(c(S1_a = 1L, S1_b = 10L, S2_a = 2L, S2_b = 3L, S2_c = 4L)[d$token])
+  f2 <- start_write_csv(d)
+  s <- start_server()
+  shiny::testServer(s$server, {
+    session$setInputs(uploadfile = start_upload(f2))
+    expect_true(is.integer(dataset()$tone))
+    start_code_ok(s, f2, start_settings(), dataset())
+  })
+})
+
+test_that("the Start guide says tones are treated as categories", {
+  s <- start_server()
+  shiny::testServer(s$server, {
+    txt <- start_text(output$instruction_text)
+    expect_match(txt, paste("tone category: tone label (e.g., T1, T2, ... or 1, 2, ...).",
+                            "Tones are treated as categories, even when they are numbers."),
+                 fixed = TRUE)
   })
 })

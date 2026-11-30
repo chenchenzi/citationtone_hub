@@ -353,6 +353,22 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     gca_pairwise_visible(!gca_pairwise_visible())
   })
 
+  # The fit's own names (fit_gca(): .tone, .speaker, .item, .f0) shown as the
+  # user's columns, in the tables and messages this tab shows. A name counts
+  # at the start of the text and after ":", "(", a space or a comma. So
+  # ot1:.toneT2 reads ot1:toneT2, the contrast emmeans writes .tone1 - .tone2
+  # for tones that look like numbers reads tone1 - tone2, and lme4's
+  # "(problems: .item)" names the item column. One pass, with each column
+  # name put in as it is, so regex characters, a backslash or a dot in it
+  # stay. The model and the R code keep their own names.
+  gca_user_names <- function(x, cols) {
+    x <- as.character(x)
+    m <- gregexpr("(?<=^|[:( ,])\\.(tone|speaker|item|f0)", x, perl = TRUE)
+    regmatches(x, m) <- lapply(regmatches(x, m), function(hit)
+      vapply(hit, function(h) if (h %in% names(cols)) cols[[h]] else h, "", USE.NAMES = FALSE))
+    x
+  }
+
   # --- Core computation ---
   observeEvent(input$gca_button, {
     req(active_data())
@@ -375,6 +391,8 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     # package function fit_gca() (R/gca.R). The Shiny observer only owns
     # the UI-coupled bits: notifications, the display formula, name-cleaning
     # for the fixed-effects table, per-tone estimates, and pairwise tests.
+    user_cols <- c(.tone = input$gca_tone_var, .speaker = input$gca_speaker_var,
+                   .item = input$gca_item_var, .f0 = input$gca_f0_var)
     fit <- tryCatch(
       fit_gca(
         active_data(),
@@ -391,7 +409,7 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
         random_slope_item         = isTRUE(input$gca_rs_item)
       ),
       error = function(e) {
-        showNotification(paste("Model fitting error:", e$message),
+        showNotification(paste("Model fitting error:", gca_user_names(e$message, user_cols)),
                          type = "error", duration = 10)
         NULL
       }
@@ -401,21 +419,18 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     model    <- fit$model
     degree   <- fit$degree
     ot_names <- paste0("ot", seq_len(degree))
-    tone_var <- input$gca_tone_var
-    f0_var   <- input$gca_f0_var
 
     if (!is.null(fit$convergence_warning)) {
-      gca_convergence_warning(fit$convergence_warning)
+      gca_convergence_warning(gca_user_names(fit$convergence_warning, user_cols))
     }
     gca_model(model)
     gca_formula_str(fit$formula_str)
 
-    # Fixed-effects table with internal '.tone'/'.f0' renamed back to the
-    # user's chosen column names for display.
+    # Fixed-effects table with the internal .tone renamed back to the user's
+    # tone column, in main effects and interactions (gca_user_names()).
     fe_summary <- as.data.frame(summary(model)$coefficients)
     fe_summary <- tibble::rownames_to_column(fe_summary, var = "Term")
-    fe_summary$Term <- gsub("^\\.tone", paste0(tone_var, ""), fe_summary$Term)
-    fe_summary$Term <- gsub("^\\.f0$",  f0_var,               fe_summary$Term)
+    fe_summary$Term <- gca_user_names(fe_summary$Term, user_cols)
     gca_fixef_table(fe_summary)
 
     # Per-tone polynomial coefficients (intercept + ot terms for each tone).
@@ -460,17 +475,24 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     gca_obs_data(obs_df)
 
     # Pairwise tone comparisons (intercept-level + per polynomial slope).
+    # emmeans names the levels .tone1, .tone2 when they look like numbers;
+    # the contrasts then read tone1 - tone2, as in the fixed-effects table.
+    pw_frame <- function(pw) {
+      df <- as.data.frame(pw)
+      if ("contrast" %in% names(df)) df$contrast <- gca_user_names(df$contrast, user_cols)
+      df
+    }
     pw_tables <- list()
     pw_tables$Intercept <- tryCatch({
       at_list <- setNames(as.list(rep(0, degree)), ot_names)
       emm <- emmeans::emmeans(model, ~ .tone, at = at_list)
-      as.data.frame(pairs(emm, adjust = "tukey"))
+      pw_frame(pairs(emm, adjust = "tukey"))
     }, error = function(e) NULL)
     for (k in seq_len(degree)) {
       otn <- paste0("ot", k)
       pw_tables[[otn]] <- tryCatch({
         emt <- emmeans::emtrends(model, ~ .tone, var = otn)
-        as.data.frame(pairs(emt, adjust = "tukey"))
+        pw_frame(pairs(emt, adjust = "tukey"))
       }, error = function(e) NULL)
     }
     gca_pairwise(pw_tables)

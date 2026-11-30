@@ -118,6 +118,44 @@ test_that("diagnose_gamm k_check back-maps terms and flags spline smooths", {
   if (nrow(rs_row) > 0) expect_true(all(rs_row$k_flag == "na"))
 })
 
+test_that("backmap_gamm_terms renames once, so dotted column names stay whole", {
+  # Each user name holds another internal name (.item, .tone, .speaker). A
+  # rename that searched its own output again gave lexicallexical.tone.ord.
+  cn <- list(time = "t.item", tone = "lexical.tone", speaker = "spk.speaker",
+             item = "word.item", duration = "dur.tone")
+  x <- c("s(.time_norm)", "s(.time_norm):.tone_ordT2", "s(.time_norm):.toneT1",
+         "s(.time_norm,.speaker)", "s(.time_norm,.speaker_tone)", "s(.speaker)",
+         "s(.item)", "s(.duration)", "te(.time_norm,.duration)", ".tone_ordT2",
+         ".toneT2", "(Intercept)", "para", "s(.time_norm,.speaker):.tone_ordT2", NA)
+  expect_identical(backmap_gamm_terms(x, cn), c(
+    "s(t.item)", "s(t.item):lexical.tone.ordT2", "s(t.item):lexical.toneT1",
+    "s(t.item,spk.speaker)", "s(t.item,spk.speaker.lexical.tone)", "s(spk.speaker)",
+    "s(word.item)", "s(dur.tone)", "te(t.item,dur.tone)", "lexical.tone.ordT2",
+    "lexical.toneT2", "(Intercept)", "para", "s(t.item,spk.speaker):lexical.tone.ordT2", NA))
+  # Plain names read as before. With no duration column, .duration stays.
+  plain <- list(time = "time", tone = "tone", speaker = "speaker", item = "item")
+  expect_identical(backmap_gamm_terms(c("s(.time_norm):.tone_ordT2", "s(.speaker)", "s(.duration)"),
+                                      plain),
+                   c("s(time):tone.ordT2", "s(speaker)", "s(.duration)"))
+  expect_identical(backmap_gamm_terms(character(0), plain), character(0))
+})
+
+test_that("diagnose_gamm names dotted tone and speaker columns once", {
+  df <- make_gamm_data()
+  names(df)[names(df) == "tone"]    <- "lexical.tone"
+  names(df)[names(df) == "speaker"] <- "spk.speaker"
+  fit <- suppressMessages(suppressWarnings(
+    fit_gamm(df, tone = "lexical.tone", speaker = "spk.speaker", k = 5,
+             smooth_type = "difference", random_smooth = "speaker_tone")
+  ))
+  diag <- suppressWarnings(diagnose_gamm(fit))
+  expect_identical(diag$k_check$Smooth,
+                   c("s(time)", "s(time):lexical.tone.ordT2", "s(time):lexical.tone.ordT3",
+                     "s(time,spk.speaker.lexical.tone)", "s(item)"))
+  if (!is.null(diag$concurvity))
+    expect_identical(names(diag$concurvity)[-1], c("para", diag$k_check$Smooth))
+})
+
 test_that("diagnose_gamm carries AR1 information through", {
   df <- make_gamm_data()
   fit <- suppressMessages(suppressWarnings(

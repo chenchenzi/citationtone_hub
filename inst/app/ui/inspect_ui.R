@@ -564,6 +564,10 @@ inspect_ui <- function(input, output, session, dataset, inspect_result = reactiv
           .groups = "drop"
         ) %>%
         filter(flagged > 0)
+      # Tones in the order of the other tabs (sort_tones()), not the order
+      # group_by() gives text labels (T10 before T2).
+      tone_summary <- tone_summary[order(match(as.character(tone_summary$tone),
+                                               sort_tones(token_tone))), , drop = FALSE]
 
       tone_items <- lapply(seq_len(nrow(tone_summary)), function(i) {
         row <- tone_summary[i, ]

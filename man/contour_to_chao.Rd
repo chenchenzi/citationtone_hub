@@ -37,7 +37,11 @@ contours themselves.}
 \value{
 A data frame with one row per tone, containing:
 \itemize{
-\item \code{tone}: tone label.
+\item \code{tone}: tone label. The rows are in the order of the levels of a
+factor tone column, or else in the order the tones first appear in
+\code{contour_data}, which for \code{\link[=compute_mean_contour]{compute_mean_contour()}}, \code{\link[=predict_gca]{predict_gca()}}
+and \code{\link[=predict_gamm]{predict_gamm()}} is the order of \code{\link[=sort_tones]{sort_tones()}} (or of a factor's
+levels).
 \item \code{n_digits}, \code{n_digits_int}: number of digits (\code{2} or \code{3}) in the
 reference-line and interval-based numerals.
 \item \code{refline}: reference-line method numeral, e.g. \code{"55"}.

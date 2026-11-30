@@ -65,9 +65,10 @@
 #'    convention used by [predict_gca()] and [predict_gamm()] so the
 #'    same downstream tools can consume either model predictions or
 #'    raw mean contours). Tones are in the order of the levels of a factor
-#'    `tone` column. Otherwise traditional Chinese tone names come first, in
-#'    their traditional order (see [sort_tones()]), and other labels follow
-#'    in alphabetical (C-locale) order.
+#'    `tone` column. Otherwise they are in the order [sort_tones()] gives,
+#'    as in [fit_gca()] and [fit_gamm()]: traditional Chinese tone names
+#'    first, in their traditional order, then the other labels in natural
+#'    order (`T2` before `T10`, `35` before `214`).
 #'
 #' @param data A long-format data frame with one row per f0 sample.
 #' @param token,f0,time,tone Column names.
@@ -196,16 +197,14 @@ compute_mean_contour <- function(data,
 
   # Mean across each tone's tokens at every time point; points no token
   # covers are dropped. Tones in the order of a factor's levels; otherwise
-  # traditional Chinese tone names first, in their traditional order (see
-  # sort_tones()), then the rest in C-locale order, as dplyr::arrange() gives.
-  # The radix sort stops on non-ASCII labels in the native encoding, such as
-  # Chinese tone names read by read.csv(), so it orders their UTF-8 form; the
-  # labels themselves are kept.
+  # in sort_tones() order, as the model fits (tone_factor()) and the app's
+  # legends have them: traditional Chinese tone names first, then the rest
+  # in natural order, so integer codes 1..12 and the same codes read as
+  # text are both in the order 1, 2, ..., 12.
   tone_lv <- unique(tok_tone)
   tone_lv <- if (is.factor(data[[tone]]))
                union(intersect(levels(data[[tone]]), tone_lv), tone_lv)
-             else tone_lv[order(zh_tone_rank(tone_lv), enc2utf8(tone_lv),
-                                method = "radix")]
+             else sort_tones(tone_lv)
   out <- do.call(rbind, lapply(tone_lv, function(tv) {
     data.frame(tone = tv, time = grid,
                f0_predicted = rowMeans(vals[, tok_tone == tv, drop = FALSE],
@@ -471,7 +470,11 @@ chao_to_letters <- function(x) {
 #'   contours themselves.
 #'
 #' @return A data frame with one row per tone, containing:
-#' * `tone`: tone label.
+#' * `tone`: tone label. The rows are in the order of the levels of a
+#'   factor tone column, or else in the order the tones first appear in
+#'   `contour_data`, which for [compute_mean_contour()], [predict_gca()]
+#'   and [predict_gamm()] is the order of [sort_tones()] (or of a factor's
+#'   levels).
 #' * `n_digits`, `n_digits_int`: number of digits (`2` or `3`) in the
 #'   reference-line and interval-based numerals.
 #' * `refline`: reference-line method numeral, e.g. `"55"`.
@@ -584,7 +587,12 @@ contour_to_chao <- function(contour_data,
   # Rows with no tone, time or f0 lie on no contour, so they set neither the
   # f0 range nor the time range. Time must then run from 0 at the onset to 1
   # at the offset, since the numerals are read at fixed points of that axis.
+  # Tones in the order of a factor's levels, else as they first appear
+  # (compute_mean_contour() and the predictions come in sort_tones() order).
   tone_levels <- unique(cd$tone[!is.na(cd$tone)])   # before rows are dropped
+  if (is.factor(contour_data[[tone_col]]))
+    tone_levels <- union(intersect(levels(contour_data[[tone_col]]), tone_levels),
+                         tone_levels)
   cd <- cd[!is.na(cd$tone) & !is.na(cd$time) & is.finite(cd$f0_predicted), ,
            drop = FALSE]
   if (nrow(cd) == 0) {

@@ -38,9 +38,15 @@ label is ignored when matching. Anything else, such as the neutral tone
 qingsheng or tone numbers written in Chinese, sorts with the other labels.
 
 Natural order compares runs of digits as numbers, ignoring case, so
-\code{T2} comes before \code{T10}. With \code{natural = FALSE} the other labels are in
-the order \code{\link[=factor]{factor()}} gives them: alphabetical in the current locale, or
-numeric for a numeric \code{x}.
+\code{T2} comes before \code{T10} and \code{"2"} before \code{"10"}. Labels that are all
+numbers, such as \code{1}, \code{2}, \code{10} or \code{-1}, \code{0.5}, are in numeric order,
+whether \code{x} holds numbers or text, so a tone column of number codes keeps
+its order when it is read as text. With \code{natural = FALSE} the other
+labels are in the order \code{\link[=factor]{factor()}} gives them: alphabetical in the
+current locale, or numeric for a numeric \code{x}.
+
+\code{\link[=fit_gca]{fit_gca()}}, \code{\link[=fit_gamm]{fit_gamm()}} and \code{\link[=compute_mean_contour]{compute_mean_contour()}} use the default
+order, and so do the app's plots, tables and menus.
 }
 \examples{
 sort_tones(c("T10", "T2", "T1"))

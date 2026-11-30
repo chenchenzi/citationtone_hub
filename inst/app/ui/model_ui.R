@@ -346,6 +346,10 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
         across(all_of(coef_cols), ~ round(mean(.x, na.rm = TRUE), 3)),
         .groups = "drop"
       )
+    # Tones in the order of the plot and the other tabs (sort_tones()), not
+    # the order group_by() gives text labels (T10 before T2).
+    tone_summary <- tone_summary[order(match(as.character(tone_summary[[tone_var]]),
+                                             sort_tones(result[[tone_var]]))), , drop = FALSE]
 
     # Build HTML table
     th_style <- "padding: 4px 10px; border-bottom: 2px solid #ddd; text-align: center;"
@@ -463,7 +467,10 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
     if (!is.na(z_var)) plot_df <- plot_df[!is.na(plot_df[[z_var]]), , drop = FALSE]
     if (nrow(plot_df) == 0) return(NULL)
 
-    plot_df$.tone    <- as.factor(plot_df[[tone_var]])
+    # Legend in the order of the other tabs (sort_tones()); a factor keeps
+    # its levels. The R code below does the same (tone_aes there).
+    plot_df$.tone    <- if (is.factor(plot_df[[tone_var]])) plot_df[[tone_var]]
+                        else factor(plot_df[[tone_var]], levels = sort_tones(plot_df[[tone_var]]))
     plot_df$.token   <- as.character(plot_df[[token_var]])
     plot_df$.speaker <- as.character(plot_df[[speaker_var]])
 
@@ -575,6 +582,13 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
     coef_gloss <- c(c0 = "mean level", c1 = "slope",
                     c2 = "curvature", c3 = "asymmetry")
     axis_lab <- function(v) paste0(v, " (", coef_gloss[[v]], ")")
+    # The scatter's legend order (sort_tones()). factor() alone sorts text
+    # by locale, so the code spells out the levels when that order differs.
+    res_now  <- model_result()
+    tone_aes <- if (!is.null(res_now) && tone_var %in% names(res_now) &&
+                    tone_needs_levels(res_now[[tone_var]]))
+                  paste0('factor(', tone_var, ', levels = shinytone::sort_tones(', tone_var, '))')
+                else paste0('factor(', tone_var, ')')
 
     plot_section <- if (is.na(plot_z)) {
       paste0(
@@ -582,7 +596,7 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
         '# coloured by tone\n',
         'library(ggplot2)\n',
         'ggplot(results, aes(x = ', plot_x, ', y = ', plot_y, ',\n',
-        '                    colour = factor(', tone_var, '))) +\n',
+        '                    colour = ', tone_aes, ')) +\n',
         '  geom_point(alpha = 0.8, size = 2) +\n',
         '  labs(x = "', axis_lab(plot_x), '",\n',
         '       y = "', axis_lab(plot_y), '",\n',
@@ -596,7 +610,7 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
         'library(plotly)\n',
         'plot_ly(results,\n',
         '        x = ~', plot_x, ', y = ~', plot_y, ', z = ~', plot_z, ',\n',
-        '        color = ~factor(', tone_var, '),\n',
+        '        color = ~', tone_aes, ',\n',
         '        type = "scatter3d", mode = "markers",\n',
         '        marker = list(size = 4, opacity = 0.8)) |>\n',
         '  layout(scene = list(\n',

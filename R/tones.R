@@ -28,9 +28,15 @@
 #' qingsheng or tone numbers written in Chinese, sorts with the other labels.
 #'
 #' Natural order compares runs of digits as numbers, ignoring case, so
-#' `T2` comes before `T10`. With `natural = FALSE` the other labels are in
-#' the order [factor()] gives them: alphabetical in the current locale, or
-#' numeric for a numeric `x`.
+#' `T2` comes before `T10` and `"2"` before `"10"`. Labels that are all
+#' numbers, such as `1`, `2`, `10` or `-1`, `0.5`, are in numeric order,
+#' whether `x` holds numbers or text, so a tone column of number codes keeps
+#' its order when it is read as text. With `natural = FALSE` the other
+#' labels are in the order [factor()] gives them: alphabetical in the
+#' current locale, or numeric for a numeric `x`.
+#'
+#' [fit_gca()], [fit_gamm()] and [compute_mean_contour()] use the default
+#' order, and so do the app's plots, tables and menus.
 #'
 #' @param x A vector of tone labels. A factor's levels are returned as they
 #'   are, so a factor sets its own order.
@@ -61,7 +67,12 @@ sort_tones <- function(x, natural = TRUE) {
     m <- gregexpr("[0-9]+", key)
     regmatches(key, m) <- lapply(regmatches(key, m), function(d)
       formatC(as.numeric(d), width = 12, format = "d", flag = "0"))
-    u[order(key)]
+    # Labels that are all numbers go by value, so "-2" comes before "-1"
+    # and "1.25" before "1.3", as for a numeric column.
+    num <- if (is.numeric(x)) suppressWarnings(as.numeric(u))
+           else if (length(u) && all(grepl(number_label_re, trimws(u))))
+             as.numeric(u)
+    u[if (is.null(num)) order(key) else order(num, key)]
   } else {
     levels(factor(x))
   }
@@ -98,8 +109,12 @@ zh_tone_rank <- function(x) {
   zh_tone_table$rank[match(trimws(enc2utf8(as.character(x))), zh_tone_table$name)]
 }
 
-# A factor of tone labels in display order (sort_tones() with factor()'s
-# order for other labels), for model fits. A factor is returned unchanged.
+# A plain number written as text: "12", "-1", "0.5", "1e3".
+number_label_re <- "^[+-]?([0-9]+([.][0-9]*)?|[.][0-9]+)([eE][+-]?[0-9]+)?$"
+
+# A factor of tone labels in display order (sort_tones()), for model fits,
+# so a fit's levels and reference tone match the app's legends and tables.
+# A factor is returned unchanged.
 tone_factor <- function(x) {
-  if (is.factor(x)) x else factor(x, levels = sort_tones(x, natural = FALSE))
+  if (is.factor(x)) x else factor(x, levels = sort_tones(x))
 }

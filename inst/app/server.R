@@ -193,8 +193,8 @@ server <- function(input, output, session) {
   #    post_screen() is the screen of fixed(), whose counts the removal
   #    reads (its default reads the upload's screen, screen_box()).
   # 4. screened(): the rows without f0 removed and voiced_run added, when
-  #    ticked. dataset() is screened() with the "as factors" option, and is
-  #    what every F0 Analysis tab reads.
+  #    ticked. dataset() is screened() as it is, and is what every F0
+  #    Analysis tab reads.
   # None of this goes into raw_dataset(): the Start pickers are built from its
   # column names, so it must not depend on them.
   prepared <- reactive({
@@ -498,15 +498,11 @@ server <- function(input, output, session) {
     d
   })
 
-  # The dataset every F0 Analysis tab reads.
-  dataset <- reactive({
-    d <- screened()
-    if (is.null(d)) return(NULL)
-    if (isTRUE(input$convert_to_factor)) {
-      d[] <- lapply(d, function(x) if (is.character(x)) as.factor(x) else x)
-    }
-    d
-  })
+  # The dataset every F0 Analysis tab reads: screened() as it is. Text
+  # columns stay text. The fits make tone, speaker and item factors
+  # themselves (fit_gca(), fit_gamm()), and the other tabs use tone only to
+  # group the rows, so no column is turned into a factor here.
+  dataset <- reactive(screened())
 
   # The Start-page settings, for the R code the tabs show (read_data_code()
   # in global.R). The tabs pass it on as it is.
@@ -684,10 +680,9 @@ server <- function(input, output, session) {
   # than a new upload: the screen's boxes or columns, "Exclude discarded
   # tokens", metadata or duration columns. The tabs clear their own results
   # when it changes, as they do on an upload. A change is a new fingerprint
-  # of screened() within the same upload (the "as factors" option changes
-  # only the column types, so it does not count), so a change that leaves
-  # the rows as they were (say, another f0 column while removal is
-  # unticked) clears nothing.
+  # of screened() (dataset() is screened() as it is) within the same
+  # upload, so a change that leaves the rows as they were (say, another f0
+  # column while removal is unticked) clears nothing.
   data_version <- reactiveVal(0L)
   dv_track <- new.env()
   dv_track$upload <- NULL

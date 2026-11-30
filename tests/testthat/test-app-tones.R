@@ -1,16 +1,19 @@
-# Tone order in the app's plots and R code: Chinese tone names in traditional
-# order (sort_tones()), Latin labels as before. Chinese characters as \u
-# escapes, so the tests read the same in any locale.
+# Tone order in the app's plots, tables, menus and R code: one order
+# everywhere, that of sort_tones(): Chinese tone names in traditional order,
+# then natural order (T2 before T10, 35 before 214), whether number codes
+# are numbers or text. Chinese characters as \u escapes, so the tests read
+# the same in any locale.
 
 mandarin <- c("\u9634\u5e73", "\u9633\u5e73", "\u4e0a\u58f0", "\u53bb\u58f0")
 
-# global.R's definitions and the given modules, with shiny's and ggplot2's
-# exports in reach, as in the running app. No CJK font lookup.
-app_env <- function(modules = character(0)) {
+# global.R's definitions and the given modules, with the exports of shiny,
+# ggplot2 (and `pkgs`) in reach, as in the running app. No CJK font lookup.
+app_env <- function(modules = character(0), pkgs = c("shiny", "ggplot2")) {
   app <- system.file("app", package = "shinytone")
   skip_if(!nzchar(app), "app not found")
+  pkg_names <- pkgs
   pkgs <- new.env(parent = globalenv())
-  for (p in c("shiny", "ggplot2"))
+  for (p in pkg_names)
     for (nm in getNamespaceExports(p)) assign(nm, getExportedValue(p, nm), envir = pkgs)
   env <- new.env(parent = pkgs)
   defs <- Filter(function(e) is.call(e) && identical(e[[1]], as.name("<-")),
@@ -45,17 +48,43 @@ tone_data <- function(tones, n_spk = 3, n_item = 3) {
 
 colour_limits <- function(p) ggplot2::ggplot_build(p)$plot$scales$get_scales("colour")$get_limits()
 
-test_that("tone_factor_code() spells out the order only for Chinese tone names", {
+# The "Show R code" panel as lines of code, with the HTML entities read.
+code_lines_of <- function(ui) {
+  html <- paste(as.character(ui$html), collapse = "")
+  code <- regmatches(html, regexpr("(?s)<code>.*</code>", html, perl = TRUE))
+  code <- sub("^<code>", "", sub("</code>$", "", code))
+  for (p in list(c("&lt;", "<"), c("&gt;", ">"), c("&quot;", "\""), c("&#39;", "'"),
+                 c("&amp;", "&"))) code <- gsub(p[1], p[2], code, fixed = TRUE)
+  strsplit(code, "\n", fixed = TRUE)[[1]]
+}
+
+# Plots of more than 8 tones repeat colours, and RColorBrewer warns that Set2
+# has 8. Only that warning is muffled.
+quiet_palette <- function(expr) {
+  withCallingHandlers(expr, warning = function(w) {
+    if (grepl("palette Set2|that many colors", conditionMessage(w))) invokeRestart("muffleWarning")
+  })
+}
+
+test_that("tone_factor_code() spells out the order only when as.factor() gives another", {
   h <- app_env()
-  expect_false(h$tone_needs_levels(c("T2", "T1", "T10")))
+  expect_true(h$tone_needs_levels(c("T2", "T1", "T10")))
+  expect_true(h$tone_needs_levels(c("2", "10", "1")))             # number codes as text
+  expect_true(h$tone_needs_levels(c("55", "35", "214", "51")))
+  expect_false(h$tone_needs_levels(c("T2", "T1")))
+  expect_false(h$tone_needs_levels(c(2L, 10L, 1L)))               # integers: numeric order
+  expect_false(h$tone_needs_levels(c(55L, 35L, 214L, 51L)))
   expect_false(h$tone_needs_levels(NULL))
   expect_false(h$tone_needs_levels(factor(rev(mandarin))))
   expect_true(h$tone_needs_levels(rev(mandarin)))
   expect_identical(h$tone_factor_code("tone", c("T1", "T2")), "dat$tone <- as.factor(dat$tone)")
+  expect_identical(h$tone_factor_code("tone", c(2L, 10L, 1L)), "dat$tone <- as.factor(dat$tone)")
   expect_identical(h$tone_factor_code("tone", rev(mandarin)),
-    "dat$tone <- factor(dat$tone, levels = shinytone::sort_tones(dat$tone, natural = FALSE))")
+    "dat$tone <- factor(dat$tone, levels = shinytone::sort_tones(dat$tone))")
+  expect_identical(h$tone_factor_code("tone", c("T10", "T2")),
+    "dat$tone <- factor(dat$tone, levels = shinytone::sort_tones(dat$tone))")
   expect_identical(h$tone_factor_code("tone", rev(mandarin), ordered = TRUE, to = "tone.ord"),
-    "dat$tone.ord <- ordered(dat$tone, levels = shinytone::sort_tones(dat$tone, natural = FALSE))")
+    "dat$tone.ord <- ordered(dat$tone, levels = shinytone::sort_tones(dat$tone))")
   expect_identical(h$tone_factor_code("tone", NULL, ordered = TRUE, to = "tone.ord"),
                    "dat$tone.ord <- as.ordered(dat$tone)")
 })
@@ -67,34 +96,88 @@ test_that("Visualise orders the legend and facets of Chinese tone names", {
                      normalised_data = shiny::reactiveVal(NULL), curated_norm_data = NULL)
   shiny::testServer(srv, {
     session$setInputs(x_var = "time", y_var = "f0", tone_var = "tone", speaker_var = "speaker",
-                      convert_tone_to_factor = TRUE, plot_facet = "tone", plot_button = 1)
+                      plot_facet = "tone", plot_button = 1)
     p <- current_plot()
     expect_identical(colour_limits(p), mandarin)
     expect_identical(as.character(ggplot2::ggplot_build(p)$layout$layout$tone), mandarin)
-    session$setInputs(convert_tone_to_factor = FALSE, plot_facet = "speaker_tone")
+    session$setInputs(plot_facet = "speaker_tone")
     expect_identical(colour_limits(current_plot()), mandarin)
     # Show R code reproduces the order
     session$setInputs(show_code_button = 1)
     expect_match(paste(as.character(output$r_code_output$html), collapse = ""),
-                 "factor(dat$tone, levels = shinytone::sort_tones(dat$tone, natural = FALSE))",
+                 "factor(dat$tone, levels = shinytone::sort_tones(dat$tone))",
                  fixed = TRUE)
   })
 })
 
-test_that("Visualise keeps the old order for Latin labels", {
+test_that("Visualise puts Latin labels in natural order, and its R code does too", {
   env <- app_env("visualise_ui.R")
-  tones <- c("T2", "T10", "T1")
-  d <- tone_data(tones, n_spk = 2, n_item = 1)
+  d <- tone_data(c("T2", "T10", "T1"), n_spk = 2, n_item = 1)
   srv <- bind_module(env, "visualise_ui", dataset = shiny::reactiveVal(d),
                      normalised_data = shiny::reactiveVal(NULL), curated_norm_data = NULL)
   shiny::testServer(srv, {
     session$setInputs(x_var = "time", y_var = "f0", tone_var = "tone", speaker_var = "speaker",
-                      convert_tone_to_factor = TRUE, plot_facet = "none", plot_button = 1)
-    expect_identical(colour_limits(current_plot()), levels(as.factor(d$tone)))
-    session$setInputs(convert_tone_to_factor = FALSE)
-    expect_true(is.character(current_plot()$data$tone))     # left as it was
+                      plot_facet = "none", plot_button = 1)
+    expect_identical(colour_limits(current_plot()), c("T1", "T2", "T10"))
+    expect_identical(levels(current_plot()$data$tone), c("T1", "T2", "T10"))
     session$setInputs(show_code_button = 1)
-    expect_no_match(paste(as.character(output$r_code_output$html), collapse = ""), "sort_tones")
+    code <- code_lines_of(output$r_code_output)
+    at <- grep("# Convert tone category to factor", code, fixed = TRUE)
+    expect_length(at, 1)
+    expect_identical(code[at + 1], "dat$tone <- factor(dat$tone, levels = shinytone::sort_tones(dat$tone))")
+  })
+  # Where as.factor() gives the same order, the code keeps it
+  d2 <- tone_data(c("T2", "T1"), n_spk = 2, n_item = 1)
+  srv2 <- bind_module(env, "visualise_ui", dataset = shiny::reactiveVal(d2),
+                      normalised_data = shiny::reactiveVal(NULL), curated_norm_data = NULL)
+  shiny::testServer(srv2, {
+    session$setInputs(x_var = "time", y_var = "f0", tone_var = "tone", speaker_var = "speaker",
+                      plot_facet = "none", plot_button = 1, show_code_button = 1)
+    expect_identical(colour_limits(current_plot()), c("T1", "T2"))
+    code <- code_lines_of(output$r_code_output)
+    expect_identical(code[grep("# Convert tone category to factor", code, fixed = TRUE) + 1],
+                     "dat$tone <- as.factor(dat$tone)")
+    expect_false(any(grepl("sort_tones", code, fixed = TRUE)))
+  })
+})
+
+test_that("Visualise has no tone factor box, and its R code factors integer tones as the plot does", {
+  env <- app_env("visualise_ui.R")
+  # Integer tone codes, read from a CSV as the app reads it
+  f <- tempfile(fileext = ".csv")
+  on.exit(unlink(f))
+  utils::write.csv(tone_data(c(2L, 10L, 1L), n_spk = 2, n_item = 1), f, row.names = FALSE)
+  ds <- shinytone::zero_hz_to_na(shinytone::read_csv_utf8(f, stringsAsFactors = FALSE,
+                                                          na.strings = c("NA", "--undefined--")))
+  expect_true(is.integer(ds$tone))
+  srv <- bind_module(env, "visualise_ui", dataset = shiny::reactiveVal(ds),
+                     normalised_data = shiny::reactiveVal(NULL), curated_norm_data = NULL)
+  shiny::testServer(srv, {
+    html <- paste(as.character(output$ui_visualise$html), collapse = " ")
+    expect_match(html, 'id="tone_var"', fixed = TRUE)
+    expect_no_match(html, "convert_tone_to_factor", fixed = TRUE)
+    expect_no_match(html, "as factors", fixed = TRUE)
+    session$setInputs(dataset_name = sub("\\.csv$", "", f), x_var = "time", y_var = "f0",
+                      tone_var = "tone", speaker_var = "speaker", plot_facet = "tone",
+                      plot_button = 1, show_code_button = 1)
+    p <- current_plot()
+    expect_identical(levels(p$data$tone), c("1", "2", "10"))      # numeric order
+    expect_identical(colour_limits(p), c("1", "2", "10"))
+    code <- code_lines_of(output$r_code_output)
+    at <- grep("# Convert tone category to factor", code, fixed = TRUE)
+    expect_length(at, 1)
+    expect_identical(code[at + 1], "dat$tone <- as.factor(dat$tone)")
+    # The code, run on the uploaded CSV, builds the same plot. library(tidyverse)
+    # is left out: ggplot2's exports stand in for it, so the test attaches nothing.
+    expect_identical(code[1], "library(tidyverse)")
+    gg <- new.env(parent = globalenv())
+    for (nm in getNamespaceExports("ggplot2")) assign(nm, getExportedValue("ggplot2", nm), envir = gg)
+    run <- new.env(parent = gg)
+    eval(parse(text = code[2:(which(code == "p") - 1)]), run)
+    expect_true(is.factor(run$dat$tone))
+    expect_no_error(ggplot2::ggplot_build(run$p))
+    expect_identical(colour_limits(run$p), colour_limits(p))
+    expect_identical(as.character(ggplot2::ggplot_build(run$p)$layout$layout$tone), c("1", "2", "10"))
   })
 })
 
@@ -155,4 +238,328 @@ test_that("GCA and GAMM prediction plots list Chinese tone names in order", {
     p <- gamm_prediction_plot(gamm_plot_data(), gamm_fit_obj())
     expect_identical(colour_limits(p), mandarin)
   })
+})
+
+# ---------- one tone order in every tab ---------------------------------------
+
+# Label sets, and the order each must come out in: number codes as numbers or
+# as text (Curate's relabels make an integer column text), Chao codes, T1..T12
+# and Chinese tone names.
+one_order <- list(
+  int    = list(x = 12:1, want = as.character(1:12)),
+  text   = list(x = as.character(12:1), want = as.character(1:12)),
+  chao   = list(x = c(55L, 35L, 214L, 51L), want = c("35", "51", "55", "214")),
+  chao_t = list(x = c("55", "35", "214", "51"), want = c("35", "51", "55", "214")),
+  t12    = list(x = paste0("T", 12:1), want = paste0("T", 1:12)),
+  zh     = list(x = rev(mandarin), want = mandarin))
+
+# `d` written to a CSV, with the data the app reads from it (read_data_code()).
+tone_csv <- function(d) {
+  f <- tempfile(fileext = ".csv")
+  utils::write.csv(d, f, row.names = FALSE, fileEncoding = "UTF-8")
+  list(path = f, name = sub("\\.csv$", "", f),
+       data = shinytone::zero_hz_to_na(shinytone::read_csv_utf8(
+         f, stringsAsFactors = FALSE, na.strings = c("NA", "--undefined--"))))
+}
+
+# An environment with ggplot2's exports, to run a tab's plotting code in
+# without attaching anything.
+gg_run_env <- function() {
+  gg <- new.env(parent = globalenv())
+  for (nm in getNamespaceExports("ggplot2")) assign(nm, getExportedValue("ggplot2", nm), envir = gg)
+  new.env(parent = gg)
+}
+
+test_that("Visualise's legend, facets and R code use one tone order", {
+  env <- app_env("visualise_ui.R")
+  for (nm in names(one_order)) {
+    cs <- one_order[[nm]]
+    csv <- tone_csv(tone_data(cs$x, n_spk = 1, n_item = 1))
+    on.exit(unlink(csv$path), add = TRUE)
+    d <- csv$data
+    d$tone <- if (is.character(cs$x)) as.character(d$tone) else d$tone   # "55" stays text
+    srv <- bind_module(env, "visualise_ui", dataset = shiny::reactiveVal(d),
+                       normalised_data = shiny::reactiveVal(NULL), curated_norm_data = NULL)
+    shiny::testServer(srv, {
+      session$setInputs(dataset_name = csv$name, x_var = "time", y_var = "f0", tone_var = "tone",
+                        speaker_var = "speaker", plot_facet = "tone", plot_button = 1,
+                        show_code_button = 1)
+      p <- current_plot()
+      expect_identical(colour_limits(p), cs$want, info = nm)
+      expect_identical(as.character(ggplot2::ggplot_build(p)$layout$layout$tone), cs$want, info = nm)
+      # The code, run on the CSV, gives the same legend and facets. The CSV
+      # reads number codes as integers, so for text labels the line itself is
+      # checked too: as.factor() would sort text as strings.
+      code <- code_lines_of(output$r_code_output)
+      conv <- code[grep("# Convert tone category to factor", code, fixed = TRUE) + 1]
+      expect_identical(conv, if (is.character(cs$x))
+        "dat$tone <- factor(dat$tone, levels = shinytone::sort_tones(dat$tone))"
+        else "dat$tone <- as.factor(dat$tone)", info = nm)
+      run <- gg_run_env()
+      eval(parse(text = code[2:(which(code == "p") - 1)], encoding = "UTF-8"), run)
+      expect_identical(levels(run$dat$tone), cs$want, info = nm)
+      expect_identical(colour_limits(run$p), cs$want, info = nm)
+      expect_identical(as.character(ggplot2::ggplot_build(run$p)$layout$layout$tone), cs$want,
+                       info = nm)
+    })
+  }
+})
+
+test_that("Visualise facets by tone in the same order with too many tones to colour", {
+  env <- app_env("visualise_ui.R")
+  csv <- tone_csv(tone_data(paste0("T", 13:1), n_spk = 1, n_item = 1))
+  on.exit(unlink(csv$path))
+  srv <- bind_module(env, "visualise_ui", dataset = shiny::reactiveVal(csv$data),
+                     normalised_data = shiny::reactiveVal(NULL), curated_norm_data = NULL)
+  shiny::testServer(srv, {
+    session$setInputs(dataset_name = csv$name, x_var = "time", y_var = "f0", tone_var = "tone",
+                      speaker_var = "speaker", plot_facet = "tone", plot_button = 1,
+                      show_code_button = 1)
+    p <- current_plot()
+    expect_null(p$mapping$colour)                                       # one colour
+    expect_identical(as.character(ggplot2::ggplot_build(p)$layout$layout$tone), paste0("T", 1:13))
+    code <- code_lines_of(output$r_code_output)
+    run <- gg_run_env()
+    eval(parse(text = code[2:(which(code == "p") - 1)]), run)
+    expect_identical(as.character(ggplot2::ggplot_build(run$p)$layout$layout$tone),
+                     paste0("T", 1:13))
+    # Without facets by tone the column is left as it is
+    session$setInputs(plot_facet = "none")
+    expect_true(is.character(current_plot()$data$tone))
+    expect_false(any(grepl("# Convert tone category", code_lines_of(output$r_code_output),
+                           fixed = TRUE)))
+  })
+})
+
+# Curate bound to its reactives; updateSelectizeInput() records the choices
+# it sends, and notifications are silenced.
+curate_bind <- function(env, d, curated) {
+  rec <- new.env()
+  rec$choices <- list()
+  args <- list(dataset_in = shiny::reactiveVal(d), normalised_data = shiny::reactiveVal(NULL),
+               curated_data = curated, inspect_result = shiny::reactiveVal(NULL),
+               cluster_data = shiny::reactiveVal(NULL), curated_norm_data = shiny::reactiveVal(NULL),
+               start_cols = shiny::reactiveVal(list(token = "token", time = "time", f0 = "f0")),
+               data_version = shiny::reactiveVal(0L), start_settings = NULL,
+               updateSelectizeInput = function(session, inputId, choices = NULL, ...) {
+                 rec$choices[[inputId]] <- choices
+                 invisible(NULL)
+               },
+               showNotification = function(...) invisible(NULL))
+  bound <- function(input, output, session) NULL
+  body(bound) <- body(env$curate_ui)
+  environment(bound) <- list2env(args, parent = env)
+  list(server = bound, rec = rec)
+}
+# The option values of a <select> in a renderUI() output.
+select_options <- function(ui, id) {
+  html <- paste(as.character(ui$html), collapse = " ")
+  sel <- regmatches(html, regexpr(sprintf('(?s)<select[^>]* id="%s".*?</select>', id), html,
+                                  perl = TRUE))
+  m <- regmatches(sel, gregexpr('<option value="[^"]*"', sel))[[1]]
+  sub('<option value="([^"]*)"', "\\1", m)
+}
+
+test_that("Curate's Tone menu and relabel list use one tone order, and curated data keeps it", {
+  env <- app_env("curate_ui.R", pkgs = c("shiny", "ggplot2", "dplyr"))
+  for (nm in c("int", "text", "chao", "t12", "zh")) {
+    cs <- one_order[[nm]]
+    d <- tone_data(cs$x, n_spk = 1, n_item = 1)
+    cd <- shiny::reactiveVal(NULL)
+    b <- curate_bind(env, d, cd)
+    suppressWarnings(shiny::testServer(b$server, {
+      session$setInputs(curate_token_var = "token", curate_tone_var = "tone",
+                        curate_speaker_var = "speaker", curate_f0_var = "f0",
+                        curate_item_var = "__none__")
+      Sys.sleep(0.3); session$elapse(300); session$flushReact()
+      expect_identical(select_options(output$ui_curate, "curate_new_label"), cs$want, info = nm)
+      expect_identical(b$rec$choices[["curate_new_label"]], cs$want, info = nm)
+      expect_identical(select_options(output$curate_discovery, "curate_view_tone"),
+                       c("__all__", cs$want), info = nm)
+      # "All tones": one panel per tone, in the same order, read across
+      # each row and then down
+      session$setInputs(curate_view_tone = "__all__", curate_view_speaker = "__all__")
+      Sys.sleep(0.15); session$elapse(150); session$flushReact()
+      ann <- jsonlite::fromJSON(output$curate_plot, simplifyVector = FALSE)$x$layout$annotations
+      txt <- vapply(ann, function(a) if (is.null(a$text)) "" else as.character(a$text), "")
+      ann <- ann[txt %in% cs$want]
+      pos <- order(-vapply(ann, function(a) round(a$y, 3), 0), vapply(ann, function(a) a$x, 0))
+      expect_identical(vapply(ann, function(a) as.character(a$text), "")[pos], cs$want, info = nm)
+      # A relabel and an exclusion: an integer column becomes text, in the same order
+      tok <- unique(d$token)
+      rv_relabel(stats::setNames(cs$want[2], tok[1]))
+      rv_exclude(tok[length(tok)])
+      session$flushReact()
+      expect_true(is.character(cd()$tone), info = nm)
+      expect_identical(sort_tones(cd()$tone), cs$want, info = nm)
+      expect_identical(levels(shinytone:::tone_factor(cd()$tone)), cs$want, info = nm)
+    }))
+  }
+})
+
+test_that("the Summarise table and CSV list tones in one order", {
+  env <- app_env(c("summarise_ui.R", "summarise_plot.R"))
+  rv <- function(x = NULL) shiny::reactiveVal(x)
+  for (nm in names(one_order)) {
+    cs <- one_order[[nm]]
+    d <- tone_data(cs$x, n_spk = 2, n_item = 1)
+    srv <- bind_module(env, "summarise_ui", dataset = rv(d), normalised_data = rv(),
+                       gca_pred_data = rv(), gamm_pred_data = rv(), curated_data = NULL,
+                       curated_norm_data = NULL, start_cols = NULL, data_version = NULL,
+                       start_settings = NULL, showNotification = function(...) invisible(NULL))
+    shiny::testServer(srv, {
+      session$setInputs(sum_source = "raw_hz", sum_raw_token_var = "token", sum_raw_f0_var = "f0",
+                        sum_raw_time_var = "time", sum_raw_tone_var = "tone",
+                        sum_raw_speaker_var = "speaker", sum_boundary_tol = 0.1,
+                        sum_turn_threshold = 0.5, sum_filename = "chao", sum_button = 1)
+      expect_identical(sum_result()$tone, cs$want, info = nm)
+      tab <- utils::read.csv(output$sum_download_csv, check.names = FALSE,
+                             colClasses = c(Tone = "character"), encoding = "UTF-8")
+      expect_identical(tab$Tone, cs$want, info = nm)
+    })
+  }
+})
+
+test_that("the Inspect list of flagged tokens by tone uses one tone order", {
+  env <- app_env("inspect_ui.R", pkgs = c("shiny", "dplyr"))
+  for (nm in c("int", "t12")) {
+    cs <- one_order[[nm]]
+    d <- tone_data(cs$x, n_spk = 1, n_item = 1)
+    d$intensity <- 60
+    first <- !duplicated(d$token) & grepl("_1$", d$token)   # each tone's first token
+    spike <- which(d$token %in% d$token[first] & ave(d$time, d$token, FUN = seq_along) == 5)
+    d$f0[spike] <- 2 * d$f0[spike]
+    srv <- bind_module(env, "inspect_ui", dataset = shiny::reactiveVal(d),
+                       inspect_result = shiny::reactiveVal(NULL), start_cols = NULL,
+                       data_version = NULL, start_settings = NULL,
+                       showNotification = function(...) invisible(NULL))
+    shiny::testServer(srv, {
+      session$setInputs(inspect_f0_var = "f0", inspect_token_var = "token",
+                        inspect_time_var = "time", inspect_speaker_var = "speaker",
+                        inspect_tone_var = "tone", inspect_intensity_var = "intensity",
+                        inspect_time_unit = "s", inspect_z_thresh = 3,
+                        inspect_rise_thresh = 1.263, inspect_fall_thresh = 1.714,
+                        inspect_carryover_mult = 1.5, inspect_level_thresh = 3.5,
+                        inspect_intensity_drop = 15, inspect_button = 1)
+      html <- paste(as.character(output$inspect_summary$html), collapse = " ")
+      items <- regmatches(html, gregexpr("<li>[^<:]+: [0-9]+ / [0-9]+ \\(", html))[[1]]
+      expect_identical(sub("<li>([^<:]+): .*", "\\1", items), cs$want, info = nm)
+    })
+  }
+})
+
+test_that("the Polynomials table, legend and R code use one tone order", {
+  env <- app_env("model_ui.R", pkgs = c("shiny", "ggplot2", "dplyr"))
+  rv <- function(x = NULL) shiny::reactiveVal(x)
+  # `case`, not `nm`: model_ui() sets its own `nm`, which testServer() would
+  # show in place of the test's.
+  for (case in c("int", "text", "t12", "zh")) {
+    cs <- one_order[[case]]
+    d <- tone_data(cs$x, n_spk = 1, n_item = 1)
+    srv <- bind_module(env, "model_ui", dataset = rv(d), normalised_data = rv(),
+                       curated_data = NULL, cluster_data = NULL, curated_norm_data = NULL,
+                       start_cols = NULL, data_version = NULL, start_settings = NULL)
+    quiet_palette(shiny::testServer(srv, {
+      session$setInputs(model_dataset = "uploaded", model_token_var = "token",
+                        model_f0_var = "f0", model_time_var = "time",
+                        model_speaker_var = "speaker", model_tone_var = "tone",
+                        model_degree = "2", model_plot_x = "c1", model_plot_y = "c2",
+                        model_plot_z = "", model_button = 1, model_show_code = 1)
+      html <- paste(as.character(output$model_summary$html), collapse = " ")
+      rows <- regmatches(html, gregexpr("<td[^>]*>\\s*<strong>[^<]*</strong>", html))[[1]]
+      expect_identical(sub(".*<strong>([^<]*)</strong>", "\\1", rows), cs$want, info = case)
+      traces <- jsonlite::fromJSON(output$model_plot, simplifyVector = FALSE)$x$data
+      expect_identical(vapply(traces, function(t) t$name, ""), cs$want, info = case)
+      # The code's legend: factor() with the levels spelled out when as.factor()
+      # would give another order
+      code <- code_lines_of(output$model_r_code)
+      aes_line <- grep("colour = factor(", code, fixed = TRUE, value = TRUE)
+      expect_length(aes_line, 1)
+      res <- model_result()
+      lv <- with(res, levels(eval(parse(text = sub(".*colour = (factor\\(.*\\))\\)\\) \\+$", "\\1",
+                                                    aes_line)))))
+      expect_identical(lv, cs$want, info = case)
+    }))
+  }
+})
+
+test_that("GCA gives Chao codes the same reference tone as numbers or as text, and its code agrees", {
+  skip_if_not_installed("lme4")
+  skip_if_not_installed("emmeans")
+  env <- app_env("gca_ui.R", pkgs = c("shiny", "ggplot2", "dplyr"))
+  rv <- function(x = NULL) shiny::reactiveVal(x)
+  csv <- tone_csv(tone_data(c(55L, 35L, 214L, 51L)))
+  on.exit(unlink(csv$path))
+  want <- c("35", "51", "55", "214")
+  fits <- new.env()
+  for (as_text in c(FALSE, TRUE)) {
+    d <- csv$data
+    expect_true(is.integer(d$tone))
+    if (as_text) d$tone <- as.character(d$tone)
+    srv <- bind_module(env, "gca_ui", dataset = rv(d), normalised_data = rv(), gca_pred_data = rv(),
+                       curated_data = NULL, cluster_data = NULL, curated_norm_data = NULL,
+                       start_cols = NULL, data_version = NULL, start_settings = NULL)
+    shiny::testServer(srv, {
+      session$setInputs(dataset_name = csv$name, gca_dataset = "uploaded", gca_token_var = "token",
+                        gca_time_var = "time", gca_speaker_var = "speaker", gca_tone_var = "tone",
+                        gca_f0_var = "f0", gca_item_var = "item", gca_degree = "2",
+                        gca_ri_speaker = TRUE, gca_ri_item = FALSE, gca_rs_speaker = FALSE,
+                        gca_rs_item = FALSE, gca_show_code = 1)
+      suppressWarnings(suppressMessages(session$setInputs(gca_button = 1)))
+      info <- if (as_text) "text" else "integer"
+      expect_identical(levels(gca_model()@frame$.tone), want, info = info)   # reference: 35
+      expect_identical(gca_tone_estimates()$Tone, want, info = info)
+      expect_identical(gca_fixef_table()$Term[4:6], paste0("tone", want[2:4]), info = info)
+      assign(info, lme4::fixef(gca_model()), envir = fits)
+      # The R code, run on the CSV, makes the same levels and the same fit
+      html <- paste(as.character(output$gca_r_code$html), collapse = "")
+      code <- sub("(?s).*<code>(.*)</code>.*", "\\1", html, perl = TRUE)
+      for (p in list(c("&lt;", "<"), c("&gt;", ">"), c("&quot;", "\""), c("&#39;", "'"),
+                     c("&amp;", "&"))) code <- gsub(p[1], p[2], code, fixed = TRUE)
+      run <- new.env(parent = globalenv())
+      suppressWarnings(suppressMessages(eval(parse(text = code), run)))
+      expect_identical(levels(run$dat$tone), want, info = info)
+      expect_equal(unname(lme4::fixef(run$model)), unname(fits[[info]]), tolerance = 1e-6,
+                   info = info)
+    })
+  }
+  expect_equal(fits$text, fits$integer)
+})
+
+test_that("F0 Correction's Keep tones list and discard breakdown use one tone order", {
+  env <- app_env("fp_correction_ui.R", pkgs = "shiny")
+  # The plotly events the module listens to warn while no plot is drawn
+  quiet_events <- function(expr) withCallingHandlers(expr, warning = function(w) {
+    if (grepl("is not registered", conditionMessage(w), fixed = TRUE)) invokeRestart("muffleWarning")
+  })
+  th_text <- function(ui) {
+    html <- paste(as.character(ui), collapse = " ")
+    sub("<th[^>]*>([^<]*)</th>", "\\1", regmatches(html, gregexpr("<th[^>]*>[^<]*</th>", html))[[1]])
+  }
+  for (nm in c("int", "text", "chao_t", "t12", "zh")) {
+    cs <- one_order[[nm]]
+    toks <- paste0("tok", seq_along(cs$x))
+    flagged <- data.frame(token = toks, speaker = "S1", tone = cs$x, stringsAsFactors = FALSE)
+    # tokX has no row in the flagged-token CSV: "(no metadata)", last
+    f0 <- data.frame(token = rep(c(toks, "tokX"), each = 3), time = rep(1:3 / 100, length(toks) + 1),
+                     f0 = 200, stringsAsFactors = FALSE)
+    srv <- bind_module(env, "fp_correction_ui", fp_audio_data = shiny::reactiveVal(NULL),
+                       fp_f0_data = shiny::reactiveVal(f0), fp_pitch_candidates = NULL,
+                       fp_corrected_data = NULL, fp_decorate_download = NULL,
+                       showNotification = function(...) invisible(NULL))
+    quiet_events(shiny::testServer(srv, {
+      fp_flagged_raw(flagged)
+      session$setInputs(fp_corr_flagged_col = "token", fp_corr_tone_col = "tone",
+                        fp_corr_speaker_col = "")
+      html <- paste(as.character(output$fp_corr_tone_keep_picker$html), collapse = " ")
+      boxes <- regmatches(html, gregexpr('<input[^>]*type="checkbox"[^>]*>', html))[[1]]
+      expect_identical(sub('.*value="([^"]*)".*', "\\1", boxes), cs$want, info = nm)
+      # Tone only, then speaker x tone: the tone columns in the same order
+      expect_identical(th_text(discard_breakdown_ui(toks[1])),
+                       c("Tone", cs$want, "(no metadata)", "All"), info = nm)
+      session$setInputs(fp_corr_speaker_col = "speaker")
+      expect_identical(th_text(discard_breakdown_ui(toks[1])),
+                       c("Speaker \\ Tone", cs$want, "(no metadata)", "All"), info = nm)
+    }))
+  }
 })

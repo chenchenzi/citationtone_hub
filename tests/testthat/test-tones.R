@@ -1,5 +1,6 @@
-# sort_tones() and the tone order of compute_mean_contour(), fit_gca() and
-# fit_gamm(). Chinese characters as \u escapes, so the tests read the same in
+# sort_tones() and the tone order of tone_factor(), compute_mean_contour(),
+# contour_to_chao(), cluster_agreement(), fit_gca() and fit_gamm(): one order
+# everywhere. Chinese characters as \u escapes, so the tests read the same in
 # any locale.
 
 zh <- c(yinping   = "\u9634\u5e73", yangping = "\u9633\u5e73",
@@ -84,10 +85,11 @@ test_that("compute_mean_contour() lists Chinese tone names in traditional order"
   expect_identical(chao$tone, mandarin)
 })
 
-test_that("compute_mean_contour() keeps the old order for Latin labels", {
+test_that("compute_mean_contour() lists other labels in natural order", {
   tones <- c("T2", "T10", "a", "B", "T1")
   out <- compute_mean_contour(mean_contour_data(tones), time_normalised = "no")
-  expect_identical(unique(out$tone), c("B", "T1", "T10", "T2", "a"))   # C locale
+  expect_identical(unique(out$tone), c("a", "B", "T1", "T2", "T10"))
+  expect_identical(unique(out$tone), sort_tones(tones))
 })
 
 test_that("compute_mean_contour() follows a factor's levels", {
@@ -121,12 +123,13 @@ test_that("fit_gca() and predict_gca() use the traditional tone order", {
   expect_identical(unique(predict_gca(fit, n = 5)$tone), mandarin)
 })
 
-test_that("fit_gca() keeps the old tone levels for Latin labels", {
+test_that("fit_gca() puts Latin labels in natural order", {
   skip_if_not_installed("lme4")
-  d <- fit_data(c("T2", "T1", "T3"))
+  d <- fit_data(c("T2", "T10", "T1"))
   fit <- suppressMessages(suppressWarnings(
     fit_gca(d, degree = 1, random_slope_speaker = FALSE, random_slope_item = FALSE)))
-  expect_identical(levels(fit$model@frame$.tone), levels(as.factor(d$tone)))
+  expect_identical(levels(fit$model@frame$.tone), c("T1", "T2", "T10"))   # reference: T1
+  expect_identical(unique(predict_gca(fit, n = 5)$tone), c("T1", "T2", "T10"))
 })
 
 test_that("fit_gamm() and predict_gamm() use the traditional tone order", {
@@ -136,5 +139,117 @@ test_that("fit_gamm() and predict_gamm() use the traditional tone order", {
     fit <- suppressMessages(suppressWarnings(
       fit_gamm(d, k = 4, smooth_type = st, random_smooth = "none", use_ar1 = FALSE)))
     expect_identical(unique(predict_gamm(fit, n = 5)$tone), mandarin)
+  }
+})
+
+# ---------- one tone order everywhere ---------------------------------------------
+
+# Label sets and the order every caller must give them, as numbers and as text.
+order_cases <- list(
+  list(x = c(12:1), want = as.character(1:12)),
+  list(x = as.character(c(12:1)), want = as.character(1:12)),
+  list(x = c(55L, 35L, 214L, 51L), want = c("35", "51", "55", "214")),
+  list(x = c("55", "35", "214", "51"), want = c("35", "51", "55", "214")),
+  list(x = paste0("T", 12:1), want = paste0("T", 1:12)),
+  list(x = rev(mandarin), want = mandarin))
+
+test_that("sort_tones() puts number codes in numeric order, as numbers or as text", {
+  for (cs in order_cases) expect_identical(sort_tones(cs$x), cs$want)
+  # Integer columns keep the order factor() gives them
+  for (x in list(c(3L, 1L, 10L, 2L), c(-1L, 2L, -2L), c(2.5, 1, 10, 1.25)))
+    expect_identical(sort_tones(x), levels(factor(x)))
+  # ... and so do the same codes once read as text (as Curate's relabels make them)
+  expect_identical(sort_tones(as.character(c(-1L, 2L, -2L))), c("-2", "-1", "2"))
+  expect_identical(sort_tones(c("1.3", "1.25")), c("1.25", "1.3"))
+  expect_identical(sort_tones(c("1", "T2", "10")), c("1", "10", "T2"))   # not all numbers
+})
+
+test_that("tone_factor() uses the order of sort_tones()", {
+  tf <- shinytone:::tone_factor
+  for (cs in order_cases) expect_identical(levels(tf(cs$x)), cs$want)
+  f <- factor(c("T1", "T2"), levels = c("T2", "T1"))
+  expect_identical(tf(f), f)                                        # a factor's own levels
+})
+
+test_that("compute_mean_contour() and contour_to_chao() use the order of sort_tones()", {
+  for (cs in order_cases) {
+    out <- compute_mean_contour(mean_contour_data(cs$x), time_normalised = "no")
+    expect_identical(unique(out$tone), cs$want)
+    expect_identical(contour_to_chao(out)$tone, cs$want)
+  }
+  # Integer codes and the same codes as text: the same rows in the same order
+  a <- compute_mean_contour(mean_contour_data(c(10L, 2L, 1L)), time_normalised = "no")
+  b <- compute_mean_contour(mean_contour_data(c("10", "2", "1")), time_normalised = "no")
+  expect_identical(a, b)
+})
+
+test_that("contour_to_chao() follows a factor's levels, else the rows' order", {
+  mc <- compute_mean_contour(mean_contour_data(c("T1", "T2", "T3")), time_normalised = "no")
+  expect_identical(contour_to_chao(mc[order(mc$tone != "T3"), ])$tone, c("T3", "T1", "T2"))
+  mc$tone <- factor(mc$tone, levels = c("T2", "T3", "T1"))
+  expect_identical(contour_to_chao(mc)$tone, c("T2", "T3", "T1"))
+})
+
+test_that("cluster_agreement() lists clusters in numeric order and labels by sort_tones()", {
+  set.seed(3)
+  cl  <- sample(1:12, 200, replace = TRUE)
+  lab <- sample(paste0("T", 1:12), 200, replace = TRUE)
+  ag  <- cluster_agreement(cl, lab)
+  expect_identical(rownames(ag$table), as.character(1:12))
+  expect_identical(colnames(ag$table), paste0("T", 1:12))
+  expect_identical(names(dimnames(ag$table)), c("cluster", "label"))
+  # The same counts and ARI as the table in string order
+  old <- table(cluster = as.character(cl), label = lab)
+  expect_identical(as.vector(ag$table[rownames(old), colnames(old)]), as.vector(old))
+  n <- sum(old); c2 <- function(x) x * (x - 1) / 2
+  e <- sum(c2(rowSums(old))) * sum(c2(colSums(old))) / c2(n)
+  m <- (sum(c2(rowSums(old))) + sum(c2(colSums(old)))) / 2
+  expect_equal(ag$ari, (sum(c2(old)) - e) / (m - e))
+  # Chao codes, as numbers or as text; Chinese tone names; missing values left out
+  chao <- c(55L, 35L, 214L, 51L)
+  expect_identical(colnames(cluster_agreement(rep(1:2, 2), chao)$table), c("35", "51", "55", "214"))
+  expect_identical(colnames(cluster_agreement(rep(1:2, 2), as.character(chao))$table),
+                   c("35", "51", "55", "214"))
+  expect_identical(colnames(cluster_agreement(rep(1:2, 2), rev(mandarin))$table), mandarin)
+  ag2 <- cluster_agreement(c(2, NA, 1, 2), c("b", "a", NA, "a"))
+  expect_identical(dimnames(ag2$table), list(cluster = "2", label = c("a", "b")))
+  # A factor keeps its levels (unused ones left out)
+  f <- factor(c("x", "y", "x"), levels = c("z", "y", "x"))
+  expect_identical(colnames(cluster_agreement(c(1, 2, 1), f)$table), c("y", "x"))
+})
+
+test_that("fit_gca() gives Chao codes the same levels and reference as numbers or as text", {
+  skip_if_not_installed("lme4")
+  chao <- c(55L, 35L, 214L, 51L)
+  lv <- lapply(list(chao, as.character(chao)), function(tones) {
+    fit <- suppressMessages(suppressWarnings(
+      fit_gca(fit_data(tones), degree = 1, random_slope_speaker = FALSE,
+              random_slope_item = FALSE)))
+    levels(fit$model@frame$.tone)
+  })
+  expect_identical(lv[[1]], c("35", "51", "55", "214"))   # reference: 35
+  expect_identical(lv[[2]], lv[[1]])
+})
+
+test_that("fit_gamm() puts Latin labels and Chao codes in the order of sort_tones()", {
+  skip_if_not_installed("mgcv")
+  cases <- list(list(x = c("T2", "T10", "T1"), want = c("T1", "T2", "T10")),
+                list(x = c(55L, 35L, 214L, 51L), want = c("35", "51", "55", "214")),
+                list(x = c("55", "35", "214", "51"), want = c("35", "51", "55", "214")))
+  for (cs in cases) {
+    d <- fit_data(cs$x)
+    lab <- paste(cs$x, collapse = " ")
+    fit <- suppressMessages(suppressWarnings(
+      fit_gamm(d, k = 4, smooth_type = "separate", random_smooth = "none", use_ar1 = FALSE)))
+    expect_identical(levels(fit$model$model$.tone), cs$want, info = lab)
+    expect_identical(unique(predict_gamm(fit, n = 5)$tone), cs$want, info = lab)
+    # Difference smooths: the first level is the reference, with no smooth of its own
+    fit <- suppressMessages(suppressWarnings(
+      fit_gamm(d, k = 4, smooth_type = "difference", random_smooth = "none", use_ar1 = FALSE)))
+    expect_identical(levels(fit$model$model$.tone_ord), cs$want, info = lab)
+    by_lv <- grep(".tone_ord", vapply(fit$model$smooth, function(s) s$label, ""),
+                  fixed = TRUE, value = TRUE)
+    expect_identical(sub(".*\\.tone_ord", "", by_lv), cs$want[-1], info = lab)
+    expect_identical(unique(predict_gamm(fit, n = 5)$tone), cs$want, info = lab)
   }
 })

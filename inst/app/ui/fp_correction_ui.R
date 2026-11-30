@@ -1235,7 +1235,7 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
     df <- fp_flagged_raw()
     col <- input$fp_corr_tone_col
     if (is.null(df) || is.null(col) || !nzchar(col) || !(col %in% names(df))) return(NULL)
-    levs <- sort(unique(as.character(df[[col]])))
+    levs <- sort_tones(df[[col]])   # the tone order of the F0 Analysis tabs
     levs <- levs[!is.na(levs) & nzchar(levs)]
     checkboxGroupInput("fp_corr_tone_keep",
                        "Keep tones:",
@@ -4022,9 +4022,11 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
   })
 
   # "(no metadata)" groups tokens with no row in the CSV; keep it last so
-  # real groups read first.
-  breakdown_levels <- function(x) {
-    levs <- sort(unique(x[x != "(no metadata)"]))
+  # real groups read first. Tones go in sort_tones() order, as in the Keep
+  # tones list and the F0 Analysis tabs.
+  breakdown_levels <- function(x, tone = FALSE) {
+    lv   <- unique(x[x != "(no metadata)"])
+    levs <- if (tone) sort_tones(lv) else sort(lv)
     if (any(x == "(no metadata)")) levs <- c(levs, "(no metadata)")
     levs
   }
@@ -4078,7 +4080,7 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
 
     tbl <- if (gm$has_speaker && gm$has_tone) {
       spk_levs <- breakdown_levels(spk)
-      tn_levs  <- breakdown_levels(tn)
+      tn_levs  <- breakdown_levels(tn, tone = TRUE)
       tags$table(style = "border-collapse: collapse; font-size: 0.82rem;",
         tags$tr(tags$th(style = hd_css, "Speaker \\ Tone"),
                 lapply(tn_levs, function(t) tags$th(style = hd_css, t)),
@@ -4092,7 +4094,7 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
                 cell(rep(TRUE, n_all))))
     } else {
       g    <- if (gm$has_speaker) spk else tn
-      levs <- breakdown_levels(g)
+      levs <- breakdown_levels(g, tone = !gm$has_speaker)
       tags$table(style = "border-collapse: collapse; font-size: 0.82rem;",
         tags$tr(tags$th(style = hd_css,
                         if (gm$has_speaker) "Speaker" else "Tone"),

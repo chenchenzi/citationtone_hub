@@ -99,9 +99,10 @@ from a TextGrid tier, gives one tone per token whatever the row order.
 convention used by \code{\link[=predict_gca]{predict_gca()}} and \code{\link[=predict_gamm]{predict_gamm()}} so the
 same downstream tools can consume either model predictions or
 raw mean contours). Tones are in the order of the levels of a factor
-\code{tone} column. Otherwise traditional Chinese tone names come first, in
-their traditional order (see \code{\link[=sort_tones]{sort_tones()}}), and other labels follow
-in alphabetical (C-locale) order.
+\code{tone} column. Otherwise they are in the order \code{\link[=sort_tones]{sort_tones()}} gives,
+as in \code{\link[=fit_gca]{fit_gca()}} and \code{\link[=fit_gamm]{fit_gamm()}}: traditional Chinese tone names
+first, in their traditional order, then the other labels in natural
+order (\code{T2} before \code{T10}, \code{35} before \code{214}).
 }
 }
 \examples{

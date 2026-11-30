@@ -464,14 +464,20 @@ cluster_f0 <- function(feat, method = c("kmeans", "hclust", "gmm"), k,
 #' @param labels Known tone labels per token (same length/order).
 #'
 #' @return A list with `table` (clusters x labels contingency table) and `ari`
-#'   (adjusted Rand index; 1 = perfect, ~0 = chance).
+#'   (adjusted Rand index; 1 = perfect, ~0 = chance). The rows are the
+#'   clusters in numeric order (1, 2, ..., 10, not 1, 10, 2) and the columns
+#'   the labels in the order of [sort_tones()], or a factor's levels.
+#'   Tokens with a missing cluster or label are left out.
 #' @export
 cluster_agreement <- function(clusters, labels) {
   if (length(clusters) != length(labels))
     stop("`clusters` and `labels` must be the same length.", call. = FALSE)
   ok <- !is.na(clusters) & !is.na(labels)
   a <- as.character(clusters[ok]); b <- as.character(labels[ok])
-  tab <- table(cluster = a, label = b)
+  # Clusters and labels in the order of sort_tones(), as in the app's
+  # legends, not the string order table() would give.
+  in_order <- function(x, v) factor(v, levels = intersect(sort_tones(x[ok]), v))
+  tab <- table(cluster = in_order(clusters, a), label = in_order(labels, b))
 
   # Adjusted Rand index (Hubert & Arabie 1985), implemented without deps.
   n <- sum(tab)

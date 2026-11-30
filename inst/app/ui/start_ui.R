@@ -12,10 +12,6 @@ output$ui_fileUpload <- renderUI({
     fileInput("uploadfile", "Choose a CSV File",
               multiple = FALSE,
               accept = c("text/csv", "text/comma-separated-values,text/plain", ".csv")),
-    tags$div(style = "margin-top: -8px;",
-      checkboxInput("convert_to_factor",
-                    "String variables as factors (recommended)", FALSE)
-    ),
     tags$hr(style = "margin: 10px 0;"),
     tags$details(
       tags$summary(style = "cursor: pointer; font-weight: 600; color: #2c5f4f; font-size: 0.9rem;",
@@ -130,7 +126,8 @@ output$instruction_text <- renderUI({
     tags$ul(
       tags$li(nows(tags$strong("time"), ": time index within each token (e.g., in seconds)")),
       tags$li(nows(tags$strong("f0"), ": fundamental frequency in Hz")),
-      tags$li(nows(tags$strong("tone category"), ": tone label (e.g., T1, T2, ...)")),
+      tags$li(nows(tags$strong("tone category"), ": tone label (e.g., T1, T2, ... or 1, 2, ...). ",
+                   "Tones are treated as categories, even when they are numbers.")),
       tags$li(nows(tags$strong("speaker"), ": speaker ID (for by-speaker normalisation)")),
       tags$li(nows(tags$strong("token"), ": unique recording / utterance ID"))
     ),

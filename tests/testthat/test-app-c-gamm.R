@@ -239,6 +239,27 @@ test_that("GAMM: a data_version bump or a new upload clears the fit", {
   })
 })
 
+test_that("GAMM: the summary tables name dotted columns once", {
+  # lexical.tone holds .tone and word.item holds .item. Renamed one name at a
+  # time, .tone_ord became lexical.tone.ord and then lexicallexical.tone.ord.
+  skip_if_not_installed("mgcv")
+  d <- gamm_c_data()
+  names(d)[match(c("tone", "speaker", "item"), names(d))] <- c("lexical.tone", "spk.speaker", "word.item")
+  srv <- gamm_c_server(d)
+  shiny::testServer(srv$server, {
+    inp <- utils::modifyList(gamm_c_fit_inputs, list(
+      gamm_tone_var = "lexical.tone", gamm_speaker_var = "spk.speaker", gamm_item_var = "word.item",
+      gamm_smooth_type = "difference", gamm_rs_type = "speaker_tone"))
+    do.call(session$setInputs, inp)
+    suppressWarnings(session$setInputs(gamm_button = 1))
+    tabs <- gamm_summary_data()
+    expect_identical(tabs$p_table$Term, c("(Intercept)", "lexical.tone.ordT2"))
+    expect_identical(tabs$s_table$Smooth,
+                     c("s(time)", "s(time):lexical.tone.ordT2", "s(time,spk.speaker.lexical.tone)",
+                       "s(word.item)"))
+  })
+})
+
 test_that("GAMM: the R code starts with the Start-page steps when start_settings is given", {
   d   <- gamm_c_data()
   scr <- screen_f0_rows(d, token = "token", time = "time", f0 = "f0")

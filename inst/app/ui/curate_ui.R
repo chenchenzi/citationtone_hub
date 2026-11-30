@@ -355,7 +355,7 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
     tone_choices <- isolate({
       d <- dataset()
       if (!is.null(d) && tone_default %in% names(d))
-        sort_tones(as.character(d[[tone_default]]), natural = FALSE) else NULL
+        sort_tones(d[[tone_default]]) else NULL
     })
     src_choices <- c("Uploaded data" = "uploaded")
     if (!is.null(.nd())) src_choices <- c(src_choices, "Normalised data" = "normalised")
@@ -445,7 +445,7 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
   observe({
     d <- dataset(); req(d); v <- cvar(); req(v$tone %in% names(d))
     updateSelectizeInput(session, "curate_new_label",
-                         choices = sort_tones(as.character(d[[v$tone]]), natural = FALSE),
+                         choices = sort_tones(d[[v$tone]]),
                          selected = character(0), server = FALSE)
   })
 
@@ -464,7 +464,10 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
     d <- dataset()
     if (is.null(d)) return(NULL)
     v <- cvar(); req(v$tone %in% names(d))
-    tones <- sort_tones(as.character(d[[v$tone]]), natural = FALSE)   # 阴平 before 阳平
+    # Tone order as in the other tabs (sort_tones()): yinping before yangping,
+    # T2 before T10, and integer codes in numeric order, also once a relabel
+    # has made the column text.
+    tones <- sort_tones(d[[v$tone]])
     speakers <- if (v$speaker %in% names(d)) sort(unique(as.character(d[[v$speaker]]))) else character(0)
     facet_choices <- c("None" = "__none__",
                        "Speaker" = "__speaker__",
@@ -602,10 +605,10 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
     sub$.status <- factor(sub$.status, levels = c("other", "flagged (Inspect)", "selected"))
     pal <- c("other" = "grey72", "flagged (Inspect)" = "#e0a800", "selected" = "#d9534f")
 
-    # "All tones" panels: Chinese tone names in their traditional order, not
-    # by code point (sort_tones()).
+    # "All tones" panels in the order of the Tone menu (sort_tones()), not
+    # the locale order facet_wrap() would give text labels.
     if (all_tones && tone_needs_levels(sub[[v$tone]]))
-      sub[[v$tone]] <- factor(sub[[v$tone]], levels = sort_tones(sub[[v$tone]], natural = FALSE))
+      sub[[v$tone]] <- factor(sub[[v$tone]], levels = sort_tones(sub[[v$tone]]))
 
     p <- ggplot2::ggplot(sub, ggplot2::aes(x = .data$.x, y = .data[[v$f0]],
                                            group = .data$.grp, customdata = .data$.tok,

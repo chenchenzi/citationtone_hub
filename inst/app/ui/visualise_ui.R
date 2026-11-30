@@ -96,6 +96,14 @@ visualise_ui <- function(input, output, session, dataset, normalised_data, curat
   }
   vis_layout_col <- function(set, layout)
     paste0(set, switch(layout, sequential = "_tseq", boundary = "_tbound", "_t01"))
+  # Whether the plot (and its R code) makes tone a factor in sort_tones()
+  # order: when it colours by tone (12 tones or fewer, `n_lv`), or facets by
+  # tone with tone on neither axis.
+  vis_factor_tone <- function(input, n_lv) {
+    n_lv <= 12 ||
+      (isTRUE(input$plot_facet %in% c("tone", "speaker_tone")) &&
+         !input$tone_var %in% c(input$x_var, input$y_var))
+  }
   # The columns a line is grouped by: the token, then the part (`part`, when
   # given and in the data), then voiced_run when the data have it, so a line
   # breaks at the gaps voiced_run marks.
@@ -286,7 +294,6 @@ visualise_ui <- function(input, output, session, dataset, normalised_data, curat
                     selected = vis_pick("tone_var", vars,
                                         role_var(active_data, "tone", vars, var_patterns$tone, 3)),
                     multiple = FALSE),
-        checkboxInput("convert_tone_to_factor", "Convert Tone category as factors", TRUE),
         selectInput("speaker_var", "Select Speaker variable:",
                     choices = setNames(vars, var_types),
                     selected = vis_pick("speaker_var", vars,
@@ -396,16 +403,18 @@ visualise_ui <- function(input, output, session, dataset, normalised_data, curat
     colour_by_tone <- n_tone_lv <= 12
     one_col        <- "#3b8a6e"
 
-    # The colour scale needs a discrete tone column, so factor it (e.g. integer
-    # codes 1..5) in the order as.factor() gives, except that Chinese tone
-    # names keep their traditional order (sort_tones()); ggplot2 would sort
-    # them by code point. A factor column keeps its own levels.
-    if (colour_by_tone) {
+    # The colour scale needs a discrete tone column, so factor it (text
+    # labels, or integer codes 1..5) in the order of sort_tones(), as the
+    # other tabs and the model fits have it: Chinese tone names in their
+    # traditional order, then natural order (T2 before T10, 35 before 214).
+    # ggplot2 alone would sort text by locale. Facets by tone get the same
+    # order, also with too many tones to colour by, unless tone is on an
+    # axis. A factor column keeps its own levels. The R code below makes the
+    # same factor (tone_factor_code()).
+    if (vis_factor_tone(input, n_tone_lv)) {
       tone_col <- plot_data[[input$tone_var]]
-      if (!is.factor(tone_col) && (is.numeric(tone_col) ||
-          isTRUE(input$convert_tone_to_factor) || tone_needs_levels(tone_col))) {
-        plot_data[[input$tone_var]] <- factor(tone_col,
-                                              levels = sort_tones(tone_col, natural = FALSE))
+      if (!is.factor(tone_col)) {
+        plot_data[[input$tone_var]] <- factor(tone_col, levels = sort_tones(tone_col))
       }
     }
 
@@ -621,11 +630,14 @@ visualise_ui <- function(input, output, session, dataset, normalised_data, curat
       ""
     )
 
-    # Colour by tone only when it has few enough levels (mirrors the plot).
+    # Colour by tone only when it has few enough levels (mirrors the plot),
+    # and make tone a factor when the plot does: the colour scale needs one,
+    # also for integer tone codes, and facets by tone use its order.
     cbt <- is.null(vis_dataset()) ||
            length(unique(vis_dataset()[[input$tone_var]])) <= 12
     tone_now <- if (!is.null(vis_dataset())) vis_dataset()[[input$tone_var]]
-    if (cbt && (isTRUE(input$convert_tone_to_factor) || tone_needs_levels(tone_now))) {
+    if (is.null(vis_dataset()) ||
+        vis_factor_tone(input, length(unique(vis_dataset()[[input$tone_var]])))) {
       code_lines <- c(code_lines,
         "# Convert tone category to factor",
         tone_factor_code(input$tone_var, tone_now),

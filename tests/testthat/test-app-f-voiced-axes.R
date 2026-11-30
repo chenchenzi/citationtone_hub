@@ -447,7 +447,7 @@ test_that("Normalise counts parts with f0 at fewer than two points, with a facto
   env <- vf_env()
   d <- vf_norm_data()
   # b2's syllable 2 keeps one f0 frame; a token dropped from a factor with
-  # its level kept (Curate, with string variables as factors)
+  # its level kept (a factor column keeps its levels when rows go)
   d$f0_corrected[d$token == "b2" & d$syllable_i == 2][-3] <- NA
   d <- d[d$token != "a2", ]
   d$token <- factor(d$token, levels = c("a1", "a2", "b1", "b2"))

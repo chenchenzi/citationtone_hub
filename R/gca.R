@@ -91,9 +91,10 @@
 #' @param f0,time,token,tone,speaker,item Column names for f0, time
 #'   within token, token ID, tone category, speaker ID, and item or
 #'   word. Tone levels follow a factor's own levels, or else
-#'   [sort_tones()] with `natural = FALSE`, which puts traditional Chinese
-#'   tone names in their traditional order; the first level is the
-#'   reference.
+#'   [sort_tones()]: traditional Chinese tone names in their traditional
+#'   order, then the other labels in natural order (`T2` before `T10`,
+#'   `35` before `214`, whether the codes are numbers or text). The first
+#'   level is the reference.
 #' @param degree Polynomial degree, one of `1`, `2`, or `3`. Default
 #'   `2`.
 #' @param random_intercept_speaker,random_intercept_item Logical;

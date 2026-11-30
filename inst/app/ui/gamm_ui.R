@@ -599,6 +599,33 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
                     gamm_plot_data, gamm_formula_str, gamm_rho_val, gamm_diag_data)) rv(NULL)
   }, ignoreInit = TRUE, ignoreNULL = FALSE)
 
+  # The model's terms with the user's column names (.tone_ordT2 ->
+  # tone.ordT2, s(.time_norm,.speaker) -> s(time,speaker)). The same one-pass
+  # rename as the package's backmap_gamm_terms() (R/gamm.R), which the app
+  # cannot call: a column named lexical.tone is put in once and not renamed
+  # again. `cols` is the fit's col_names list.
+  gamm_user_names <- function(x, cols) {
+    tone    <- cols$tone
+    speaker <- cols$speaker
+    map <- c(time_norm    = cols$time,
+             tone_ord     = if (!is.null(tone)) paste0(tone, ".ord"),
+             speaker_tone = if (!is.null(speaker) && !is.null(tone)) paste0(speaker, ".", tone),
+             tone         = tone,
+             speaker      = speaker,
+             item         = cols$item,
+             duration     = cols$duration)
+    x <- as.character(x)
+    ok <- !is.na(x)
+    if (!length(map) || !any(ok)) return(x)
+    pat <- paste0("(?<=^|[:(, ])\\.(", paste(names(map), collapse = "|"), ")")
+    y <- x[ok]
+    m <- gregexpr(pat, y, perl = TRUE)
+    regmatches(y, m) <- lapply(regmatches(y, m), function(hit)
+      unname(map[substring(hit, 2L)]))
+    x[ok] <- y
+    x
+  }
+
   # --- Core computation ---
   observeEvent(input$gamm_button, {
     req(active_data())
@@ -656,11 +683,7 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     )
     if (is.null(fit)) return()
 
-    model       <- fit$model
-    tone_var    <- input$gamm_tone_var
-    speaker_var <- input$gamm_speaker_var
-    item_var    <- input$gamm_item_var
-    time_var    <- input$gamm_time_var
+    model <- fit$model
 
     if (!is.null(fit$convergence_warning)) {
       gamm_convergence_warning(fit$convergence_warning)
@@ -677,20 +700,11 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     model_sum <- summary(model)
     p_table <- as.data.frame(model_sum$p.table)
     p_table <- tibble::rownames_to_column(p_table, var = "Term")
-    p_table$Term <- gsub("^\\.tone_ord", paste0(tone_var, ".ord"), p_table$Term)
-    p_table$Term <- gsub("^\\.tone",     tone_var,                 p_table$Term)
+    p_table$Term <- gamm_user_names(p_table$Term, fit$col_names)
 
     s_table <- as.data.frame(model_sum$s.table)
     s_table <- tibble::rownames_to_column(s_table, var = "Smooth")
-    s_table$Smooth <- gsub("\\.time_norm",    time_var,                              s_table$Smooth)
-    s_table$Smooth <- gsub("\\.tone_ord",     paste0(tone_var, ".ord"),              s_table$Smooth)
-    s_table$Smooth <- gsub("\\.tone",         tone_var,                              s_table$Smooth)
-    s_table$Smooth <- gsub("\\.speaker_tone", paste0(speaker_var, ".", tone_var),    s_table$Smooth)
-    s_table$Smooth <- gsub("\\.speaker",      speaker_var,                           s_table$Smooth)
-    s_table$Smooth <- gsub("\\.item",         item_var,                              s_table$Smooth)
-    if (use_dur) {
-      s_table$Smooth <- gsub("\\.duration", dur_var, s_table$Smooth)
-    }
+    s_table$Smooth <- gamm_user_names(s_table$Smooth, fit$col_names)
 
     gamm_summary_data(list(p_table = p_table, s_table = s_table))
 

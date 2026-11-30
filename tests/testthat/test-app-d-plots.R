@@ -324,8 +324,7 @@ dp_vis_run <- function(env, ds, csv, start_cols = NULL, settings = NULL, y = "f0
     session$setInputs(show_code_button = 1)
     for (lay in layouts) {
       session$setInputs(dataset_name = sub("\\.csv$", "", csv), x_var = x, y_var = y,
-                        tone_var = "tone", speaker_var = "speaker",
-                        convert_tone_to_factor = FALSE, plot_facet = "none",
+                        tone_var = "tone", speaker_var = "speaker", plot_facet = "none",
                         vis_align_by = "syllable", vis_align_layout = lay,
                         plot_button = 1)
       p    <- current_plot()
@@ -691,8 +690,7 @@ test_that("Visualise's gap-kept layout says why the plot is empty when time is o
                  start_cols = sc)
   shiny::testServer(srv, {
     session$setInputs(dataset_name = "ms", x_var = "time_ms", y_var = "f0",
-                      tone_var = "tone", speaker_var = "speaker",
-                      convert_tone_to_factor = FALSE, plot_facet = "none",
+                      tone_var = "tone", speaker_var = "speaker", plot_facet = "none",
                       vis_align_by = "syllable", vis_align_layout = "boundary", plot_button = 1)
     err <- tryCatch(current_plot(), error = function(e) e)
     expect_s3_class(err, "shiny.silent.error")
@@ -759,8 +757,7 @@ test_that("Visualise's gap-kept layout says which tokens it leaves out when othe
   # (The plot is drawn at each change: on the other layouts, as above)
   quiet(shiny::testServer(srv, {
     session$setInputs(dataset_name = "ms", x_var = "time_ms", y_var = "f0",
-                      tone_var = "tone", speaker_var = "speaker",
-                      convert_tone_to_factor = FALSE, plot_facet = "none",
+                      tone_var = "tone", speaker_var = "speaker", plot_facet = "none",
                       vis_align_by = "syllable", vis_align_layout = "boundary", plot_button = 1)
     note <- paste(as.character(output$vis_align_warning$html), collapse = " ")
     expect_match(note, "3 tokens are not drawn.", fixed = TRUE)
@@ -847,8 +844,7 @@ test_that("Visualise's layout radio names the columns of the tier picked, and ke
                      c("In sequence (syllable_tseq)", "In sequence, gap kept (syllable_tbound)",
                        "Overlaid (syllable_t01)"))
     expect_match(html, '<option value="tier2">tier2</option>', fixed = TRUE)
-    session$setInputs(x_var = "time", y_var = "f0", tone_var = "tone", speaker_var = "speaker",
-                      convert_tone_to_factor = FALSE, plot_facet = "none",
+    session$setInputs(x_var = "time", y_var = "f0", tone_var = "tone", speaker_var = "speaker", plot_facet = "none",
                       vis_align_by = "__none__", vis_align_layout = "sequential")
     # No tier picked: nothing to rename
     expect_length(calls$log, 0)
@@ -926,8 +922,7 @@ test_that("Visualise offers Overlaid only for a tier without <tier>_i, and all t
     # syllable is the first tier: the radio is drawn with all three
     html <- paste(as.character(output$ui_visualise$html), collapse = " ")
     expect_identical(dp_radio_labels(html), three("syllable"))
-    session$setInputs(x_var = "time", y_var = "f0", tone_var = "tone", speaker_var = "speaker",
-                      convert_tone_to_factor = FALSE, plot_facet = "none",
+    session$setInputs(x_var = "time", y_var = "f0", tone_var = "tone", speaker_var = "speaker", plot_facet = "none",
                       vis_align_by = "__none__", vis_align_layout = "sequential")
     # syllable, then the gap-kept layout
     session$setInputs(vis_align_by = "syllable")
@@ -979,8 +974,7 @@ test_that("Visualise offers Overlaid only for a tier without <tier>_i, and all t
     expect_match(html, 'value="overlay" checked="checked"', fixed = TRUE)
     expect_no_match(html, 'value="sequential"', fixed = TRUE)
     expect_match(hint_of(output), one_hint, fixed = TRUE)
-    session$setInputs(x_var = "time", y_var = "f0", tone_var = "tone", speaker_var = "speaker",
-                      convert_tone_to_factor = FALSE, plot_facet = "none",
+    session$setInputs(x_var = "time", y_var = "f0", tone_var = "tone", speaker_var = "speaker", plot_facet = "none",
                       vis_align_by = "__none__", vis_align_layout = "overlay")
     session$setInputs(vis_align_by = "syllable")
     expect_identical(last()$choiceNames, three("syllable"))
