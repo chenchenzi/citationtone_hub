@@ -247,7 +247,8 @@ cluster_ui <- function(input, output, session, dataset, normalised_data,
 
     active <- active_data()
     vars <- if (!is.null(active)) names(active) else c("No dataset available")
-    var_types <- paste0(vars, " {", if (!is.null(active)) sapply(active, class) else "NA", "}")
+    data_types <- if (!is.null(active)) sapply(active, class) else "NA"
+    var_types <- paste0(vars, " {", data_types, "}")
 
     methods <- c("k-means" = "kmeans", "Hierarchical (Ward)" = "hclust")
     if (has_mclust) methods <- c(methods, "Gaussian mixture (BIC)" = "gmm")
@@ -288,7 +289,7 @@ cluster_ui <- function(input, output, session, dataset, normalised_data,
                         choices = setNames(vars, var_types),
                         selected = cl_pick("cluster_speaker_var", vars, guess_var(vars, var_patterns$speaker, 4))),
             selectInput("cluster_tone_var", "Reference tone labels (optional, for validation):",
-                        choices = c("(none)" = "__none__", setNames(vars, var_types)),
+                        choices = c("(none)" = "__none__", tone_choices(vars, data_types)),
                         selected = cl_pick("cluster_tone_var", c("__none__", vars), "__none__")),
             tags$div(style = "color:#888; font-size:0.72rem; margin-top:-6px;",
                      "Known categories or your own auditory judgements. Used only to score the clusters, never to build them."))),
@@ -458,27 +459,66 @@ cluster_ui <- function(input, output, session, dataset, normalised_data,
     base * 2 ^ (dev / 12)
   })
 
+  # The small contour on a tile: the cluster mean, drawn on one pitch scale
+  # shared by all tiles (lo to hi) so differences in register stay visible.
+  # Returns the SVG and its points ("x,y x,y ..."), which the dot that moves
+  # during playback follows (window.clPlay). x runs from pad to W - pad.
+  cl_tile_svg <- function(y, lo, hi, col, W = 132, H = 46, pad = 5) {
+    x  <- seq(0, 1, length.out = length(y))
+    ok <- is.finite(y)
+    sx <- pad + x * (W - 2 * pad)
+    sy <- if (hi > lo) H - pad - (y - lo) / (hi - lo) * (H - 2 * pad) else rep(H / 2, length(y))
+    pts <- paste(sprintf("%.1f,%.1f", sx[ok], sy[ok]), collapse = " ")
+    svg <- sprintf(paste0('<svg class="cl-spark" width="%d" height="%d" viewBox="0 0 %d %d" aria-hidden="true">',
+                          '<polyline points="%s" fill="none" stroke="%s" stroke-width="3" ',
+                          'stroke-linecap="round" stroke-linejoin="round"/>',
+                          '<circle class="cl-spark-dot" r="4.5" cx="-10" cy="-10"/></svg>'),
+                   W, H, W, H, pts, col)
+    list(pts = pts, svg = HTML(svg))
+  }
+
+  # One tile per cluster under the contour plot: its contour drawn small in
+  # the cluster's colour, its name and size, and its clip in a hidden
+  # <audio>. The tiles stand in for the plot's legend, so a tile is drawn
+  # even when its clip cannot be made (it then shows no play icon).
+  # window.clPlay (cl_play_js below) plays a clip on a click on the tile or
+  # on the curve.
   output$cluster_audio <- renderUI({
     res <- final_res(); req(res)
-    hz <- playback_hz(); req(hz)
+    cm <- res$cluster_means
+    hz <- tryCatch(playback_hz(), error = function(e) NULL)
     src <- input$cluster_sonify_source %||% "tone"
     dur <- input$cluster_sonify_dur %||% 0.7
-    players <- lapply(seq_len(nrow(hz)), function(g) {
-      wav <- tryCatch(sonify_f0(hz[g, ], dur = dur, source = src,
-                                vowel = input$cluster_sonify_vowel %||% "a"),
-                      error = function(e) NULL)
-      if (is.null(wav)) return(NULL)
-      tf <- tempfile(fileext = ".wav")
-      tuneR::writeWave(wav, tf, extensible = FALSE)
-      bin <- readBin(tf, "raw", n = file.info(tf)$size); unlink(tf)
-      uri <- paste0("data:audio/wav;base64,", base64enc::base64encode(bin))
-      tags$div(style = "display:flex; align-items:center; gap:10px; margin-bottom:5px;",
-        tags$span(style = "flex:0 0 78px; font-weight:600; font-size:0.84rem; color:#2c5f4f;",
-                  paste("Cluster", g)),
-        tags$audio(controls = NA, src = uri, type = "audio/wav",
-                   style = "height:32px; vertical-align:middle;"))
+    fin <- cm[is.finite(cm)]
+    lo <- if (length(fin)) min(fin) else 0
+    hi <- if (length(fin)) max(fin) else 1
+    tiles <- lapply(seq_len(nrow(cm)), function(g) {
+      uri <- NULL
+      wav <- if (!is.null(hz) && g <= nrow(hz))
+        tryCatch(sonify_f0(hz[g, ], dur = dur, source = src,
+                           vowel = input$cluster_sonify_vowel %||% "a"),
+                 error = function(e) NULL)
+      if (!is.null(wav)) {
+        tf <- tempfile(fileext = ".wav")
+        tuneR::writeWave(wav, tf, extensible = FALSE)
+        bin <- readBin(tf, "raw", n = file.info(tf)$size); unlink(tf)
+        uri <- paste0("data:audio/wav;base64,", base64enc::base64encode(bin))
+      }
+      sp <- cl_tile_svg(cm[g, ], lo, hi, .cluster_pal[g])
+      tags$button(type = "button", class = paste("cl-tile", if (is.null(uri)) "cl-mute"),
+        `aria-disabled` = if (is.null(uri)) "true",
+        `data-g` = g, `data-pts` = sp$pts,
+        title = if (is.null(uri)) sprintf("Cluster %d: no sound could be made for this contour", g)
+                else sprintf("Play cluster %d", g),
+        sp$svg,
+        tags$span(class = "cl-tile-lab",
+          if (!is.null(uri)) tags$span(class = "cl-ic", icon("play")),
+          tags$b(sprintf("Cluster %d", g)),
+          tags$span(class = "cl-n", sprintf("n=%d", res$sizes[g]))),
+        if (!is.null(uri))
+          tags$audio(id = paste0("cl_audio_", g), src = uri, type = "audio/wav", preload = "auto"))
     })
-    tagList(players)
+    tags$div(class = "cl-tiles", tiles)
   })
 
   # The 2-D projection depends only on the features + projection choice, not on
@@ -586,8 +626,256 @@ cluster_ui <- function(input, output, session, dataset, normalised_data,
       cluster_plot_theme(14)
     p + cjk_family_theme(p)   # no-op for this fixed English text; CJK text would need it (global.R)
   })
-  output$cluster_mean_plot <- renderPlot({ mean_plot_obj() })
   output$cluster_mean_dl <- cl_dl_plot(mean_plot_obj, "candidate_contours", w = 9, h = 5)
+
+  # The same contours on screen, drawn with plotly so a curve can be clicked.
+  # The download above keeps the ggplot. One trace per cluster, in the
+  # cluster's colour. The dot that moves along a curve while its clip plays
+  # is not a trace: window.clPlay draws it on top of the plot, so it cannot
+  # be hovered or clicked, does not stretch the y axis, and moving it does
+  # not redraw the plot. The click is handled in the browser (window.clPlay),
+  # not on the server: Safari plays sound only inside the click itself, not
+  # when a server reply comes back later.
+  output$cluster_mean_plotly <- plotly::renderPlotly({
+    res <- final_res(); k <- final_k(); cm <- res$cluster_means
+    xs <- seq(0, 1, length.out = ncol(cm))
+    ylab <- gsub("\u2080", "<sub>0</sub>", f0_axis_label(input$cluster_f0_var), fixed = TRUE)
+    p <- plotly::plot_ly()
+    for (g in seq_len(nrow(cm))) {
+      lab <- sprintf("Cluster %d (n=%d)", g, res$sizes[g])
+      p <- plotly::add_trace(p, x = xs, y = cm[g, ], type = "scatter", mode = "lines",
+                             name = lab, line = list(color = .cluster_pal[g], width = 3.5),
+                             hovertemplate = paste0("<b>", lab, "</b><br>Click to play<extra></extra>"))
+    }
+    ax <- function(title, ...) list(title = list(text = title, font = list(size = 14)),
+                                    tickfont = list(size = 13), zeroline = FALSE,
+                                    gridcolor = "#ebebeb", ...)
+    # The card's heading already says "Candidate tone contours", so the title
+    # gives the number and the method, short enough to fit on a phone.
+    p <- plotly::layout(p,
+      title = list(text = sprintf("<b>%d contours (%s)</b>", k, method_label(res$method)),
+                   x = 0.02, xanchor = "left", font = list(size = 15)),
+      xaxis = ax("normalised time", range = c(-0.02, 1.02),
+                 tickvals = c(0, 0.25, 0.5, 0.75, 1), tickformat = ".2f"),
+      yaxis = ax(ylab),
+      showlegend = FALSE,   # the tiles under the plot are its legend
+      hovermode = "closest", hoverdistance = 30, dragmode = FALSE,
+      margin = list(t = 44, l = 60, r = 10, b = 50))
+    p <- plotly::config(p, displaylogo = FALSE, displayModeBar = FALSE)
+    # The server reads no events from this plot, so plotly need not send them
+    # (it would send one per hover and one each time the curves are restyled).
+    for (ev in c("plotly_hover", "plotly_click", "plotly_relayout", "plotly_doubleclick",
+                 "plotly_afterplot"))
+      p <- plotly::event_unregister(p, ev)
+    htmlwidgets::onRender(p, "
+      function(el, x, data) {
+        if (window.clPlay) window.clPlay.bind(el, data.k);
+      }", data = list(k = nrow(cm)))
+  })
+
+  # Plays a cluster's clip when its curve or its tile is clicked, and stops
+  # it on a second click. While a clip plays, the other curves fade and a
+  # dot follows the playing curve, on the plot and on the tile, in step with
+  # the sound. Hovering a curve or a tile (with nothing playing) brings that
+  # curve forward, and it stays in front if a clip ends under the pointer.
+  # Playback also stops when its clip is paused from elsewhere or its
+  # <audio> is replaced (the tiles are drawn again when a sound option
+  # changes), so the plot is never left faded with nothing playing. A muted
+  # tile (no clip) does nothing on a click. Defined once per page; bind() is
+  # called on every plot render. The plot's dot is a <div> laid over the
+  # plot at the curve's point, which takes no clicks or hovers; the tile dot
+  # runs from x = 5 to W - 5, as in cl_tile_svg().
+  cl_play_js <- "
+  window.clPlay = window.clPlay || (function() {
+    var el = null, k = 0, cur = null, curA = null, raf = null, pts = null;
+    var hov = null, hovEl = null;
+    function audio(g) { return document.getElementById('cl_audio_' + g); }
+    function tile(g) { return document.querySelector('.cl-tile[data-g=\"' + g + '\"]'); }
+    function plotOk() {
+      return k > 0 && el && el.isConnected && window.Plotly && el.data && el.data.length >= k;
+    }
+    // g = null: every curve as drawn; otherwise g in front, the rest faded
+    function emph(g) {
+      if (!plotOk()) return;
+      var op = [], w = [], idx = [];
+      for (var i = 0; i < k; i++) {
+        var on = g === null || i === g - 1;
+        op.push(on ? 1 : 0.22); w.push(g !== null && on ? 5 : 3.5); idx.push(i);
+      }
+      Plotly.restyle(el, {opacity: op, 'line.width': w}, idx);
+    }
+    // The plot's dot at the data point (x, y), with a ring of colour col;
+    // x = null hides it. It is placed with the plot's own axes.
+    function dot(x, y, col) {
+      if (!el) return;
+      var box = el.querySelector('.svg-container');
+      var d = box ? box.querySelector('.cl-plot-dot') : null;
+      if (x === null || y === null || !isFinite(y)) { if (d) d.style.display = 'none'; return; }
+      var fl = el._fullLayout, xa = fl && fl.xaxis, ya = fl && fl.yaxis;
+      if (!box || !xa || !ya || !xa.l2p || !ya.l2p) return;
+      if (!d) { d = document.createElement('div'); d.className = 'cl-plot-dot'; box.appendChild(d); }
+      d.style.left = (xa._offset + xa.l2p(x)) + 'px';
+      d.style.top = (ya._offset + ya.l2p(y)) + 'px';
+      d.style.borderColor = col || '#2c4a5e';
+      d.style.display = 'block';
+    }
+    // The points of a curve that have a value (a cluster mean can have gaps)
+    function finite(xs, ys) {
+      var x = [], y = [];
+      for (var i = 0; i < Math.min(xs.length, ys.length); i++)
+        if (xs[i] !== null && ys[i] !== null && isFinite(xs[i]) && isFinite(ys[i])) {
+          x.push(+xs[i]); y.push(+ys[i]);
+        }
+      return {x: x, y: y};
+    }
+    function interp(xs, ys, x) {
+      var n = xs.length;
+      if (!n) return null;
+      if (x <= xs[0]) return ys[0];
+      for (var i = 1; i < n; i++) if (xs[i] >= x) {
+        var w = (x - xs[i - 1]) / (xs[i] - xs[i - 1]);
+        return ys[i - 1] + w * (ys[i] - ys[i - 1]);
+      }
+      return ys[n - 1];
+    }
+    function tileDot(g, f) {
+      var t = tile(g); if (!t) return;
+      var c = t.querySelector('.cl-spark-dot'), s = t.querySelector('svg.cl-spark');
+      if (!c || !s) return;
+      if (f === null || !pts) { c.setAttribute('cx', -10); c.setAttribute('cy', -10); return; }
+      var W = +s.getAttribute('width'), x = 5 + f * (W - 10);
+      var y = interp(pts.x, pts.y, x);
+      if (y === null) return;
+      c.setAttribute('cx', x); c.setAttribute('cy', y);
+    }
+    function readPts(g) {
+      var t = tile(g); if (!t || !t.dataset.pts) return null;
+      var xs = [], ys = [];
+      t.dataset.pts.split(' ').forEach(function(p) {
+        var v = p.split(','); xs.push(+v[0]); ys.push(+v[1]);
+      });
+      return {x: xs, y: ys};
+    }
+    // The curve the pointer is on, if its tile or plot is still there
+    function hovered() { return hovEl && hovEl.isConnected ? hov : null; }
+    // Stops the clip and resets its tile; the plot is left as it is
+    function stopAudio() {
+      if (raf) cancelAnimationFrame(raf); raf = null;
+      if (curA) { curA.pause(); curA.currentTime = 0; }
+      if (cur !== null) {
+        var t = tile(cur); if (t) t.classList.remove('playing');
+        tileDot(cur, null);
+      }
+      cur = null; curA = null; pts = null;
+    }
+    function stop() { stopAudio(); dot(null, null); emph(hovered()); }
+    function tick() {
+      if (cur === null) return;
+      var a = curA;
+      // The clip ended, was paused from elsewhere, or its <audio> was replaced
+      if (!a || a.ended || a.paused || !a.isConnected || a !== audio(cur)) { stop(); return; }
+      var f = a.duration ? Math.min(1, a.currentTime / a.duration) : 0;
+      if (plotOk()) {
+        var tr = el.data[cur - 1], c = finite(tr.x || [], tr.y || []);
+        dot(f, interp(c.x, c.y, f), tr.line && tr.line.color);
+      }
+      tileDot(cur, f);
+      raf = requestAnimationFrame(tick);
+    }
+    function play(g) {
+      g = +g;
+      if (cur === g) { stop(); return; }
+      var a = audio(g);
+      if (!a) return;          // no clip for this cluster: leave what plays alone
+      stopAudio();
+      cur = g; curA = a; pts = readPts(g);
+      var t = tile(g); if (t) t.classList.add('playing');
+      emph(g); dot(null, null);
+      a.currentTime = 0;
+      var pr = a.play();
+      if (pr && pr.catch) pr.catch(function() { if (curA === a) stop(); });
+      raf = requestAnimationFrame(tick);
+    }
+    // src: the tile or plot the pointer is on (null when it leaves)
+    function hover(g, src) {
+      hov = g; hovEl = g === null ? null : src;
+      if (cur === null) emph(g);
+    }
+    document.addEventListener('click', function(e) {
+      var b = e.target.closest ? e.target.closest('.cl-tile') : null;
+      if (!b) return;
+      e.preventDefault();
+      if (!b.classList.contains('cl-mute')) play(b.getAttribute('data-g'));
+    });
+    document.addEventListener('mouseover', function(e) {
+      var b = e.target.closest ? e.target.closest('.cl-tile') : null;
+      if (b && !(e.relatedTarget && b.contains(e.relatedTarget))) hover(+b.getAttribute('data-g'), b);
+    });
+    document.addEventListener('mouseout', function(e) {
+      var b = e.target.closest ? e.target.closest('.cl-tile') : null;
+      if (b && !(e.relatedTarget && b.contains(e.relatedTarget))) hover(null);
+    });
+    var hs = null;   // the plot handlers bind() gave el, so a second bind() replaces them
+    return {
+      bind: function(e, kk) {
+        stopAudio();
+        hov = null; hovEl = null;
+        if (el && hs && el.removeListener) for (var n in hs) el.removeListener(n, hs[n]);
+        el = e; k = kk;
+        hs = {
+          plotly_click: function(d) {
+            var p = d && d.points && d.points[0];
+            if (p && p.curveNumber < k) play(p.curveNumber + 1);
+          },
+          plotly_hover: function(d) {
+            var l = e.querySelector('.nsewdrag'); if (l) l.style.cursor = 'pointer';
+            var p = d && d.points && d.points[0];
+            if (p && p.curveNumber < k) hover(p.curveNumber + 1, e);
+          },
+          plotly_unhover: function() {
+            var l = e.querySelector('.nsewdrag'); if (l) l.style.cursor = '';
+            hover(null);
+          }
+        };
+        for (var m in hs) e.on(m, hs[m]);
+      },
+      play: play, stop: stop
+    };
+  })();"
+
+  cl_play_css <- "
+  .cl-tiles { display:flex; flex-wrap:wrap; gap:10px; margin:4px 0 12px; }
+  .cl-tile { display:flex; flex-direction:column; align-items:flex-start; gap:2px;
+    padding:6px 10px 6px 8px; min-width:150px; border:1px solid #d5dde5; border-radius:10px;
+    background:#fff; color:#2c4a5e; font:inherit; text-align:left; cursor:pointer;
+    transition:background .15s, border-color .15s, box-shadow .15s; }
+  .cl-tile:hover { background:#f7fafc; border-color:#b9c6d2; }
+  .cl-tile:focus-visible { outline:2px solid #5aae96; outline-offset:2px; }
+  .cl-tile.playing { background:#f1f8f4; border-color:#5aae96; box-shadow:0 0 0 1px #5aae96; }
+  .cl-tile.cl-mute { cursor:default; }
+  .cl-tile.cl-mute:hover { background:#fff; border-color:#d5dde5; }
+  .cl-tile .cl-spark { display:block; }
+  .cl-tile .cl-spark-dot { fill:#fff; stroke:#2c4a5e; stroke-width:1.8; }
+  .cl-tile-lab { display:flex; align-items:center; gap:6px; font-size:0.84rem; }
+  .cl-tile .cl-ic { font-size:0.7rem; color:#5a6b78; }
+  .cl-tile.playing .cl-ic .fa-play:before { content:'\\f04d'; }
+  .cl-tile .cl-n { color:#7a8894; font-size:0.8rem; }
+  /* plotly sets margin:0 on the divs inside a plot, so a transform centres it */
+  .cl-plot-dot { position:absolute; display:none; width:17px; height:17px;
+    transform:translate(-50%, -50%); box-sizing:border-box; border-radius:50%;
+    background:#fff; border:2px solid #2c4a5e; pointer-events:none; }
+  .cl-listen-hint { color:#5a6b78; font-size:0.84rem; margin:6px 0 6px; }
+  .cl-sound-opts { display:flex; gap:16px; flex-wrap:wrap; align-items:flex-start;
+    font-size:0.88rem; color:#3f5a72; }
+  .cl-sound-opts .form-group { margin-bottom:4px; }
+  /* On a phone, two tiles to a row: the tiles share the row and their
+     contours shrink to fit (the dot keeps to the contour's own units). */
+  @media (max-width: 480px) {
+    .cl-tiles { gap:8px; }
+    .cl-tile { min-width:0; flex:1 1 120px; max-width:calc(50% - 4px); padding:6px; }
+    .cl-tile .cl-spark { width:100%; height:auto; }
+  }
+  "
 
   # --- compare candidate k (small multiples; uses the CHOSEN method) ---
   # Reacts to the compare-range slider, so the user can line up e.g. 6, 7, 8
@@ -790,14 +1078,14 @@ cluster_ui <- function(input, output, session, dataset, normalised_data,
                  "Starts at the suggested number. Drag to re-cut: the candidate contours, dendrogram, token map, group names and the published labels all follow this."),
         sliderInput("cluster_ngroups", NULL, min = 2, max = kmax,
                     value = min(max(2L, r$k), kmax), step = 1, width = "340px")),
+      tags$style(HTML(cl_play_css)),
+      tags$script(HTML(cl_play_js)),
       sec("Candidate tone contours", "wave-square",
-        plotOutput("cluster_mean_plot", height = "340px"),
-        dlbtn("cluster_mean_dl"),
-        uiOutput("cluster_confidence")),
-      sec("Listen to the contours", "headphones",
-        tags$p(style = "color:#666; font-size:0.82rem; margin:0 0 8px;",
-          "Hear each candidate as a pitch glide along its mean contour."),
-        tags$div(style = "display:flex; gap:16px; flex-wrap:wrap; align-items:flex-end; margin-bottom:10px;",
+        plotly::plotlyOutput("cluster_mean_plotly", height = "340px"),
+        tags$p(class = "cl-listen-hint", icon("headphones"),
+               " Click a curve or a tile to hear it as a pitch glide. Click again to stop."),
+        uiOutput("cluster_audio"),
+        tags$div(class = "cl-sound-opts",
           radioButtons("cluster_sonify_source", "Timbre",
                        c("Pure tone" = "tone", "Complex tone" = "complex", "Vowel" = "vowel"),
                        selected = "tone", inline = TRUE),
@@ -812,7 +1100,8 @@ cluster_ui <- function(input, output, session, dataset, normalised_data,
           conditionalPanel("input.cluster_sonify_pitch == 'shape'",
             sliderInput("cluster_sonify_base", "Base pitch (Hz)",
                         min = 80, max = 300, value = 150, step = 10, width = "150px"))),
-        uiOutput("cluster_audio")),
+        dlbtn("cluster_mean_dl"),
+        uiOutput("cluster_confidence")),
       conditionalPanel("input.cluster_method == 'hclust'",
         sec("Dendrogram (hierarchical merge tree)", "sitemap",
           tags$p(style = "color:#666; font-size:0.82rem; margin:0 0 6px 0;",

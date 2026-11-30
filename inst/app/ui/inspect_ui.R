@@ -322,7 +322,7 @@ inspect_ui <- function(input, output, session, dataset, inspect_result = reactiv
                     choices = setNames(vars, var_types),
                     selected = sel("inspect_speaker_var")),
         selectInput("inspect_tone_var", "Select Tone category variable (optional):",
-                    choices = c("(none)" = "", setNames(vars, var_types)),
+                    choices = c("(none)" = "", tone_choices(vars, data_types)),
                     selected = sel("inspect_tone_var", c("", vars))),
         selectInput("inspect_intensity_var",
                     "Select Intensity (dB) variable (optional):",

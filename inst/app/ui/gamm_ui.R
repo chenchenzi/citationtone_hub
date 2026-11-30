@@ -474,7 +474,7 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
                     choices = setNames(vars, var_types),
                     selected = role_var(active, "speaker", vars, var_patterns$speaker, 4)),
         selectInput("gamm_tone_var", "Select Tone category variable:",
-                    choices = setNames(vars, var_types),
+                    choices = tone_choices(vars, data_types),
                     selected = role_var(active, "tone", vars, var_patterns$tone, 5)),
         selectInput("gamm_item_var", "Select Item variable (word/syllable type):",
                     choices = setNames(vars, var_types),

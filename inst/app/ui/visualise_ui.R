@@ -290,7 +290,7 @@ visualise_ui <- function(input, output, session, dataset, normalised_data, curat
         uiOutput("vis_f0_note"),
         tags$hr(),
         selectInput("tone_var", "Select Tone category variable:",
-                    choices = setNames(vars, var_types),
+                    choices = tone_choices(vars, data_types),
                     selected = vis_pick("tone_var", vars,
                                         role_var(active_data, "tone", vars, var_patterns$tone, 3)),
                     multiple = FALSE),

@@ -756,3 +756,23 @@ test_that("a GCA fitting error names the user's columns, not the fit's own", {
                        "problems: spk\\1, w$", "x.tone", "f0"))
   })
 })
+
+test_that("the Tone menus of Model and GCA say the column is used as a factor", {
+  env <- mg_env()
+  # Model (Polynomials): tones as text
+  d <- mg_data()
+  shiny::testServer(mg_model(env, d), {
+    ui <- output$ui_model
+    opts <- expect_tone_menu(ui, "model_tone_var", d, plain_id = "model_speaker_var")
+    expect_identical(names(opts)[opts == "tone"], "tone {character \u2192 factor}")
+    expect_identical(mg_selected(ui, "model_tone_var"), "tone")
+  })
+  # GCA: Chao tone codes as integers
+  di <- transform(d, tone = ifelse(tone == "T1", 55L, 35L))
+  shiny::testServer(mg_gca(env, di), {
+    ui <- output$ui_gca
+    opts <- expect_tone_menu(ui, "gca_tone_var", di, plain_id = "gca_speaker_var")
+    expect_identical(names(opts)[opts == "tone"], "tone {integer \u2192 factor}")
+    expect_identical(mg_selected(ui, "gca_tone_var"), "tone")
+  })
+})

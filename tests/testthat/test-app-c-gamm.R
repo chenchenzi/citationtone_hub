@@ -497,3 +497,19 @@ test_that("GAMM: a word_t01 whose f0 misses 0 or 1 gets the notice, judged per w
     expect_match(gamm_c_html(output$gamm_timenorm_note), "(see the notice above)", fixed = TRUE)
   })
 })
+
+test_that("GAMM: the Tone menu says the column is used as a factor", {
+  # Tones as an ordered factor: two classes, so sapply(d, class) is a list
+  d <- gamm_c_data()
+  d$tone <- factor(d$tone, ordered = TRUE)
+  expect_true(is.list(sapply(d, class)))
+  srv <- gamm_c_server(d)
+  shiny::testServer(srv$server, {
+    ui <- output$ui_gamm
+    opts <- expect_tone_menu(ui, "gamm_tone_var", d, plain_id = "gamm_speaker_var")
+    expect_identical(names(opts)[opts == "tone"], "tone {factor}")
+    expect_identical(names(opts)[opts == "item"], "item {character \u2192 factor}")
+    expect_identical(names(opts)[opts == "time"], "time {numeric \u2192 factor}")
+    expect_identical(gamm_c_selected(gamm_c_html(ui), "gamm_tone_var"), "tone")
+  })
+})

@@ -775,6 +775,26 @@ screened_f0_note <- function(data, f0_col, start_cols) {
 }
 
 # ---------------------------------------------------------------------------
+# tone_choices(): the choices of a Tone menu. As in the other menus each
+# column reads "name {type}", and here the tag also says that the column is
+# used as a factor, whatever it holds: "tone {integer -> factor}" (with an
+# arrow), so numbers read as tone labels, not amounts. A factor column reads
+# "{factor}". `types` is sapply(data, class) or "NA" before any data.
+# sapply() gives a character vector when each column has one class, a list
+# when only some have two, and a matrix (one column per data column) when
+# every column has two, as with an ordered factor next to a date-time.
+# ---------------------------------------------------------------------------
+tone_choices <- function(vars, types) {
+  if (is.matrix(types)) types <- lapply(seq_len(ncol(types)), function(j) types[, j])
+  types <- rep_len(if (is.list(types)) types else as.list(types), length(vars))
+  base  <- vapply(types, function(t) as.character(t)[1], "")
+  fac   <- vapply(types, function(t) any(t %in% c("factor", "ordered")), logical(1))
+  tag   <- ifelse(fac, "factor",
+                  ifelse(is.na(base) | base == "NA", base, paste(base, "\u2192 factor")))
+  stats::setNames(vars, paste0(vars, " {", tag, "}"))
+}
+
+# ---------------------------------------------------------------------------
 # tone_factor_code(): the "Show R code" line that makes tone column `var` a
 # factor (ordered = TRUE: an ordered factor, named `to`) with the levels the
 # app uses, those of shinytone::sort_tones() (the fits' tone_factor()).

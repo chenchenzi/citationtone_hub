@@ -41,15 +41,20 @@ dp_quiet <- function(expr) {
   })
 }
 
-# Curate bound to data `d`, with the Start page's columns.
-dp_curate <- function(env, d) {
-  dp_bind(env, "curate_ui", dataset_in = shiny::reactiveVal(d),
-          normalised_data = shiny::reactiveVal(NULL), curated_data = shiny::reactiveVal(NULL),
-          inspect_result = shiny::reactiveVal(NULL), cluster_data = shiny::reactiveVal(NULL),
+# Curate bound to data `d`, with the Start page's columns. showNotification()
+# is `notify` (silent by default; dp_notes() keeps the messages); pass
+# `curated` or `inspect` to read what Curate publishes or to set Inspect's
+# result, and `data_in` to change the data later.
+dp_curate <- function(env, d, notify = function(...) invisible(NULL),
+                      curated = shiny::reactiveVal(NULL), inspect = shiny::reactiveVal(NULL),
+                      data_in = shiny::reactiveVal(d)) {
+  dp_bind(env, "curate_ui", dataset_in = data_in,
+          normalised_data = shiny::reactiveVal(NULL), curated_data = curated,
+          inspect_result = inspect, cluster_data = shiny::reactiveVal(NULL),
           curated_norm_data = shiny::reactiveVal(NULL),
           start_cols = shiny::reactiveVal(list(token = "token", time = "time", f0 = "f0")),
           data_version = shiny::reactiveVal(0L), start_settings = NULL,
-          showNotification = function(...) invisible(NULL))
+          showNotification = notify)
 }
 # Inside testServer: show every tone (or one), then wait out the debounce.
 dp_curate_view <- function(session, tone = "__all__") {
@@ -153,13 +158,13 @@ test_that("Curate's lines break at the gaps voiced_run marks, keyed by the token
     clk <- data.frame(curveNumber = 0L, pointNumber = 0L, x = 0.015, y = 200, customdata = "S1_a")
     session$setInputs(`plotly_click-curate_plot` = as.character(jsonlite::toJSON(clk)))
     expect_identical(rv_selection(), "S2_a")
-    # Hover shows the token only, on every point
+    # Hover shows the token (nothing is curated yet), on every point
     for (t in pts) {
       expect_identical(t$hoverinfo, "text")
       txt <- unname(dp_chr(t$text))
       cdt <- unname(dp_chr(t$customdata))
       if (length(txt) == 1) txt <- rep(txt, length(cdt))   # plotly writes one text for all
-      expect_identical(txt, paste0(".tok: ", cdt))
+      expect_identical(txt, cdt)
     }
   }))
 })
@@ -244,6 +249,962 @@ test_that("on f0_long.csv after removal, Curate's All tones view draws no line a
 
   # The rows kept (removal unticked): the same pieces
   expect_identical(dp_piece_keys(pieces_of(raw)), dp_piece_keys(fixed))
+})
+
+# ---- Curate: the next group, Undo, what the plot shows, the keys ------------
+# Relabel, Exclude and Clear curation empty the selection for the next group;
+# Undo last step puts back a step and the selection it acted on; the plot
+# draws relabelled tokens in blue and excluded ones dotted, the selection in
+# red over both; a box or lasso started with Option / Alt takes tokens out;
+# the status box counts what is curated; the page script (window.curatePlot
+# and the keys), run in node with a stand-in page.
+
+# A showNotification() for dp_curate() that keeps each message in rec$notes.
+dp_notes <- function() {
+  rec <- new.env()
+  rec$notes <- character(0)
+  rec$notify <- function(ui, ...) {
+    rec$notes <- c(rec$notes, paste(as.character(ui), collapse = ""))
+    invisible(NULL)
+  }
+  rec
+}
+dp_last_note <- function(rec) rec$notes[length(rec$notes)]
+
+# Inside testServer: press an action button once more.
+dp_press <- function(session, id) {
+  n <- shiny::isolate(session$input[[id]])
+  do.call(session$setInputs, stats::setNames(list(if (is.null(n)) 1L else n + 1L), id))
+}
+
+# Inside testServer: a box or lasso over the lines of `toks`, or a click on
+# one, as the plot sends it. Each event differs from the one before (in
+# pointNumber), as in the browser, where each is sent as an event.
+dp_event <- function(session, event, toks) {
+  n <- session$userData$dp_n
+  n <- if (is.null(n)) 1L else n + 1L
+  session$userData$dp_n <- n
+  ev <- data.frame(curveNumber = 0L, pointNumber = 100L * n + seq_along(toks) - 1L,
+                   x = 0.015, y = 200, customdata = toks)
+  do.call(session$setInputs, stats::setNames(list(as.character(jsonlite::toJSON(ev))),
+                                              paste0(event, "-curate_plot")))
+}
+dp_box   <- function(session, toks) dp_event(session, "plotly_selected", toks)
+dp_click <- function(session, tok)  dp_event(session, "plotly_click", tok)
+
+# The points of a rendered Curate plot's line (mode "lines") or point
+# ("markers") traces, one row each: the trace's name (the status), the token
+# (customdata), the hover text, the colour and the line's dash.
+dp_points <- function(traces, mode = "markers") {
+  rows <- lapply(Filter(function(t) grepl(mode, t$mode, fixed = TRUE), traces), function(t) {
+    cd <- dp_chr(t$customdata)
+    tx <- dp_chr(t$text)
+    if (length(tx) == 1) tx <- rep(tx, length(cd))
+    col <- if (mode == "lines") t$line$color else t$marker$color
+    data.frame(status = t$name, token = cd, text = tx,
+               colour = if (is.null(col)) NA_character_ else col,
+               dash = if (is.null(t$line$dash)) NA_character_ else t$line$dash,
+               stringsAsFactors = FALSE)[!is.na(cd), , drop = FALSE]
+  })
+  do.call(rbind, rows)
+}
+# One value of `col` per token (several, comma-separated, would be a bug).
+dp_by_token <- function(P, col) {
+  sapply(split(P[[col]], P$token), function(s) paste(unique(s), collapse = ","))
+}
+
+test_that("Curate's Relabel, Exclude and Clear curation empty the selection, and a second group keeps its own label", {
+  skip_if_not_installed("plotly")
+  env <- dp_env()
+  d   <- suppressMessages(drop_rows_without_f0(dp_raw()))
+  rec <- dp_notes()
+  curated_data <- shiny::reactiveVal(NULL)
+  dp_quiet(shiny::testServer(dp_curate(env, d, notify = rec$notify, curated = curated_data), {
+    dp_curate_view(session)
+    invisible(output$curate_plot)
+    tone_of <- function(tok) unique(curated_data()$tone[curated_data()$token == tok])
+
+    # The first group: S1_a to "x", with a reason
+    dp_box(session, "S1_a")
+    expect_identical(rv_selection(), "S1_a")
+    session$setInputs(curate_new_label = "x", curate_note = "colloquial")
+    dp_press(session, "curate_relabel_apply")
+    expect_identical(rv_relabel(), c(S1_a = "x"))
+    expect_identical(rv_note(), c(S1_a = "colloquial"))
+    expect_identical(rv_selection(), character(0))
+    expect_identical(tone_of("S1_a"), "x")
+
+    # The next group: S2_a to "y". S1_a is no longer selected, so it stays
+    # "x" (when the selection was kept, S1_a went to "y" as well)
+    dp_box(session, "S2_a")
+    expect_identical(rv_selection(), "S2_a")
+    session$setInputs(curate_new_label = "y", curate_note = "")
+    dp_press(session, "curate_relabel_apply")
+    expect_identical(rv_relabel(), c(S1_a = "x", S2_a = "y"))
+    expect_identical(rv_note(), c(S1_a = "colloquial"))
+    expect_identical(rv_selection(), character(0))
+    expect_identical(c(tone_of("S1_a"), tone_of("S2_a"), tone_of("S1_b")), c("x", "y", "T1"))
+    expect_identical(rv_log()$token, c("S1_a", "S2_a"))
+    expect_identical(rv_log()$to, c("x", "y"))
+
+    # Exclude S1_b: it leaves the curated data, the relabels stay
+    dp_box(session, "S1_b")
+    session$setInputs(curate_note = "creaky")
+    dp_press(session, "curate_exclude_apply")
+    expect_identical(rv_exclude(), "S1_b")
+    expect_identical(rv_note(), c(S1_a = "colloquial", S1_b = "creaky"))
+    expect_identical(rv_selection(), character(0))
+    expect_false("S1_b" %in% curated_data()$token)
+    expect_identical(rv_relabel(), c(S1_a = "x", S2_a = "y"))
+
+    # Clear curation on S1_a and S1_b: their relabel, exclusion and note go
+    dp_box(session, c("S1_a", "S1_b"))
+    dp_press(session, "curate_clear_apply")
+    expect_identical(rv_relabel(), c(S2_a = "y"))
+    expect_identical(rv_exclude(), character(0))
+    expect_length(rv_note(), 0)
+    expect_identical(rv_selection(), character(0))
+    expect_identical(tail(rv_log()$action, 2), c("clear", "clear"))
+    expect_identical(c(tone_of("S1_a"), tone_of("S1_b")), c("T1", "T1"))
+
+    # With nothing selected, each one says so and changes nothing, and
+    # leaves no step to undo
+    n_undo <- length(rv_undo())
+    for (b in c("curate_relabel_apply", "curate_exclude_apply", "curate_clear_apply"))
+      dp_press(session, b)
+    expect_identical(rv_relabel(), c(S2_a = "y"))
+    expect_identical(rv_exclude(), character(0))
+    expect_length(rv_undo(), n_undo)
+    expect_identical(sum(rec$notes == "Select one or more tokens first."), 2L)
+  }))
+})
+
+test_that("Curate: a box or lasso started with Option / Alt takes its tokens out, other drags add, a click toggles", {
+  skip_if_not_installed("plotly")
+  env <- dp_env()
+  d   <- suppressMessages(drop_rows_without_f0(dp_raw()))
+  dp_quiet(shiny::testServer(dp_curate(env, d), {
+    dp_curate_view(session)
+    invisible(output$curate_plot)
+    # No drag seen yet (no mode): a box adds
+    dp_box(session, c("S1_a", "S2_a"))
+    expect_identical(rv_selection(), c("S1_a", "S2_a"))
+    session$setInputs(curate_sel_mode = "add")
+    dp_box(session, c("S2_a", "S1_b"))
+    expect_identical(rv_selection(), c("S1_a", "S2_a", "S1_b"))
+
+    # Option / Alt held: the tokens dragged over leave the selection
+    session$setInputs(curate_sel_mode = "remove")
+    dp_box(session, c("S1_a", "S1_b"))
+    expect_identical(rv_selection(), "S2_a")
+    # ... and tokens not selected are left as they are
+    dp_box(session, "S1_a")
+    expect_identical(rv_selection(), "S2_a")
+    # The next drag without Option adds again
+    session$setInputs(curate_sel_mode = "add")
+    dp_box(session, "S1_a")
+    expect_identical(rv_selection(), c("S2_a", "S1_a"))
+
+    # A click toggles one token, whatever the last drag was
+    session$setInputs(curate_sel_mode = "remove")
+    dp_click(session, "S1_b")
+    expect_identical(rv_selection(), c("S2_a", "S1_a", "S1_b"))
+    dp_click(session, "S1_b")
+    expect_identical(rv_selection(), c("S2_a", "S1_a"))
+    session$setInputs(curate_sel_mode = "add")
+    dp_click(session, "S2_a")
+    expect_identical(rv_selection(), "S1_a")
+    P <- dp_points(dp_traces(output$curate_plot))
+    expect_identical(unique(P$token[P$status == "selected"]), "S1_a")
+
+    # The buttons the keys A, I and Q press: all in the view, invert, clear
+    dp_press(session, "curate_sel_all")
+    expect_setequal(rv_selection(), c("S1_a", "S1_b", "S2_a"))
+    dp_press(session, "curate_invert")
+    expect_identical(rv_selection(), character(0))
+    dp_box(session, "S1_b")
+    dp_press(session, "curate_clear_selection")
+    expect_identical(rv_selection(), character(0))
+  }))
+})
+
+test_that("Curate's Undo puts back each step and the selection it acted on, the last step first", {
+  skip_if_not_installed("plotly")
+  env <- dp_env()
+  d   <- suppressMessages(drop_rows_without_f0(dp_raw()))
+  rec <- dp_notes()
+  curated_data <- shiny::reactiveVal(NULL)
+  dp_quiet(shiny::testServer(dp_curate(env, d, notify = rec$notify, curated = curated_data), {
+    dp_curate_view(session)
+    invisible(output$curate_plot)
+    state <- function() list(relabel = rv_relabel(), exclude = rv_exclude(), note = rv_note(),
+                             log = rv_log(), selection = rv_selection())
+    undo  <- function() { dp_press(session, "curate_undo"); state() }
+
+    # Nothing done yet
+    s0 <- state()
+    expect_identical(undo(), s0)
+    expect_identical(dp_last_note(rec), "Nothing to undo.")
+
+    # 1. Relabel S1_a and S1_b to "x", with a reason
+    dp_box(session, c("S1_a", "S1_b"))
+    session$setInputs(curate_new_label = "x", curate_note = "why")
+    sel1 <- rv_selection()
+    dp_press(session, "curate_relabel_apply")
+    s1 <- state()
+    # 2. Exclude S2_a
+    dp_box(session, "S2_a")
+    session$setInputs(curate_note = "")
+    dp_press(session, "curate_exclude_apply")
+    s2 <- state()
+    # 3. Clear curation on S1_b
+    dp_box(session, "S1_b")
+    dp_press(session, "curate_clear_apply")
+    expect_identical(rv_relabel(), c(S1_a = "x"))
+    # 4. Exclude all relabelled (S1_a), with S2_a selected: the selection stays
+    dp_box(session, "S2_a")
+    s3 <- state()
+    dp_press(session, "curate_exclude_relabelled")
+    expect_identical(rv_exclude(), c("S2_a", "S1_a"))
+    expect_identical(rv_selection(), "S2_a")
+    # 5. Reset all curation, with S1_b selected too
+    dp_box(session, "S1_b")
+    s4 <- state()
+    dp_press(session, "curate_reset")
+    expect_identical(state()[c("relabel", "exclude", "note", "selection")],
+                     s0[c("relabel", "exclude", "note", "selection")])
+    expect_identical(nrow(rv_log()), 0L)
+    expect_length(rv_undo(), 5)
+
+    # Each Undo puts back the step before, with the selection it acted on
+    expect_identical(undo(), s4)
+    expect_identical(dp_last_note(rec), "Undone: reset all curation.")
+    expect_identical(undo(), s3)
+    expect_identical(dp_last_note(rec), "Undone: exclude all 1 relabelled token(s).")
+    expect_identical(undo(), modifyList(s2, list(selection = "S1_b")))
+    expect_identical(dp_last_note(rec), "Undone: clear curation on 1 token(s).")
+    expect_identical(undo(), modifyList(s1, list(selection = "S2_a")))
+    expect_identical(dp_last_note(rec), "Undone: exclude 1 token(s).")
+    expect_identical(undo(), modifyList(s0, list(selection = sel1)))
+    expect_identical(dp_last_note(rec), "Undone: relabel 2 token(s) to \"x\".")
+    expect_null(curated_data())
+    expect_length(rv_undo(), 0)
+    # Nothing more to undo; the state stays
+    expect_identical(undo(), modifyList(s0, list(selection = sel1)))
+    expect_identical(dp_last_note(rec), "Nothing to undo.")
+
+    # An undone step can be done again, and undone again
+    dp_press(session, "curate_relabel_apply")
+    expect_identical(rv_relabel(), c(S1_a = "x", S1_b = "x"))
+    expect_identical(rv_selection(), character(0))
+    expect_identical(undo()$relabel, s0$relabel)
+  }))
+})
+
+test_that("Curate's Undo after a resume from file; a new upload empties the undo list; it keeps the last 50 steps", {
+  skip_if_not_installed("plotly")
+  env <- dp_env()
+  d   <- suppressMessages(drop_rows_without_f0(dp_raw()))
+  # An Annotated CSV: S1_a relabelled to "x" (with a note), S2_a excluded
+  ann <- d
+  ann$tone_relabelled <- ifelse(ann$token == "S1_a", "x", ann$tone)
+  ann$excluded <- ann$token == "S2_a"
+  ann$curate_note <- ifelse(ann$token == "S1_a", "from file", "")
+  f <- tempfile(fileext = ".csv")
+  on.exit(unlink(f), add = TRUE)
+  utils::write.csv(ann, f, row.names = FALSE)
+
+  rec <- dp_notes()
+  dp_quiet(shiny::testServer(dp_curate(env, d, notify = rec$notify), {
+    dp_curate_view(session)
+    invisible(output$curate_plot)
+    # Before the resume: S1_b relabelled to "z"
+    dp_box(session, "S1_b")
+    session$setInputs(curate_new_label = "z", curate_note = "")
+    dp_press(session, "curate_relabel_apply")
+    before <- list(rv_relabel(), rv_exclude(), rv_note(), rv_log())
+    session$setInputs(curate_resume_file = list(name = "annotated.csv", datapath = f,
+                                                size = file.size(f), type = "text/csv"))
+    expect_identical(rv_relabel(), c(S1_a = "x"))
+    expect_identical(rv_exclude(), "S2_a")
+    expect_identical(rv_note(), c(S1_a = "from file"))
+    expect_identical(rv_log()$action, c("relabel (restored)", "exclude (restored)"))
+    # Undo: the curation from before the resume
+    dp_press(session, "curate_undo")
+    expect_identical(list(rv_relabel(), rv_exclude(), rv_note(), rv_log()), before)
+    expect_identical(dp_last_note(rec), "Undone: resume from annotated.csv.")
+
+    # A new upload starts a new curation, with nothing to undo
+    dp_box(session, "S2_a")
+    dp_press(session, "curate_exclude_apply")
+    expect_length(rv_undo(), 2)
+    session$setInputs(uploadfile = list(name = "other.csv", datapath = tempfile()))
+    expect_length(rv_undo(), 0)
+    expect_length(rv_relabel(), 0)
+    expect_length(rv_exclude(), 0)
+    dp_press(session, "curate_undo")
+    expect_identical(dp_last_note(rec), "Nothing to undo.")
+    expect_length(rv_exclude(), 0)
+
+    # The list keeps the last 50 steps: after S1_a to "x" and 50 relabels of
+    # S1_b, the first relabel can no longer be undone, the others can
+    dp_box(session, "S1_a")
+    session$setInputs(curate_new_label = "x")
+    dp_press(session, "curate_relabel_apply")
+    for (i in 1:50) {
+      dp_box(session, "S1_b")
+      session$setInputs(curate_new_label = paste0("v", i))
+      dp_press(session, "curate_relabel_apply")
+    }
+    expect_length(rv_undo(), 50)
+    expect_identical(rv_undo()[[1]]$what, "relabel 1 token(s) to \"v1\"")
+    for (i in 1:50) dp_press(session, "curate_undo")
+    expect_identical(rv_relabel(), c(S1_a = "x"))
+    dp_press(session, "curate_undo")
+    expect_identical(dp_last_note(rec), "Nothing to undo.")
+    expect_identical(rv_relabel(), c(S1_a = "x"))
+  }))
+})
+
+test_that("Curate's plot: relabelled in blue, excluded dotted, the selection in red over both; the hover says what was done", {
+  skip_if_not_installed("plotly")
+  env <- dp_env()
+  d   <- suppressMessages(drop_rows_without_f0(dp_raw()))
+  inspect_result <- shiny::reactiveVal(NULL)
+  dp_quiet(shiny::testServer(dp_curate(env, d, inspect = inspect_result), {
+    dp_curate_view(session)
+    # Inspect flagged all three
+    inspect_result(data.frame(token = c("S1_a", "S1_b", "S2_a"), flagged_token = TRUE))
+    session$flushReact()
+    # S1_a relabelled to "x"; S2_a relabelled to "y" and excluded; S1_b only flagged
+    dp_box(session, "S1_a")
+    session$setInputs(curate_new_label = "x", curate_note = "")
+    dp_press(session, "curate_relabel_apply")
+    dp_box(session, "S2_a")
+    session$setInputs(curate_new_label = "y")
+    dp_press(session, "curate_relabel_apply")
+    dp_box(session, "S2_a")
+    dp_press(session, "curate_exclude_apply")
+
+    tr <- dp_traces(output$curate_plot)
+    expect_true(all(c("relabelled", "excluded", "flagged (Inspect)") %in% vapply(tr, `[[`, "", "name")))
+    for (mode in c("lines", "markers")) {
+      P <- dp_points(tr, mode)
+      # Excluded over relabelled over flagged
+      expect_identical(dp_by_token(P, "status"),
+                       c(S1_a = "relabelled", S1_b = "flagged (Inspect)", S2_a = "excluded"), label = mode)
+      # The colours: blue, amber, grey
+      expect_match(P$colour[P$status == "relabelled"], "^rgba\\(59,125,216,", label = mode)
+      expect_match(P$colour[P$status == "flagged (Inspect)"], "^rgba\\(224,168,0,", label = mode)
+      expect_match(P$colour[P$status == "excluded"], "^rgba\\(138,150,160,", label = mode)
+      # The hover names the token and what was done to it; customdata is
+      # the token alone
+      expect_identical(dp_by_token(P, "text"),
+                       c(S1_a = "S1_a<br>relabelled to x", S1_b = "S1_b",
+                         S2_a = "S2_a<br>relabelled to y<br>excluded"), label = mode)
+    }
+    # The excluded lines are dotted, and no others
+    L <- dp_points(tr, "lines")
+    expect_identical(unique(L$dash[L$status == "excluded"]), "dot")
+    expect_false(any(L$dash[L$status != "excluded"] %in% "dot"))
+    expect_true(all(vapply(Filter(function(t) grepl("markers", t$mode, fixed = TRUE), tr),
+                           function(t) identical(t$hoverinfo, "text"), NA)))
+
+    # The selection is red over excluded and relabelled; the hover still
+    # says what was done
+    dp_box(session, c("S2_a", "S1_a"))
+    tr <- dp_traces(output$curate_plot)
+    for (mode in c("lines", "markers")) {
+      P <- dp_points(tr, mode)
+      expect_identical(dp_by_token(P, "status"),
+                       c(S1_a = "selected", S1_b = "flagged (Inspect)", S2_a = "selected"), label = mode)
+      expect_match(P$colour[P$status == "selected"], "^rgba\\(217,83,79,", label = mode)
+      expect_identical(dp_by_token(P, "text")[["S2_a"]], "S2_a<br>relabelled to y<br>excluded")
+    }
+    L <- dp_points(tr, "lines")
+    expect_false(any(L$dash %in% "dot"))
+    expect_false(any(c("excluded", "relabelled") %in% vapply(tr, `[[`, "", "name")))
+  }))
+})
+
+test_that("Curate's plot sends no hover events and binds window.curatePlot with a key of the view alone", {
+  skip_if_not_installed("plotly")
+  env <- dp_env()
+  d   <- suppressMessages(drop_rows_without_f0(dp_raw()))
+  data_in <- shiny::reactiveVal(d)
+  dp_quiet(shiny::testServer(dp_curate(env, d, data_in = data_in), {
+    dp_curate_view(session)
+    widget <- function() jsonlite::fromJSON(output$curate_plot, simplifyVector = FALSE)
+    w <- widget()
+    ev <- unlist(w$x$shinyEvents)
+    expect_false("plotly_hover" %in% ev)
+    expect_true(all(c("plotly_selected", "plotly_click") %in% ev))
+    expect_identical(w$x$source, "curate_plot")
+    hooks <- w$jsHooks$render
+    expect_length(hooks, 1)
+    expect_match(hooks[[1]]$code, "window.curatePlot.bind(el, data.view)", fixed = TRUE)
+    view <- function() widget()$jsHooks$render[[1]]$data$view
+    v0 <- view()
+    # tone shown | speaker shown | facet | item column | token, tone, speaker
+    # and f0 columns | source | a fingerprint of the data
+    key_re <- function(tone, spk)
+      sprintf("^%s\\|%s\\|\\|__none__\\|token\\|tone\\|speaker\\|f0\\|uploaded\\|[0-9a-f]{32}$", tone, spk)
+    expect_match(v0, key_re("__all__", "__all__"))
+
+    # The selection, a relabel and an exclusion leave the key as it is, so a
+    # re-draw keeps the zoom and the box / lasso
+    dp_box(session, "S1_a")
+    expect_identical(view(), v0)
+    session$setInputs(curate_new_label = "x", curate_note = "")
+    dp_press(session, "curate_relabel_apply")
+    expect_identical(view(), v0)
+    dp_box(session, "S2_a")
+    dp_press(session, "curate_exclude_apply")
+    expect_identical(view(), v0)
+    # Another tone, speaker or facet is another view
+    session$setInputs(curate_view_tone = "T1")
+    v1 <- view()
+    session$setInputs(curate_view_speaker = "S1")
+    v2 <- view()
+    session$setInputs(curate_facet_by = "__speaker__")
+    v3 <- view()
+    expect_identical(length(unique(c(v0, v1, v2, v3))), 4L)
+    expect_match(v2, key_re("T1", "S1"))
+    dp_box(session, "S1_b")
+    expect_identical(view(), v3)
+
+    # So is another item column, and other data with the same columns (a
+    # new upload): the zoom of the old plot is not put on the new one
+    session$setInputs(curate_facet_by = "__item__", curate_item_var = "speaker")
+    v4 <- view()
+    d2 <- d; d2$f0 <- d2$f0 + 1
+    data_in(d2); session$flushReact()
+    v5 <- view()
+    expect_identical(length(unique(c(v3, v4, v5))), 3L)
+    expect_identical(sub("[0-9a-f]{32}$", "", v5), sub("[0-9a-f]{32}$", "", v4))
+    # the same data again is the same view
+    data_in(d); session$flushReact()
+    expect_identical(view(), v4)
+  }))
+})
+
+test_that("Curate's status box counts what is curated, by new label, with a link to the log", {
+  skip_if_not_installed("plotly")
+  env <- dp_env()
+  d   <- suppressMessages(drop_rows_without_f0(dp_raw()))
+  dp_quiet(shiny::testServer(dp_curate(env, d), {
+    dp_curate_view(session)
+    box <- function() paste(as.character(output$curate_status_box$html), collapse = "")
+    expect_false(grepl("Curated so far", box(), fixed = TRUE))
+    expect_false(grepl("curate_log_anchor", box(), fixed = TRUE))
+    # The log's heading is where the link goes, and it stops below the
+    # sticky navbar
+    expect_match(paste(output$curate_log_block$html, collapse = ""),
+                 '<h4 id="curate_log_anchor" style="[^"]*scroll-margin-top: 80px;[^"]*">Curation log</h4>')
+
+    # Only an exclusion: no labels to list
+    dp_box(session, "S1_b")
+    dp_press(session, "curate_exclude_apply")
+    b <- box()
+    expect_match(b, "Curated so far", fixed = TRUE)
+    expect_match(b, "<strong>0</strong> relabelled &middot; <strong>1</strong> excluded", fixed = TRUE)
+    expect_match(b, '<a href="#curate_log_anchor"[^>]*>see the curation log</a>')
+    expect_false(grepl("to [^ ]+: [0-9]", b))
+
+    # Relabels: per new label, in the order of the Tone menu (T2 before T10)
+    dp_box(session, c("S1_a", "S1_b"))
+    session$setInputs(curate_new_label = "T10", curate_note = "")
+    dp_press(session, "curate_relabel_apply")
+    dp_box(session, "S2_a")
+    session$setInputs(curate_new_label = "T2")
+    dp_press(session, "curate_relabel_apply")
+    b <- box()
+    expect_match(b, "<strong>3</strong> relabelled &middot; <strong>1</strong> excluded", fixed = TRUE)
+    # The link comes first, so a long list of labels cannot hide it; the
+    # list is also the line's tooltip
+    expect_match(b, '<div [^>]*title="to T2: 1 \u00b7 to T10: 2">\\s*<a href="#curate_log_anchor"[^>]*>see the curation log</a>\\s*\u00b7 to T2: 1 \u00b7 to T10: 2\\s*</div>',
+                 perl = TRUE)
+
+    # Everything reset: the chip goes
+    dp_press(session, "curate_reset")
+    expect_false(grepl("Curated so far", box(), fixed = TRUE))
+  }))
+})
+
+test_that("Curate takes each box, lasso and click, also one that sends the same points as the one before", {
+  skip_if_not_installed("plotly")
+  env <- dp_env()
+  d   <- suppressMessages(drop_rows_without_f0(dp_raw()))
+  dp_quiet(shiny::testServer(dp_curate(env, d), {
+    dp_curate_view(session)
+    invisible(output$curate_plot)
+    # The same payload each time, as plotly sends for the same points (box
+    # a group, Q, box it again: the tokens are back in the same trace)
+    same <- function(event, toks) {
+      ev <- data.frame(curveNumber = 0L, pointNumber = seq_along(toks) - 1L, x = 0.015, y = 200,
+                       customdata = toks)
+      do.call(session$setInputs, stats::setNames(list(as.character(jsonlite::toJSON(ev))),
+                                                  paste0(event, "-curate_plot")))
+    }
+    same("plotly_selected", c("S1_a", "S1_b"))
+    expect_identical(rv_selection(), c("S1_a", "S1_b"))
+    dp_press(session, "curate_clear_selection")
+    expect_identical(rv_selection(), character(0))
+    # (with plotly's default priority, this box was dropped as a repeat)
+    same("plotly_selected", c("S1_a", "S1_b"))
+    expect_identical(rv_selection(), c("S1_a", "S1_b"))
+    # Option / Alt over the same points takes them out
+    session$setInputs(curate_sel_mode = "remove")
+    same("plotly_selected", c("S1_a", "S1_b"))
+    expect_identical(rv_selection(), character(0))
+    # The same line clicked twice: in, then out
+    session$setInputs(curate_sel_mode = "add")
+    same("plotly_click", "S2_a")
+    expect_identical(rv_selection(), "S2_a")
+    same("plotly_click", "S2_a")
+    expect_identical(rv_selection(), character(0))
+    # A deselect (NULL), and the empty event that follows when the page
+    # drops plotly's box, change nothing
+    same("plotly_selected", "S1_b")
+    session$setInputs(`plotly_selected-curate_plot` = NULL)
+    session$setInputs(`plotly_selected-curate_plot` = "[]")
+    session$setInputs(`plotly_click-curate_plot` = NULL)
+    expect_identical(rv_selection(), "S1_b")
+  }))
+})
+
+test_that("Curate's hover text shows a label with < or & as typed, not as markup", {
+  skip_if_not_installed("plotly")
+  env <- dp_env()
+  d   <- suppressMessages(drop_rows_without_f0(dp_raw()))
+  dp_quiet(shiny::testServer(dp_curate(env, d), {
+    dp_curate_view(session)
+    dp_box(session, "S1_a")
+    session$setInputs(curate_new_label = "<b>X&Y", curate_note = "")
+    dp_press(session, "curate_relabel_apply")
+    expect_identical(rv_relabel(), c(S1_a = "<b>X&Y"))
+    P <- dp_points(dp_traces(output$curate_plot))
+    expect_identical(dp_by_token(P, "text")[["S1_a"]], "S1_a<br>relabelled to &lt;b&gt;X&amp;Y")
+    expect_identical(dp_by_token(P, "text")[["S1_b"]], "S1_b")
+  }))
+})
+
+test_that("Curate's Reset and Exclude all relabelled add no undo step when they change nothing", {
+  skip_if_not_installed("plotly")
+  env <- dp_env()
+  d   <- suppressMessages(drop_rows_without_f0(dp_raw()))
+  rec <- dp_notes()
+  dp_quiet(shiny::testServer(dp_curate(env, d, notify = rec$notify), {
+    dp_curate_view(session)
+    # Nothing curated: Reset says so, keeps the selection, adds no step
+    dp_box(session, "S1_a")
+    dp_press(session, "curate_reset")
+    expect_identical(dp_last_note(rec), "Nothing to reset.")
+    expect_length(rv_undo(), 0)
+    expect_identical(rv_selection(), "S1_a")
+    # S1_a relabelled, then all relabelled excluded: two steps
+    session$setInputs(curate_new_label = "x", curate_note = "")
+    dp_press(session, "curate_relabel_apply")
+    dp_press(session, "curate_exclude_relabelled")
+    expect_identical(rv_exclude(), "S1_a")
+    expect_length(rv_undo(), 2)
+    # Again, with every relabelled token excluded already: no step, no log row
+    dp_press(session, "curate_exclude_relabelled")
+    expect_identical(dp_last_note(rec), "Every relabelled token is already excluded.")
+    expect_length(rv_undo(), 2)
+    expect_identical(rv_log()$action, c("relabel", "exclude (all relabelled)"))
+    # So one Undo takes back the exclusion itself
+    dp_press(session, "curate_undo")
+    expect_identical(dp_last_note(rec), "Undone: exclude all 1 relabelled token(s).")
+    expect_identical(rv_exclude(), character(0))
+    # A log with rows is something to reset, even with no relabel left
+    dp_box(session, "S1_a")
+    dp_press(session, "curate_clear_apply")
+    expect_length(rv_relabel(), 0)
+    n <- length(rv_undo())
+    dp_press(session, "curate_reset")
+    expect_identical(dp_last_note(rec), "All curation reset.")
+    expect_length(rv_undo(), n + 1)
+    expect_identical(nrow(rv_log()), 0L)
+  }))
+})
+
+# The page script in Curate's discovery panel (where it defines
+# window.curatePlot and the keys).
+dp_cur_js <- function(html) {
+  s <- regmatches(html, gregexpr("(?s)<script>.*?</script>", html, perl = TRUE))[[1]]
+  s <- s[grepl("window.curatePlot =", s, fixed = TRUE)]
+  sub("(?s)^<script>(.*)</script>$", "\\1", s, perl = TRUE)
+}
+
+test_that("Curate's discovery panel lists the keyboard shortcuts and defines window.curatePlot once", {
+  skip_if_not_installed("plotly")
+  env <- dp_env()
+  d   <- suppressMessages(drop_rows_without_f0(dp_raw()))
+  dp_quiet(shiny::testServer(dp_curate(env, d), {
+    dp_curate_view(session)
+    html <- paste(as.character(output$curate_discovery$html), collapse = "")
+    strip <- function(x) trimws(gsub("\\s+", " ", gsub("<[^>]+>", " ", x)))
+
+    # The keys, in the order of the list, and what Q does
+    keys <- regmatches(html, gregexpr('(?s)<div class="kbd-keys">.*?</div>', html, perl = TRUE))[[1]]
+    expect_identical(strip(keys), c("Q", "A", "I", "B / L", "Option + drag", "Enter", "X",
+                                    "Cmd / Ctrl + Z", ", / ."))
+    desc <- strip(regmatches(html, gregexpr('(?s)<div class="kbd-desc">.*?</div>', html, perl = TRUE))[[1]])
+    expect_match(desc[1], "^Clear the selection \\(as in F0 Correction\\)")
+    # Q is also named in the hint above the plot, which is always shown
+    expect_match(strip(html), "and press Q to clear the selection, as in F0 Correction.", fixed = TRUE)
+    # Undo names every step it takes back
+    expect_match(desc[8], "^Undo the last relabel, exclusion, Clear curation, Reset all curation or resume from file\\.$")
+    expect_match(html, "Keyboard shortcuts", fixed = TRUE)
+    expect_match(html, '<details[^>]*>\\s*<summary', perl = TRUE)
+
+    # One script defines window.curatePlot, and only when the page has none
+    js <- dp_cur_js(html)
+    expect_length(js, 1)
+    expect_identical(lengths(regmatches(html, gregexpr("window.curatePlot =", html, fixed = TRUE))), 1L)
+    expect_match(js, "window.curatePlot = window.curatePlot || (function() {", fixed = TRUE)
+    expect_match(js, "if (!window._curateKeys) {", fixed = TRUE)
+    expect_match(js, "Shiny.setInputValue('curate_sel_mode', ev.altKey ? 'remove' : 'add', {priority: 'event'})",
+                 fixed = TRUE)
+
+    # The buttons the keys press are on the page: the selection buttons
+    # here, Relabel, Exclude and Undo in the sidebar
+    ids <- unique(sub("click\\('([^']+)'\\)", "\\1",
+                      regmatches(js, gregexpr("click\\('[^']+'\\)", js))[[1]]))
+    expect_setequal(ids, c("curate_undo", "curate_clear_selection", "curate_sel_all", "curate_invert",
+                           "curate_exclude_apply", "curate_relabel_apply"))
+    page <- paste(html, paste(as.character(output$ui_curate$html), collapse = ""))
+    for (id in ids)
+      expect_match(page, sprintf('<button[^>]*id="%s"', id), label = id)
+    expect_match(page, '(?s)<button[^>]*id="curate_undo"[^>]*>(?:(?!</button>).)*Undo last step', perl = TRUE)
+
+    # The guide names the colours
+    g <- strip(paste(as.character(output$curate_guide$html), collapse = ""))
+    expect_match(g, "relabelled are blue , excluded ones dotted, and your current selection red", fixed = TRUE)
+  }))
+})
+
+# Runs `js` in node and returns what it prints, read as JSON.
+dp_node <- function(js) {
+  f <- tempfile(fileext = ".js")
+  on.exit(unlink(f), add = TRUE)
+  writeLines(js, f, useBytes = TRUE)
+  out <- suppressWarnings(system2(Sys.which("node"), shQuote(f), stdout = TRUE, stderr = TRUE))
+  if (!is.null(attr(out, "status"))) stop(paste(out, collapse = "\n"))
+  jsonlite::fromJSON(paste(out, collapse = "\n"), simplifyVector = FALSE)
+}
+# A stand-in for the page, for the script: buttons that record their
+# clicks, the plot (on screen or not), the Speaker menu, Plotly.relayout(),
+# Plotly.restyle() and Shiny.setInputValue() that record their calls, and
+# the element with the keyboard focus.
+dp_page_js <- r"(
+var log = {clicks: [], relayouts: [], restyles: [], inputs: [], keydown: 0};
+var keydown = null, plotOnScreen = true, plotThere = true, modalOpen = false;
+var plotDiv = {_fullLayout: null, contains: function(n) { return n === plotDiv || !!(n && n.inPlot); }};
+Object.defineProperty(plotDiv, 'offsetParent', {get: function() { return plotOnScreen ? {} : null; }});
+var speaker = {selectize: {v: '__all__',
+  options: {S2: {$order: 3}, '__all__': {$order: 1}, S1: {$order: 2}},
+  getValue: function() { return this.v; }, setValue: function(x) { this.v = x; }}};
+var document = {
+  addEventListener: function(type, f) { if (type === 'keydown') { log.keydown++; keydown = f; } },
+  getElementById: function(id) {
+    if (id === 'curate_plot') return plotThere ? plotDiv : null;
+    if (id === 'curate_view_speaker') return speaker;
+    return {click: function() { log.clicks.push(id); }};
+  },
+  body: {tagName: 'BODY'}, activeElement: null,
+  querySelector: function(s) { return modalOpen && s.indexOf('.modal') >= 0 ? {} : null; },
+  createElementNS: function(ns, tag) {
+    return {tag: tag, style: {}, innerHTML: '', attrs: {},
+            setAttribute: function(k, v) { this.attrs[k] = v; }};
+  }
+};
+var window = {};
+var Plotly = {relayout: function(el, upd) { log.relayouts.push(upd); },
+              restyle: function(el, upd) { log.restyles.push(upd); }};
+window.Plotly = Plotly;
+var Shiny = {setInputValue: function(name, value, opts) {
+  log.inputs.push([name, value, opts ? opts.priority : null]); }};
+window.Shiny = Shiny;
+function getComputedStyle(el) { return {position: el.style.position || 'static'}; }
+)"
+
+test_that("Curate's keys press the buttons they name, only while the plot is on screen and no text box has focus", {
+  skip_if_not_installed("plotly")
+  skip_if(!nzchar(Sys.which("node")), "node not found")
+  env <- dp_env()
+  d   <- suppressMessages(drop_rows_without_f0(dp_raw()))
+  got <- new.env()
+  dp_quiet(shiny::testServer(dp_curate(env, d), {
+    dp_curate_view(session)
+    got$html <- paste(as.character(output$curate_discovery$html), collapse = "")
+  }))
+  js <- dp_cur_js(got$html)
+  out <- dp_node(paste0(dp_page_js, js, "\n", js, "\n", r"(
+function key(k, o) {
+  var e = {key: k, target: {tagName: 'BODY'}, metaKey: false, ctrlKey: false, altKey: false,
+           shiftKey: false, prevented: false, preventDefault: function() { this.prevented = true; }};
+  if (o) for (var p in o) e[p] = o[p];
+  log.clicks = []; log.relayouts = []; log.restyles = [];
+  keydown(e);
+  return {clicks: log.clicks.slice(), relayouts: log.relayouts.slice(), restyles: log.restyles.slice(),
+          prevented: e.prevented};
+}
+var out = {keydownListeners: log.keydown, plain: {}};
+['q', 'Q', 'a', 'A', 'i', 'I', 'x', 'X', 'Enter', 'b', 'l', 'z', 'k'].forEach(function(k) {
+  out.plain[k] = key(k); });
+out.undo = [key('z', {metaKey: true}), key('Z', {ctrlKey: true})];
+out.notUndo = [key('z', {metaKey: true, shiftKey: true}), key('z', {ctrlKey: true, altKey: true})];
+out.modified = [key('a', {metaKey: true}), key('x', {ctrlKey: true}), key('q', {altKey: true}),
+                key('a', {ctrlKey: true})];
+out.textbox = ['INPUT', 'TEXTAREA', 'SELECT'].map(function(t) {
+  return key('x', {target: {tagName: t}}); });
+out.editable = key('x', {target: {tagName: 'DIV', isContentEditable: true}});
+out.enterOnButton = key('Enter', {target: {tagName: 'BUTTON'}});
+// Enter elsewhere with the focus (a link, a table heading, a summary) is
+// left to it; on the plot itself it relabels
+out.enterElsewhere = ['A', 'TH', 'SUMMARY', 'DIV'].map(function(t) {
+  return key('Enter', {target: {tagName: t}}); });
+out.enterInPlot = key('Enter', {target: {tagName: 'DIV', inPlot: true}});
+// A key held down acts once
+out.repeat = [key('x', {repeat: true}), key('Enter', {repeat: true}), key('z', {metaKey: true, repeat: true})];
+// Q also drops a box plotly still holds; with none, it leaves plotly alone
+plotDiv.layout = {selections: [{x0: 1}]}; plotDiv.data = [{}];
+out.qWithBox = key('q');
+plotDiv.layout = {selections: []};
+out.qNoBox = key('q');
+plotDiv._dragging = true; plotDiv.layout = {selections: [{x0: 1}]};
+out.qDragging = key('q');
+plotDiv._dragging = false; plotDiv.layout = undefined; plotDiv.data = undefined;
+modalOpen = true; out.modal = key('x'); modalOpen = false;
+plotOnScreen = false; out.hidden = key('x'); plotOnScreen = true;
+plotThere = false; out.noPlot = key('q'); plotThere = true;
+out.speakers = [];
+['.', '.', '.', ',', ','].forEach(function(k) { key(k); out.speakers.push(speaker.selectize.v); });
+console.log(JSON.stringify(out));
+)"))
+
+  # The script ran twice (the panel drawn again): one key listener
+  expect_identical(out$keydownListeners, 1L)
+  clicks <- function(r) unlist(r$clicks)
+  # Q clears the selection, as in F0 Correction; A, I, X and Enter
+  expect_identical(lapply(out$plain[c("q", "Q", "a", "A", "i", "I", "x", "X", "Enter")], clicks),
+                   list(q = "curate_clear_selection", Q = "curate_clear_selection",
+                        a = "curate_sel_all", A = "curate_sel_all",
+                        i = "curate_invert", I = "curate_invert",
+                        x = "curate_exclude_apply", X = "curate_exclude_apply",
+                        Enter = "curate_relabel_apply"))
+  expect_true(out$plain$q$prevented)
+  # B and L pick the box and the lasso, and press no button
+  expect_identical(out$plain$b$relayouts, list(list(dragmode = "select")))
+  expect_identical(out$plain$l$relayouts, list(list(dragmode = "lasso")))
+  expect_null(clicks(out$plain$b))
+  # z alone, or a key with no shortcut, does nothing
+  expect_null(clicks(out$plain$z))
+  expect_null(clicks(out$plain$k))
+  expect_false(out$plain$k$prevented)
+  # Cmd+Z and Ctrl+Z undo; Cmd+Shift+Z (redo) and Ctrl+Alt+Z do not
+  expect_identical(lapply(out$undo, clicks), list("curate_undo", "curate_undo"))
+  expect_identical(lapply(out$notUndo, clicks), list(NULL, NULL))
+  # The browser's own Cmd / Ctrl / Alt shortcuts are left alone
+  expect_identical(lapply(out$modified, clicks), list(NULL, NULL, NULL, NULL))
+  expect_false(any(vapply(out$modified, function(r) isTRUE(r$prevented), NA)))
+  # Not while typing, on a button (Enter), with a dialog open, or when the
+  # Curate plot is not on screen
+  for (r in c(out$textbox, list(out$editable, out$enterOnButton, out$modal, out$hidden, out$noPlot)))
+    expect_null(clicks(r))
+  # Enter on a link, a table heading (the log's sort), a summary or any
+  # other element with the focus does what it does there; on the plot it
+  # relabels
+  expect_identical(lapply(out$enterElsewhere, clicks), list(NULL, NULL, NULL, NULL))
+  expect_identical(clicks(out$enterInPlot), "curate_relabel_apply")
+  # A key held down (repeat) presses nothing more
+  expect_identical(lapply(out$`repeat`, clicks), list(NULL, NULL, NULL))
+  # Q drops a box plotly still holds, then clears the selection; not in
+  # the middle of a drag
+  expect_identical(clicks(out$qWithBox), "curate_clear_selection")
+  expect_equal(out$qWithBox$relayouts, list(list(selections = list())))
+  expect_length(out$qNoBox$relayouts, 0)
+  expect_identical(clicks(out$qNoBox), "curate_clear_selection")
+  expect_length(out$qDragging$relayouts, 0)
+  # , and . step through the Speaker menu, in its order, round the ends
+  expect_identical(unlist(out$speakers), c("S1", "S2", "__all__", "S2", "S1"))
+})
+
+test_that("window.curatePlot keeps the zoom and the box / lasso across re-draws of one view, and draws the hovered line", {
+  skip_if_not_installed("plotly")
+  skip_if(!nzchar(Sys.which("node")), "node not found")
+  env <- dp_env()
+  d   <- suppressMessages(drop_rows_without_f0(dp_raw()))
+  got <- new.env()
+  dp_quiet(shiny::testServer(dp_curate(env, d), {
+    dp_curate_view(session)
+    got$html <- paste(as.character(output$curate_discovery$html), collapse = "")
+  }))
+  js <- dp_cur_js(got$html)
+  out <- dp_node(paste0(dp_page_js, js, "\n", r"(
+// The plot's div: plotly purges and draws it again on each render, in the
+// same element, and the onRender hook calls bind() each time.
+var el = {h: {}, listeners: [], style: {}, child: null, data: [], _fullLayout: null,
+  on: function(ev, f) { this.h[ev] = f; },
+  querySelector: function(s) { return s === 'svg.cur-hl' ? this.child : null; },
+  querySelectorAll: function() { return []; },
+  addEventListener: function(t, f, cap) { this.listeners.push({type: t, f: f, capture: cap}); },
+  appendChild: function(c) { this.child = c; }};
+function redraw(view) {
+  el.h = {}; log.relayouts = [];
+  window.curatePlot.bind(el, view);
+  return log.relayouts.slice();
+}
+var out = {};
+out.first = redraw('v1');
+el.h.plotly_relayout({dragmode: 'lasso', 'xaxis.range[0]': 1, 'xaxis.range[1]': 2,
+                      'yaxis2.range': [100, 200]});
+out.same = redraw('v1');
+el.h.plotly_relayout({'xaxis.autorange': true});
+out.afterAutorange = redraw('v1');
+out.other = redraw('v2');
+out.backToFirst = redraw('v1');
+out.mousedown = el.listeners.filter(function(l) { return l.type === 'mousedown'; }).length;
+out.capture = el.listeners[0].capture;
+log.inputs = [];
+el.listeners[0].f({altKey: true});
+out.curRemove = [el._curRemove];
+el.listeners[0].f({altKey: false});
+out.curRemove.push(el._curRemove);
+out.inputs = log.inputs.slice();
+// The mousedown lets go of the keyboard focus held elsewhere (a button,
+// the note box), not of the page itself or of a part of the plot
+function focusOn(o) { var f = {blurred: 0, blur: function() { this.blurred++; }};
+  for (var p in o) f[p] = o[p]; document.activeElement = f; el.listeners[0].f({altKey: false}); return f.blurred; }
+el.contains = function(n) { return !!n.inPlot; };
+out.blur = {button: focusOn({tagName: 'BUTTON'}), note: focusOn({tagName: 'INPUT'}),
+            inPlot: focusOn({tagName: 'A', inPlot: true})};
+document.activeElement = document.body; el.listeners[0].f({altKey: false});
+out.blur.body = 'no error';
+document.activeElement = null;
+
+
+// Hover: the token's line in the panel hovered, broken at its gaps
+function axis(id, off, len, f) { return {_id: id, _offset: off, _length: len, l2p: f}; }
+el._fullLayout = {xaxis: axis('x', 50, 400, function(v) { return 100 * v; }),
+                  yaxis: axis('y', 20, 300, function(v) { return 300 - v; }),
+                  xaxis2: axis('x2', 500, 400, function(v) { return 100 * v; }),
+                  yaxis2: axis('y2', 20, 300, function(v) { return 300 - v; })};
+el.data = [
+  {mode: 'lines', x: [1, 2, null, 3, 4], y: [10, 20, null, 30, 40], customdata: ['A', 'A', null, 'A', 'A']},
+  {mode: 'lines', x: [1, 2], y: [50, 60], customdata: ['B', 'B']},
+  {mode: 'lines', xaxis: 'x2', yaxis: 'y2', x: [1, 2], y: [70, 80], customdata: ['A', 'A']},
+  {mode: 'markers', x: [1], y: [10], customdata: ['A']}];
+redraw('v1');
+el.h.plotly_hover({points: [{customdata: 'A', xaxis: {_name: 'xaxis'}, yaxis: {_name: 'yaxis'}}]});
+out.hover = el.child.innerHTML;
+out.overlay = el.child.attrs['class'];
+el.h.plotly_unhover();
+out.unhover = el.child.innerHTML;
+el.h.plotly_hover({points: [{xaxis: {_name: 'xaxis'}, yaxis: {_name: 'yaxis'}}]});
+out.noToken = el.child.innerHTML;
+el.h.plotly_hover({points: [{customdata: 'A', xaxis: {_name: 'xaxis2'}, yaxis: {_name: 'yaxis2'}}]});
+out.hover2 = el.child.innerHTML;
+el.h.plotly_relayout({'xaxis.range[0]': 0});
+out.afterZoom = el.child.innerHTML;
+
+// In the page, the line's layer goes right after plotly's top layer (so
+// under the hover label), and a re-draw starts with a fresh one
+var inserted = [];
+var parent = {insertBefore: function(c, ref) { c.parentNode = parent; inserted.push([c.attrs['class'], ref]); el.child = c; },
+              removeChild: function(c) { if (el.child === c) el.child = null; }};
+el.child = null;
+el._fullLayout._toppaper = {node: function() { return {parentNode: parent, nextSibling: 'modebar'}; }};
+el.h.plotly_hover({points: [{customdata: 'A', xaxis: {_name: 'xaxis'}, yaxis: {_name: 'yaxis'}}]});
+out.inserted = inserted;
+out.overlayStyle = el.child.style.cssText;
+redraw('v1');
+out.afterRedraw = el.child === null;
+
+// Once a box or lasso has been sent, plotly forgets it, just after the
+// event. The points it dimmed come back with the re-draw; when the drag
+// changes nothing (no re-draw), they are put back here. Nothing for
+// plotly's own events without a range or lasso, or during a new drag.
+function sent(d, o) {
+  el.layout = {selections: [{x0: 1}]};
+  el.data = [{name: 'selected', mode: 'lines', customdata: ['A', 'A']},
+             {name: 'other', mode: 'markers', customdata: ['B'], selectedpoints: [0]}];
+  el._dragging = !!o.dragging; el._curRemove = !!o.remove;
+  log.relayouts = []; log.restyles = [];
+  el.h.plotly_selected(d);
+  return log.relayouts.length + log.restyles.length;
+}
+var box = function(tok) { return {range: {x: [0, 1]}, points: tok ? [{customdata: tok}] : []}; };
+var cases = [
+  ['addNew', box('B'), {}], ['addSelected', box('A'), {}], ['empty', box(null), {}],
+  ['lassoNew', {lassoPoints: {x: [0, 1, 1]}, points: [{customdata: 'B'}]}, {}],
+  ['removeSelected', box('A'), {remove: true}], ['removeNew', box('B'), {remove: true}],
+  ['echo', {points: []}, {}], ['click', undefined, {}], ['dragging', box('A'), {dragging: true}]];
+out.box = {};
+function next(i) {
+  if (i >= cases.length) { console.log(JSON.stringify(out)); return; }
+  var c = cases[i], atOnce = sent(c[1], c[2]);
+  setTimeout(function() {
+    out.box[c[0]] = {atOnce: atOnce, relayouts: log.relayouts.slice(), restyles: log.restyles.slice()};
+    next(i + 1);
+  }, 5);
+}
+next(0);
+)"))
+
+  # The first draw of a view has nothing to put back
+  expect_length(out$first, 0)
+  # A re-draw of the same view puts back the box / lasso and the zoom
+  expect_equal(out$same, list(list(dragmode = "lasso", `xaxis.range[0]` = 1, `xaxis.range[1]` = 2,
+                                   `yaxis2.range` = list(100, 200))))
+  # A double-click (autorange) on x forgets x's zoom only
+  expect_equal(out$afterAutorange, list(list(dragmode = "lasso", `yaxis2.range` = list(100, 200))))
+  # Another view starts afresh, and so does the first one after it
+  expect_length(out$other, 0)
+  expect_length(out$backToFirst, 0)
+  # One mousedown listener (capture), however often the plot is drawn: it
+  # says whether a drag started with Option / Alt held
+  expect_identical(out$mousedown, 1L)
+  expect_true(out$capture)
+  expect_identical(out$inputs, list(list("curate_sel_mode", "remove", "event"),
+                                    list("curate_sel_mode", "add", "event")))
+  # The hovered token's line, darker, in its panel only, clipped to it and
+  # broken at the gap
+  expect_identical(out$overlay, "cur-hl")
+  expect_match(out$hover, 'd="M150.0,310.0L250.0,300.0M350.0,290.0L450.0,280.0"', fixed = TRUE)
+  expect_match(out$hover, '<rect x="50" y="20" width="400" height="300"/>', fixed = TRUE)
+  expect_match(out$hover, 'stroke="#2c4a5e"', fixed = TRUE)
+  expect_identical(out$unhover, "")
+  expect_identical(out$noToken, "")
+  expect_match(out$hover2, 'd="M600.0,250.0L700.0,240.0"', fixed = TRUE)
+  expect_identical(out$afterZoom, "")
+  # In the page: the layer sits right after plotly's top layer, below the
+  # hover label and the toolbar, with no z-index of its own; a re-draw
+  # removes it
+  expect_identical(out$inserted, list(list("cur-hl", "modebar")))
+  expect_false(grepl("z-index", out$overlayStyle, fixed = TRUE))
+  expect_true(out$afterRedraw)
+  # The mousedown lets go of the focus a button or the note box kept
+  expect_identical(out$blur, list(button = 1L, note = 1L, inPlot = 0L, body = "no error"))
+  expect_identical(out$curRemove, list(TRUE, FALSE))
+  # plotly forgets the box once it is sent (not at once); the dimmed points
+  # are put back only when no re-draw will: a drag that adds nothing new,
+  # or with Option / Alt takes out nothing selected
+  drop <- list(list(selections = list())); undim <- list(list(selectedpoints = list(NULL)))
+  B <- out$box
+  expect_true(all(vapply(B, function(r) r$atOnce == 0L, NA)))
+  for (k in c("addNew", "lassoNew", "removeSelected")) {
+    expect_equal(B[[k]]$relayouts, drop, label = k)
+    expect_length(B[[k]]$restyles, 0)
+  }
+  for (k in c("addSelected", "empty", "removeNew")) {
+    expect_equal(B[[k]]$relayouts, drop, label = k)
+    expect_equal(B[[k]]$restyles, undim, label = k)
+  }
+  for (k in c("echo", "click", "dragging"))
+    expect_length(c(B[[k]]$relayouts, B[[k]]$restyles), 0)
 })
 
 # ---- Visualise, aligned by a TextGrid tier ----------------------------------

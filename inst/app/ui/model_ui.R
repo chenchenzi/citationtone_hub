@@ -257,7 +257,7 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
                     selected = model_pick("model_speaker_var", vars,
                                           role_var(active, "speaker", vars, var_patterns$speaker, 4))),
         selectInput("model_tone_var", "Select Tone category variable:",
-                    choices = setNames(vars, var_types),
+                    choices = tone_choices(vars, data_types),
                     selected = model_pick("model_tone_var", vars,
                                           role_var(active, "tone", vars, var_patterns$tone, 5))),
         tags$hr(),

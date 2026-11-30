@@ -468,3 +468,357 @@ test_that("the Cluster guide puts the syllables in sequence, not stacked", {
     expect_no_match(guide, "stacked", ignore.case = TRUE)
   })
 })
+
+# --- Tone menus and Cluster's candidate contours (tiles and plotly) --------
+
+test_that("the Tone menus of Visualise, Normalise and Cluster say the column is used as a factor", {
+  env <- cvnc_env()
+  d   <- cvnc_data()
+  # Visualise: tones as integers
+  di <- transform(d, tone = as.integer(factor(tone)))
+  vis <- cvnc_bind(env, "visualise_ui", dataset = rv(di), normalised_data = rv(),
+                   curated_norm_data = NULL)
+  shiny::testServer(vis, {
+    ui <- output$ui_visualise
+    opts <- expect_tone_menu(ui, "tone_var", di, plain_id = "speaker_var")
+    expect_identical(names(opts)[opts == "tone"], "tone {integer \u2192 factor}")
+    expect_identical(cvnc_selected(ui, "tone_var"), "tone")     # the default is as before
+  })
+  # Normalise: tones as text
+  norm <- cvnc_bind(env, "normalised_ui", dataset = rv(d), normalised_data = rv(),
+                    curated_data = NULL, curated_norm_data = NULL)
+  shiny::testServer(norm, {
+    ui <- output$ui_normalise
+    opts <- expect_tone_menu(ui, "norm_tone_var", d, plain_id = "norm_speaker_var")
+    expect_identical(names(opts)[opts == "tone"], "tone {character \u2192 factor}")
+    expect_identical(cvnc_selected(ui, "norm_tone_var"), "tone")
+  })
+  # Cluster: the reference tone labels, after "(none)"; a factor reads {factor}
+  df <- transform(d, tone = factor(tone))
+  cl <- cvnc_bind(env, "cluster_ui", dataset = rv(df), normalised_data = rv(),
+                  curated_data = NULL, cluster_data = rv())
+  shiny::testServer(cl, {
+    ui <- output$ui_cluster
+    opts <- expect_tone_menu(ui, "cluster_tone_var", df, lead = c("(none)" = "__none__"),
+                             plain_id = "cluster_speaker_var")
+    expect_identical(names(opts)[opts == "tone"], "tone {factor}")
+    expect_identical(names(opts)[opts == "speaker"], "speaker {character \u2192 factor}")
+    expect_identical(cvnc_selected(ui, "cluster_tone_var"), "__none__")
+  })
+  # Before any data: "{NA}", with no arrow
+  vis <- cvnc_bind(env, "visualise_ui", dataset = rv(NULL), normalised_data = rv(),
+                   curated_norm_data = NULL)
+  shiny::testServer(vis, {
+    expect_identical(menu_options(output$ui_visualise, "tone_var"),
+                     c("No dataset available {NA}" = "No dataset available"))
+  })
+  cl <- cvnc_bind(env, "cluster_ui", dataset = rv(NULL), normalised_data = rv(),
+                  curated_data = NULL, cluster_data = rv())
+  shiny::testServer(cl, {
+    expect_identical(menu_options(output$ui_cluster, "cluster_tone_var"),
+                     c("(none)" = "__none__", "No dataset available {NA}" = "No dataset available"))
+  })
+})
+
+# A Cluster run on cvnc_data(): k-means with k clusters on 10 points of
+# f0_corrected.
+cvnc_cluster_run <- function(session, k = 3, ...) {
+  session$setInputs(cluster_dataset = "uploaded", cluster_token_var = "token",
+                    cluster_f0_var = "f0_corrected", cluster_time_var = "time",
+                    cluster_speaker_var = "speaker", cluster_tone_var = "__none__",
+                    cluster_features = "points", cluster_degree = 4, cluster_npoints = 10,
+                    cluster_register = "level", cluster_method = "kmeans",
+                    cluster_linkage = "ward.D2", cluster_kmode = "manual", cluster_k = k,
+                    cluster_kmax = 5, ...)
+  session$setInputs(cluster_run = 1)
+}
+
+# The tiles under Cluster's contour plot (output$cluster_audio), in order:
+# each tile's class, data-g, data-pts, size label, the points, colour and
+# box of its small contour, its <audio> tag and its HTML.
+cvnc_tiles <- function(ui) {
+  html <- cvnc_text(ui)
+  btn <- regmatches(html, gregexpr('(?s)<button type="button" class="cl-tile[ "].*?</button>',
+                                   html, perl = TRUE))[[1]]
+  get <- function(b, re) {
+    m <- regmatches(b, regexec(re, b))[[1]]
+    if (length(m) == 2) m[2] else NA_character_
+  }
+  lapply(btn, function(b) list(
+    class  = get(b, '^<button type="button" class="([^"]*)"'),
+    g      = get(b, ' data-g="([^"]*)"'),
+    pts    = get(b, ' data-pts="([^"]*)"'),
+    n      = get(b, '<span class="cl-n">([^<]*)</span>'),
+    poly   = get(b, '<polyline points="([^"]*)"'),
+    stroke = get(b, '<polyline [^>]* stroke="([^"]*)"'),
+    width  = as.numeric(get(b, '<svg class="cl-spark" width="([0-9.]+)"')),
+    height = as.numeric(get(b, '<svg class="cl-spark" width="[0-9.]+" height="([0-9.]+)"')),
+    audio  = get(b, '(<audio[^>]*>)'),
+    html   = b))
+}
+# "x,y x,y ..." as a 2-column matrix.
+cvnc_pts <- function(s) {
+  p <- strsplit(strsplit(s, " ", fixed = TRUE)[[1]], ",", fixed = TRUE)
+  m <- do.call(rbind, lapply(p, as.numeric))
+  colnames(m) <- c("x", "y")
+  m
+}
+# The WAV in a data URI: its RIFF and WAVE tags and its length in seconds,
+# from the 44-byte header that tuneR::writeWave(extensible = FALSE) writes.
+cvnc_wav <- function(uri) {
+  bin <- base64enc::base64decode(sub("^data:audio/wav;base64,", "", uri))
+  int <- function(at, n) readBin(bin[at:(at + n - 1)], "integer", size = n, endian = "little")
+  list(tags = c(rawToChar(bin[1:4]), rawToChar(bin[9:12]), rawToChar(bin[37:40])),
+       secs = int(41, 4) / (int(25, 4) * int(33, 2)))
+}
+
+test_that("Cluster draws one tile per cluster: its contour, name, size and clip", {
+  for (p in c("plotly", "base64enc", "tuneR")) skip_if_not_installed(p)
+  env <- cvnc_env()
+  d   <- cvnc_data(n_tok = 16)
+  cl  <- cvnc_bind(env, "cluster_ui", dataset = rv(d), normalised_data = rv(),
+                   curated_data = NULL, cluster_data = rv())
+  shiny::testServer(cl, {
+    cvnc_cluster_run(session, k = 3)
+    res <- final_res()
+    cm  <- res$cluster_means
+    expect_identical(final_k(), 3L)
+    tiles <- cvnc_tiles(output$cluster_audio)
+    expect_length(tiles, 3)
+    # One pitch scale for all tiles: lo at the bottom (y = H - 5), hi at the top (y = 5)
+    lo <- min(cm[is.finite(cm)])
+    hi <- max(cm[is.finite(cm)])
+    all_y <- numeric(0)
+    for (g in 1:3) {
+      t <- tiles[[g]]
+      expect_identical(t$g, as.character(g))
+      expect_identical(trimws(t$class), "cl-tile")
+      expect_match(t$html, sprintf("<b>Cluster %d</b>", g), fixed = TRUE)
+      expect_identical(t$n, sprintf("n=%d", res$sizes[g]))
+      expect_match(t$html, sprintf('title="Play cluster %d"', g), fixed = TRUE)
+      expect_match(t$html, "fa-play", fixed = TRUE)
+      # The clip, in a hidden <audio> (no controls) that window.clPlay finds by id
+      expect_match(t$audio, sprintf('^<audio id="cl_audio_%d" src="data:audio/wav;base64,[A-Za-z0-9+/]+=*"', g))
+      expect_no_match(t$audio, "controls", fixed = TRUE)
+      wav <- cvnc_wav(sub('^.* src="([^"]*)".*$', "\\1", t$audio))
+      expect_identical(wav$tags, c("RIFF", "WAVE", "data"))
+      expect_equal(wav$secs, 0.7, tolerance = 0.01)                 # the default duration
+      # The small contour: its points are data-pts, in the cluster's colour,
+      # finite and inside the SVG's padded box, x from 5 to W - 5 as the
+      # moving dot assumes
+      expect_identical(t$pts, t$poly)
+      expect_identical(t$stroke, .cluster_pal[g])
+      expect_identical(c(t$width, t$height), c(132, 46))
+      xy <- cvnc_pts(t$pts)
+      expect_true(all(is.finite(xy)))
+      expect_identical(nrow(xy), sum(is.finite(cm[g, ])))
+      expect_true(all(xy[, "x"] >= 5 & xy[, "x"] <= t$width - 5))
+      expect_true(all(xy[, "y"] >= 5 & xy[, "y"] <= t$height - 5))
+      expect_equal(range(xy[, "x"]), c(5, t$width - 5))
+      want_y <- t$height - 5 - (cm[g, ] - lo) / (hi - lo) * (t$height - 10)
+      expect_true(all(abs(xy[, "y"] - want_y) <= 0.051))
+      all_y <- c(all_y, xy[, "y"])
+    }
+    expect_equal(range(all_y), c(5, 41))
+    expect_match(cvnc_text(output$cluster_audio), '^<div class="cl-tiles">')
+
+    # The duration option reaches the clips
+    session$setInputs(cluster_sonify_dur = 0.4)
+    t1 <- cvnc_tiles(output$cluster_audio)[[1]]
+    expect_equal(cvnc_wav(sub('^.* src="([^"]*)".*$', "\\1", t1$audio))$secs, 0.4, tolerance = 0.01)
+
+    # Another number of groups: one tile per group, in order, sizes as re-cut
+    for (k in c(4L, 2L)) {
+      session$setInputs(cluster_ngroups = k)
+      expect_identical(final_k(), k)
+      tiles <- cvnc_tiles(output$cluster_audio)
+      expect_length(tiles, k)
+      expect_identical(vapply(tiles, `[[`, "", "g"), as.character(seq_len(k)))
+      expect_identical(vapply(tiles, `[[`, "", "n"), sprintf("n=%d", final_res()$sizes))
+      expect_identical(vapply(tiles, `[[`, "", "stroke"), .cluster_pal[seq_len(k)])
+      expect_identical(lengths(regmatches(cvnc_text(output$cluster_audio),
+                                          gregexpr('<audio id="cl_audio_', cvnc_text(output$cluster_audio),
+                                                   fixed = TRUE))), k)
+    }
+  })
+})
+
+test_that("Cluster draws a tile with no play icon or clip when a contour cannot be sonified", {
+  for (p in c("plotly", "base64enc", "tuneR")) skip_if_not_installed(p)
+  env  <- cvnc_env()
+  d    <- cvnc_data(n_tok = 16)
+  real <- get("sonify_f0", envir = env, mode = "function")
+  bad  <- new.env()
+  bad$f0  <- NULL          # the contour that fails
+  bad$all <- FALSE         # or every one
+  stub <- function(f0, ...) {
+    if (bad$all || (!is.null(bad$f0) && isTRUE(all.equal(unname(f0), unname(bad$f0)))))
+      stop("no sound for this contour")
+    real(f0, ...)
+  }
+  cl <- cvnc_bind(env, "cluster_ui", dataset = rv(d), normalised_data = rv(),
+                  curated_data = NULL, cluster_data = rv(), sonify_f0 = stub)
+  shiny::testServer(cl, {
+    cvnc_cluster_run(session, k = 3)
+    expect_length(cvnc_tiles(output$cluster_audio), 3)
+    bad$f0 <- playback_hz()[2, ]
+    session$setInputs(cluster_sonify_dur = 0.5)           # draws the tiles again
+    tiles <- cvnc_tiles(output$cluster_audio)
+    expect_length(tiles, 3)
+    # Tile 2 is still drawn, as the legend of its curve, but muted
+    t2 <- tiles[[2]]
+    expect_identical(t2$class, "cl-tile cl-mute")
+    expect_match(t2$html, 'aria-disabled="true"', fixed = TRUE)   # a click does nothing
+    expect_identical(t2$g, "2")
+    expect_true(is.na(t2$audio))
+    expect_no_match(t2$html, "cl_audio_2", fixed = TRUE)
+    expect_no_match(t2$html, "fa-play", fixed = TRUE)
+    expect_no_match(t2$html, 'class="cl-ic"', fixed = TRUE)
+    expect_match(t2$html, 'title="Cluster 2: no sound could be made for this contour"', fixed = TRUE)
+    expect_match(t2$html, "<b>Cluster 2</b>", fixed = TRUE)
+    expect_identical(t2$n, sprintf("n=%d", final_res()$sizes[2]))
+    expect_identical(nrow(cvnc_pts(t2$pts)), ncol(final_res()$cluster_means))
+    # The others keep their clips
+    for (g in c(1, 3)) {
+      expect_identical(trimws(tiles[[g]]$class), "cl-tile")
+      expect_no_match(tiles[[g]]$html, "aria-disabled", fixed = TRUE)
+      expect_match(tiles[[g]]$audio, sprintf('<audio id="cl_audio_%d" src="data:audio/wav;base64,', g),
+                   fixed = TRUE)
+    }
+    # No contour can be sonified: every tile is drawn, muted
+    bad$all <- TRUE
+    session$setInputs(cluster_sonify_dur = 0.6)
+    tiles <- cvnc_tiles(output$cluster_audio)
+    expect_length(tiles, 3)
+    expect_identical(vapply(tiles, `[[`, "", "class"), rep("cl-tile cl-mute", 3))
+    expect_no_match(cvnc_text(output$cluster_audio), "<audio", fixed = TRUE)
+    expect_identical(vapply(tiles, `[[`, "", "n"), sprintf("n=%d", final_res()$sizes))
+  })
+})
+
+test_that("Cluster's contour plot is plotly: one curve per cluster in its colour", {
+  for (p in c("plotly", "jsonlite")) skip_if_not_installed(p)
+  env <- cvnc_env()
+  d   <- cvnc_data(n_tok = 16)
+  cl  <- cvnc_bind(env, "cluster_ui", dataset = rv(d), normalised_data = rv(),
+                   curated_data = NULL, cluster_data = rv())
+  shiny::testServer(cl, {
+    cvnc_cluster_run(session, k = 3)
+    for (k in c(3L, 4L)) {
+      if (k == 4L) session$setInputs(cluster_ngroups = 4)
+      res <- final_res()
+      cm  <- res$cluster_means
+      w   <- jsonlite::fromJSON(output$cluster_mean_plotly, simplifyVector = FALSE)
+      tr  <- w$x$data
+      expect_length(tr, k)          # the moving dot is not a trace
+      for (g in seq_len(k)) {
+        expect_identical(c(tr[[g]]$type, tr[[g]]$mode), c("scatter", "lines"))
+        expect_identical(tr[[g]]$line$color, .cluster_pal[g])
+        expect_identical(tr[[g]]$name, sprintf("Cluster %d (n=%d)", g, res$sizes[g]))
+        expect_equal(as.numeric(unlist(tr[[g]]$x)), seq(0, 1, length.out = ncol(cm)))
+        expect_equal(as.numeric(unlist(tr[[g]]$y)), unname(cm[g, ]))
+        expect_match(unlist(tr[[g]]$hovertemplate)[1], "Click to play", fixed = TRUE)
+      }
+      # No legend (the tiles are the legend), no dragging, no mode bar
+      expect_false(w$x$layout$showlegend)
+      expect_false(w$x$layout$dragmode)
+      expect_false(w$x$config$displayModeBar)
+      # A short title (the card's heading names the plot), so it fits on a phone
+      expect_identical(w$x$layout$title$text, sprintf("<b>%d contours (k-means)</b>", k))
+      expect_identical(w$x$layout$yaxis$title$text, "mean f<sub>0</sub>")
+      # The render hook binds window.clPlay to the plot with the number of curves
+      hook <- w$jsHooks$render
+      expect_length(hook, 1)
+      expect_match(hook[[1]]$code, "if (window.clPlay) window.clPlay.bind(el, data.k);", fixed = TRUE)
+      expect_identical(hook[[1]]$data$k, k)
+    }
+  })
+})
+
+test_that("the moving dot on Cluster's contour plot cannot be hovered or clicked", {
+  for (p in c("plotly", "jsonlite")) skip_if_not_installed(p)
+  env <- cvnc_env()
+  cl  <- cvnc_bind(env, "cluster_ui", dataset = rv(cvnc_data(n_tok = 16)), normalised_data = rv(),
+                   curated_data = NULL, cluster_data = rv())
+  shiny::testServer(cl, {
+    cvnc_cluster_run(session, k = 3)
+    w <- jsonlite::fromJSON(output$cluster_mean_plotly, simplifyVector = FALSE)
+    # Every trace is a curve that plays its clip: the dot has no trace that
+    # could show a hover label or take a click meant for a curve
+    expect_length(w$x$data, 3)
+    expect_identical(vapply(w$x$data, function(t) t$mode, ""), rep("lines", 3))
+    # The dot is a <div> that window.clPlay lays over the plot; it takes no
+    # pointer events
+    html <- cvnc_text(output$cluster_result_block)
+    expect_match(html, "d.className = 'cl-plot-dot'", fixed = TRUE)
+    css <- regmatches(html, regexpr("\\.cl-plot-dot \\{[^}]*\\}", html))
+    expect_length(css, 1)
+    expect_match(css, "pointer-events:none", fixed = TRUE)
+    expect_match(css, "position:absolute", fixed = TRUE)
+    # Centred on the curve's point by a transform: plotly's own CSS sets
+    # margin:0 on every div inside a plot, so a margin would be lost
+    expect_match(css, "transform:translate(-50%, -50%)", fixed = TRUE)
+    expect_no_match(css, "margin", fixed = TRUE)
+  })
+})
+
+test_that("Cluster's contour plot sends no plotly events to the server", {
+  for (p in c("plotly", "jsonlite")) skip_if_not_installed(p)
+  env <- cvnc_env()
+  cl  <- cvnc_bind(env, "cluster_ui", dataset = rv(cvnc_data(n_tok = 16)), normalised_data = rv(),
+                   curated_data = NULL, cluster_data = rv())
+  shiny::testServer(cl, {
+    cvnc_cluster_run(session, k = 3)
+    w  <- jsonlite::fromJSON(output$cluster_mean_plotly, simplifyVector = FALSE)
+    ev <- unlist(w$x$shinyEvents)
+    # Clicks and hovers are handled in the browser, and each restyle of the
+    # curves (hover, play, stop) would otherwise send a plotly_afterplot
+    for (e in c("plotly_hover", "plotly_click", "plotly_relayout", "plotly_doubleclick",
+                "plotly_afterplot"))
+      expect_false(e %in% ev, info = e)
+  })
+})
+
+test_that("Cluster's contour plot renders without a warning", {
+  skip_if_not_installed("plotly")
+  env <- cvnc_env()
+  cl  <- cvnc_bind(env, "cluster_ui", dataset = rv(cvnc_data(n_tok = 16)), normalised_data = rv(),
+                   curated_data = NULL, cluster_data = rv())
+  shiny::testServer(cl, {
+    expect_no_warning(cvnc_cluster_run(session, k = 3))
+    expect_no_warning(output$cluster_mean_plotly)
+  })
+})
+
+test_that("Cluster's contour card: the plot, the tiles, the sound options, then the PNG download", {
+  skip_if_not_installed("plotly")
+  env <- cvnc_env()
+  d   <- cvnc_data(n_tok = 16)
+  cl  <- cvnc_bind(env, "cluster_ui", dataset = rv(d), normalised_data = rv(),
+                   curated_data = NULL, cluster_data = rv())
+  shiny::testServer(cl, {
+    cvnc_cluster_run(session, k = 3)
+    html <- cvnc_text(output$cluster_result_block)
+    at <- function(s) regexpr(s, html, fixed = TRUE)[[1]]
+    parts <- c('id="cluster_mean_plotly"',
+               "Click a curve or a tile to hear it as a pitch glide. Click again to stop.",
+               'id="cluster_audio"', 'id="cluster_sonify_source"', 'id="cluster_sonify_dur"',
+               'id="cluster_mean_dl"', 'id="cluster_confidence"')
+    pos <- vapply(parts, at, numeric(1))
+    expect_true(all(pos > 0), info = paste(parts[pos < 0], collapse = ", "))
+    expect_false(is.unsorted(pos))
+    expect_match(html, '<div class="plotly html-widget [^"]*" id="cluster_mean_plotly"')
+    # window.clPlay is defined once per page, and its styles come with it
+    expect_identical(lengths(regmatches(html, gregexpr("window.clPlay = window.clPlay || (function()",
+                                                       html, fixed = TRUE))), 1L)
+    expect_match(html, ".cl-tile.cl-mute { cursor:default; }", fixed = TRUE)
+    # The old static plot and the separate listening card are gone
+    expect_no_match(html, 'id="cluster_mean_plot"', fixed = TRUE)
+    expect_no_match(html, "Listen to the contours", fixed = TRUE)
+    # The download still gives the ggplot as a PNG
+    png <- output$cluster_mean_dl
+    expect_true(file.exists(png))
+    expect_identical(readBin(png, "raw", 8), as.raw(c(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)))
+    expect_s3_class(mean_plot_obj(), "ggplot")
+  })
+})

@@ -30,6 +30,9 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
     date = character(0), token = character(0), speaker = character(0),
     tone = character(0), action = character(0), to = character(0),
     note = character(0), stringsAsFactors = FALSE))
+  # Undo: before each curation step, the state it changes (and the selection
+  # it acted on) is pushed here; Undo last step (Cmd/Ctrl+Z) pops it back.
+  rv_undo <- reactiveVal(list())
 
   # Data source for Curate. By default prefer the clustered dataset (so the
   # natural flow Cluster -> Curate lets you verify/refine the candidate tones),
@@ -99,6 +102,15 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
       to = ifelse(is.na(to), "", to), note = ifelse(is.na(note), "", note),
       stringsAsFactors = FALSE)))
   }
+  kbd_row <- function(keys, desc)
+    tags$div(class = "kbd-row", tags$div(class = "kbd-keys", keys), tags$div(class = "kbd-desc", desc))
+  undo_push <- function(what) {
+    st <- rv_undo()
+    st[[length(st) + 1L]] <- list(what = what, relabel = rv_relabel(), exclude = rv_exclude(),
+                                  note = rv_note(), log = rv_log(), selection = rv_selection())
+    if (length(st) > 50L) st <- st[-1L]
+    rv_undo(st)
+  }
 
   # ---- guide ----
   output$curate_guide <- renderUI({
@@ -118,7 +130,9 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
           tags$strong("box-/lasso-select"), " the variant cluster on the plot. Tokens the ",
           tags$strong("Inspect"), " tab flagged appear in ",
           tags$span(style = "color:#c9920a; font-weight:600;", "amber"),
-          "; your current selection is ", tags$span(style = "color:#d9534f; font-weight:600;", "red"), "."),
+          "; tokens you have relabelled are ", tags$span(style = "color:#3b7dd8; font-weight:600;", "blue"),
+          ", excluded ones dotted, and your current selection ",
+          tags$span(style = "color:#d9534f; font-weight:600;", "red"), "."),
         tags$li("In the left panel, relabel the selection to a ", tags$em("new"),
           " label to split a category (e.g. ", tags$code("T4-literary"), "), or to an ",
           tags$em("existing"), " label to merge categories; optionally add a reason (e.g. ",
@@ -352,7 +366,7 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
     def <- isolate(cur_defaults(dataset()))
     sel <- function(id, choices = vars) pick_col(id, choices, def[[id]])
     tone_default <- sel("curate_tone_var")
-    tone_choices <- isolate({
+    relabel_choices <- isolate({   # the tones the Relabel menu offers
       d <- dataset()
       if (!is.null(d) && tone_default %in% names(d))
         sort_tones(d[[tone_default]]) else NULL
@@ -380,7 +394,7 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
                     choices = stats::setNames(vars, var_types),
                     selected = sel("curate_token_var")),
         selectInput("curate_tone_var", "Tone category variable:",
-                    choices = stats::setNames(vars, var_types),
+                    choices = tone_choices(vars, data_types),
                     selected = tone_default),
         selectInput("curate_speaker_var", "Speaker variable:",
                     choices = stats::setNames(vars, var_types),
@@ -400,7 +414,7 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
         uiOutput("curate_sel_count"),
         tags$div(style = "color:#888; font-size:0.78rem; margin:-2px 0 8px 0; line-height:1.45;",
                  "Relabel and exclude are independent: you can relabel a token and keep it, or exclude it (with or without relabelling)."),
-        selectizeInput("curate_new_label", "Relabel to:", choices = tone_choices,
+        selectizeInput("curate_new_label", "Relabel to:", choices = relabel_choices,
                        options = list(create = TRUE,
                                       placeholder = "existing tone or new label")),
         textInput("curate_note", "Reason / note (optional):", value = "",
@@ -420,6 +434,8 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
                          icon = icon("ban"))),
         tags$div(style = "color: #888; font-size: 0.75rem; margin-top: 3px;",
                  "Shortcut: also exclude every token you have relabelled (e.g. to drop a separated variant from the analysis)."),
+        div(style = "margin-top: 8px;",
+            actionButton("curate_undo", "Undo last step", icon = icon("arrow-rotate-left"))),
         tags$hr(),
         actionButton("curate_reset", "Reset all curation", class = "btn-outline-secondary"),
         tags$hr(),
@@ -535,12 +551,46 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
             "repair, select it here (the <strong>Flagged</strong> button grabs all flagged tokens in view)",
             "and exclude it. Flags are heuristic, so review them: a flagged token may have an atypical yet",
             "valid contour, and flags can miss patterns too."))),
-      tags$p(style = "color: #888; font-size: 0.8rem; margin: 2px 0 6px 0;",
-        "Drag a ", tags$strong("box"), " (or pick the ", tags$strong("lasso"),
-        " in the plot toolbar) around a cluster, or ", tags$strong("click"),
-        " a single line to toggle it (click it again to deselect); selections accumulate, then relabel or exclude on the left."),
+      tags$p(style = "color: #888; font-size: 0.8rem; margin: 2px 0 2px 0;",
+        "Drag a ", tags$strong("box"), " or ", tags$strong("lasso"),
+        " around curves to add them to the selection; hold ", tags$strong("Option"), " (",
+        tags$strong("Alt"), ") as you drag to take them out, and press ", tags$strong("Q"),
+        " to clear the selection, as in F0 Correction. ", tags$strong("Click"),
+        " a line to add or remove just that one: the line under the pointer is drawn darker. ",
+        "Then relabel or exclude on the left, and the selection clears for the next group."),
+      tags$details(style = "margin: 0 0 6px 0;",
+        tags$summary(style = "cursor: pointer; color: #2c5f4f; font-weight: 600; font-size: 0.82rem;",
+                     icon("keyboard"), " Keyboard shortcuts"),
+        tags$div(class = "kbd-ref",
+          tags$div(class = "kbd-set-title", "Selection"),
+          kbd_row(tags$kbd("Q"), "Clear the selection (as in F0 Correction)."),
+          kbd_row(tags$kbd("A"), "Select every token in the view."),
+          kbd_row(tags$kbd("I"), "Invert the selection in the view."),
+          kbd_row(tagList(tags$kbd("B"), tags$span(class = "sep", "/"), tags$kbd("L")),
+                  "Drag a box / a lasso."),
+          kbd_row(tagList(tags$kbd("Option"), "+ drag"),
+                  "Take the tokens you drag over out of the selection (Alt on Windows and Linux)."),
+          tags$div(class = "kbd-set-title", "Curation"),
+          kbd_row(tags$kbd("Enter"), "Relabel the selection to the label in Relabel to."),
+          kbd_row(tags$kbd("X"), "Exclude the selection."),
+          kbd_row(tagList(tags$kbd("Cmd"), tags$span(class = "sep", "/"), tags$kbd("Ctrl"),
+                          "+", tags$kbd("Z")),
+                  "Undo the last relabel, exclusion, Clear curation, Reset all curation or resume from file."),
+          tags$div(class = "kbd-set-title", "View"),
+          kbd_row(tagList(tags$kbd(","), tags$span(class = "sep", "/"), tags$kbd(".")),
+                  "Previous / next speaker."),
+          tags$div(style = "color:#888; font-size:0.78rem; margin-top:4px;",
+                   "The keys work when the cursor is not in a text box."))),
+      tags$script(HTML(cur_js)),
       uiOutput("curate_plot_holder")
     )
+  })
+
+  # A fingerprint of the data on the plot, for the plot's view key (below):
+  # worked out once per change of the data, not on every re-draw.
+  data_key <- reactive({
+    d <- dataset()
+    if (is.null(d)) "" else rlang::hash(d)
   })
 
   # resolve the facet column from the "Facet by" selector + item-variable selector
@@ -599,11 +649,26 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
     # by curveNumber: the traces can shift when a token's line splits.
     sub$.grp <- if ("voiced_run" %in% names(sub)) paste(sub$.tok, sub$voiced_run, sep = "\r")
                 else sub$.tok
+    # What has been done shows on the plot: relabelled tokens in blue,
+    # excluded ones dotted (set on the traces below), the selection in red
+    # over both. The hover names the token and what curation did to it.
     flagged <- flagged_tokens(); selected <- rv_selection()
+    rel <- rv_relabel(); exc <- rv_exclude()
     sub$.status <- ifelse(sub$.tok %in% selected, "selected",
-                   ifelse(sub$.tok %in% flagged, "flagged (Inspect)", "other"))
-    sub$.status <- factor(sub$.status, levels = c("other", "flagged (Inspect)", "selected"))
-    pal <- c("other" = "grey72", "flagged (Inspect)" = "#e0a800", "selected" = "#d9534f")
+                   ifelse(sub$.tok %in% exc, "excluded",
+                   ifelse(sub$.tok %in% names(rel), "relabelled",
+                   ifelse(sub$.tok %in% flagged, "flagged (Inspect)", "other"))))
+    sub$.status <- factor(sub$.status, levels = c("other", "flagged (Inspect)", "relabelled",
+                                                  "excluded", "selected"))
+    pal <- c("other" = "grey72", "flagged (Inspect)" = "#e0a800", "relabelled" = "#3b7dd8",
+             "excluded" = "#8a96a0", "selected" = "#d9534f")
+    # Token names and labels are escaped: plotly reads tags such as <b> or
+    # <br> in hover text as markup.
+    is_rel <- sub$.tok %in% names(rel)
+    esc <- function(x) htmltools::htmlEscape(as.character(x))
+    sub$.hover <- paste0(esc(sub$.tok),
+                         ifelse(is_rel, paste0("<br>relabelled to ", esc(unname(rel[sub$.tok]))), ""),
+                         ifelse(sub$.tok %in% exc, "<br>excluded", ""))
 
     # "All tones" panels in the order of the Tone menu (sort_tones()), not
     # the locale order facet_wrap() would give text labels.
@@ -612,7 +677,7 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
 
     p <- ggplot2::ggplot(sub, ggplot2::aes(x = .data$.x, y = .data[[v$f0]],
                                            group = .data$.grp, customdata = .data$.tok,
-                                           colour = .data$.status)) +
+                                           text = .data$.hover, colour = .data$.status)) +
       ggplot2::geom_line(alpha = 0.7) +
       ggplot2::geom_point(size = 0.7, alpha = 0.45) +
       ggplot2::scale_colour_manual(values = pal, drop = FALSE, name = NULL) +
@@ -632,7 +697,7 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
       }
     }
 
-    gg <- plotly::ggplotly(p, tooltip = "customdata")
+    gg <- plotly::ggplotly(p, tooltip = "text")
     # A horizontal legend at the top sits exactly where facet-strip labels are
     # drawn, hiding the first row of panel headings. When faceted, drop the
     # legend below the plot so the strip row stays readable; keep it top-left
@@ -650,17 +715,224 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
     gg <- plotly::config(gg, displayModeBar = TRUE,
                          modeBarButtonsToAdd = list("select2d", "lasso2d"))
     gg$x$source <- "curate_plot"
-    gg
+    gg <- plotly::plotly_build(gg)
+    for (i in seq_along(gg$x$data))
+      if (identical(gg$x$data[[i]]$name, "excluded") && grepl("lines", gg$x$data[[i]]$mode %||% ""))
+        gg$x$data[[i]]$line$dash <- "dot"
+    # Hover is handled in the page (window.curatePlot), so the server is not
+    # sent the hovered points on every move of the mouse (plotly still sends
+    # an empty value when the pointer leaves a line, which nothing reads).
+    gg <- plotly::event_unregister(gg, "plotly_hover")
+    # The view the plot shows: while it stays the same, a re-draw (after each
+    # change of the selection) keeps your zoom and your box / lasso choice.
+    # Anything that changes what the panels hold is part of it: the tone,
+    # speaker and facet shown, the columns used, the source and the data
+    # itself (a new upload with the same columns is another view).
+    view <- paste(input$curate_view_tone, input$curate_view_speaker %||% "",
+                  input$curate_facet_by %||% "", input$curate_item_var %||% "",
+                  v$token, v$tone, v$speaker, v$f0, active_source(), data_key(), sep = "|")
+    htmlwidgets::onRender(gg, "
+      function(el, x, data) {
+        if (window.curatePlot) window.curatePlot.bind(el, data.view);
+      }", data = list(view = view))
   })
 
-  observeEvent(plotly::event_data("plotly_selected", source = "curate_plot"), {
-    ev <- plotly::event_data("plotly_selected", source = "curate_plot")
+  # The plot's page side: keeps the zoom and the box / lasso choice across
+  # re-draws of the same view, draws the line under the pointer darker (so a
+  # click is aimed), and tells the server whether a box or lasso started
+  # with Option / Alt held (curate_sel_mode = "remove": take the tokens out
+  # of the selection). Once a box or lasso has been sent, plotly is made to
+  # forget it, so each drag stands on its own. Then the keyboard shortcuts,
+  # active only while the Curate plot is on screen and the cursor is not in
+  # a text box. Defined once per page.
+  cur_js <- "
+  window.curatePlot = window.curatePlot || (function() {
+    var st = {view: null, dragmode: null, ranges: {}};
+    // The darker line goes in a layer of its own just above the plot's
+    // lines and below plotly's hover label (and its toolbar), so it never
+    // runs through the token name the label shows.
+    function overlay(el) {
+      var o = el.querySelector('svg.cur-hl');
+      if (o) return o;
+      o = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      o.setAttribute('class', 'cur-hl');
+      o.style.cssText = 'position:absolute; left:0; top:0; width:100%; height:100%; pointer-events:none; overflow:visible;';
+      var fl = el._fullLayout, top = fl && fl._toppaper && fl._toppaper.node && fl._toppaper.node();
+      if (top && top.parentNode) top.parentNode.insertBefore(o, top.nextSibling);
+      else {
+        if (getComputedStyle(el).position === 'static') el.style.position = 'relative';
+        el.appendChild(o);
+      }
+      return o;
+    }
+    // Plotly keeps each box or lasso (layout.selections) until the plot is
+    // drawn again, which happens only when the selection changes. A box left
+    // behind would be moved by the next drag that starts inside it, and
+    // plotly adds its points to the next drag's (with Option / Alt, the
+    // tokens taken out would be the wrong ones). So once a drag has been
+    // sent to the server, plotly forgets the box. Not while a new drag is
+    // under way: the end of that one drops it.
+    function dropBox(el) {
+      if (!el || !el.layout || !window.Plotly || el._dragging) return;
+      if (el.layout.selections && el.layout.selections.length) Plotly.relayout(el, {selections: []});
+    }
+    // Plotly also dims the points outside the box. The re-draw puts them
+    // back; when a drag changes nothing there is no re-draw, so it is done
+    // here (slow on a large plot, so only then).
+    function undim(el) {
+      if (!el || !window.Plotly || el._dragging) return;
+      if ((el.data || []).some(function(t) { return t.selectedpoints != null; }))
+        Plotly.restyle(el, {selectedpoints: [null]});
+    }
+    // Whether the server will change the selection (and draw the plot
+    // again): a drag adds a token not yet selected, or with Option / Alt
+    // takes out one that is.
+    function changes(el, d) {
+      var on = {};
+      (el.data || []).forEach(function(t) {
+        if (t.name === 'selected' && t.customdata)
+          t.customdata.forEach(function(c) { if (c !== null && c !== undefined) on[c] = true; });
+      });
+      return ((d && d.points) || []).some(function(p) {
+        if (p.customdata === null || p.customdata === undefined) return false;
+        return el._curRemove ? !!on[p.customdata] : !on[p.customdata];
+      });
+    }
+    function clear(el) { var o = el.querySelector('svg.cur-hl'); if (o) o.innerHTML = ''; }
+    function draw(el, tok, xn, yn) {
+      var fl = el._fullLayout; if (!fl) return;
+      var X = fl[xn], Y = fl[yn]; if (!X || !Y) return;
+      var d = '';
+      (el.data || []).forEach(function(t) {
+        if (!t.mode || t.mode.indexOf('lines') < 0 || !t.customdata) return;
+        if ((t.xaxis || 'x') !== X._id || (t.yaxis || 'y') !== Y._id) return;
+        var pen = false;
+        for (var j = 0; j < t.x.length; j++) {
+          var xv = t.x[j], yv = t.y[j];
+          if (t.customdata[j] !== tok || xv === null || yv === null || !isFinite(xv) || !isFinite(yv)) { pen = false; continue; }
+          d += (pen ? 'L' : 'M') + (X._offset + X.l2p(xv)).toFixed(1) + ',' + (Y._offset + Y.l2p(yv)).toFixed(1);
+          pen = true;
+        }
+      });
+      var o = overlay(el);
+      if (!d) { o.innerHTML = ''; return; }
+      var cid = 'curclip-' + X._id + Y._id;
+      o.innerHTML = '<defs><clipPath id=\"' + cid + '\"><rect x=\"' + X._offset + '\" y=\"' + Y._offset +
+        '\" width=\"' + X._length + '\" height=\"' + Y._length + '\"/></clipPath></defs>' +
+        '<path d=\"' + d + '\" clip-path=\"url(#' + cid + ')\" fill=\"none\" stroke=\"#2c4a5e\" stroke-width=\"3.2\" ' +
+        'stroke-linecap=\"round\" stroke-linejoin=\"round\" opacity=\"0.85\"/>';
+    }
+    function cursor(el, c) { el.querySelectorAll('.nsewdrag').forEach(function(n) { n.style.cursor = c; }); }
+    return {
+      dropBox: dropBox,
+      bind: function(el, view) {
+        var old = el.querySelector('svg.cur-hl');
+        if (old && old.parentNode) old.parentNode.removeChild(old); else clear(el);
+        if (st.view === view) {
+          var upd = {}, has = false;
+          if (st.dragmode) { upd.dragmode = st.dragmode; has = true; }
+          Object.keys(st.ranges).forEach(function(k) { upd[k] = st.ranges[k]; has = true; });
+          if (has && window.Plotly) Plotly.relayout(el, upd);
+        } else st = {view: view, dragmode: null, ranges: {}};
+        el.on('plotly_relayout', function(ev) {
+          if (!ev) return;
+          Object.keys(ev).forEach(function(k) {
+            if (k === 'dragmode') st.dragmode = ev[k];
+            else if (/^[xy]axis[0-9]*[.]range/.test(k)) st.ranges[k] = ev[k];
+            else if (/^[xy]axis[0-9]*[.]autorange$/.test(k)) {
+              var ax = k.split('.')[0];
+              Object.keys(st.ranges).forEach(function(r) { if (r.split('.')[0] === ax) delete st.ranges[r]; });
+            }
+          });
+          clear(el);
+        });
+        el.on('plotly_hover', function(d) {
+          var p = d && d.points && d.points[0];
+          if (!p || p.customdata === undefined || p.customdata === null) return;
+          cursor(el, 'pointer');
+          draw(el, p.customdata, p.xaxis._name, p.yaxis._name);
+        });
+        el.on('plotly_unhover', function() { cursor(el, ''); clear(el); });
+        el.on('plotly_selected', function(d) {
+          // A drag has a range (box) or lasso points; plotly's own events
+          // without (a plain click, or dropBox's echo) are left alone
+          if (!d || !(d.range || d.lassoPoints)) return;
+          var redraw = changes(el, d);
+          setTimeout(function() { dropBox(el); if (!redraw) undim(el); }, 0);
+        });
+        if (!el._curMode) {
+          el._curMode = true;
+          el.addEventListener('mousedown', function(ev) {
+            // Plotly keeps the keyboard focus where it was when a drag starts
+            // on the plot, so a button clicked before (Exclude, say) would
+            // take the next Enter, and a text box the next key. Let it go.
+            var a = document.activeElement;
+            if (a && a !== document.body && a.blur && !(el.contains && el.contains(a))) a.blur();
+            el._curRemove = !!ev.altKey;
+            if (window.Shiny && Shiny.setInputValue)
+              Shiny.setInputValue('curate_sel_mode', ev.altKey ? 'remove' : 'add', {priority: 'event'});
+          }, true);
+        }
+      }
+    };
+  })();
+  if (!window._curateKeys) {
+    window._curateKeys = true;
+    document.addEventListener('keydown', function(e) {
+      var p = document.getElementById('curate_plot');
+      if (!p || !p.offsetParent) return;
+      var t = e.target, tag = t && t.tagName ? t.tagName.toLowerCase() : '';
+      if (tag === 'input' || tag === 'textarea' || tag === 'select' || (t && t.isContentEditable)) return;
+      if (document.querySelector('.modal.in, .modal.show')) return;
+      if (e.repeat) return;   // a key held down acts once
+      function click(id) { var b = document.getElementById(id); if (b) { e.preventDefault(); b.click(); } }
+      var k = e.key;
+      if ((k === 'z' || k === 'Z') && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey) { click('curate_undo'); return; }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      switch (k) {
+        case 'q': case 'Q':
+          if (window.curatePlot && window.curatePlot.dropBox) window.curatePlot.dropBox(p);
+          click('curate_clear_selection'); return;
+        case 'a': case 'A': click('curate_sel_all'); return;
+        case 'i': case 'I': click('curate_invert'); return;
+        case 'x': case 'X': click('curate_exclude_apply'); return;
+        case 'Enter':
+          // Only when nothing else has the focus: Enter on a button, a link
+          // or a table heading does what it does there.
+          if (tag !== 'body' && tag !== 'html' && !(p.contains && p.contains(t))) return;
+          click('curate_relabel_apply'); return;
+        case 'b': case 'B': e.preventDefault(); if (window.Plotly) Plotly.relayout(p, {dragmode: 'select'}); return;
+        case 'l': case 'L': e.preventDefault(); if (window.Plotly) Plotly.relayout(p, {dragmode: 'lasso'}); return;
+        case ',': case '.':
+          var s = document.getElementById('curate_view_speaker');
+          if (!s || !s.selectize) return;
+          e.preventDefault();
+          var z = s.selectize;
+          var keys = Object.keys(z.options).sort(function(a, b) { return z.options[a].$order - z.options[b].$order; });
+          var i = keys.indexOf(z.getValue());
+          z.setValue(keys[(i + (k === ',' ? -1 : 1) + keys.length) % keys.length]);
+          return;
+      }
+    });
+  }"
+
+  # priority = "event": each box, lasso or click counts, also one that sends
+  # the same points as the one before (box a group, Q, box it again); with
+  # the default ("input") plotly keeps the last value and ignores a repeat.
+  # A deselect sends NULL, which is ignored (ignoreNULL), as are the empty
+  # events the page sends when it drops plotly's box (window.curatePlot).
+  cur_event <- function(event) plotly::event_data(event, source = "curate_plot", priority = "event")
+  observeEvent(cur_event("plotly_selected"), {
+    ev <- cur_event("plotly_selected")
     if (is.null(ev) || is.null(ev$customdata)) return()
-    rv_selection(union(rv_selection(), unique(as.character(ev$customdata))))
+    toks <- unique(as.character(ev$customdata))
+    # A box or lasso started with Option / Alt held takes its tokens out
+    if (identical(input$curate_sel_mode, "remove")) rv_selection(setdiff(rv_selection(), toks))
+    else rv_selection(union(rv_selection(), toks))
   }, ignoreNULL = TRUE)
 
-  observeEvent(plotly::event_data("plotly_click", source = "curate_plot"), {
-    ev <- plotly::event_data("plotly_click", source = "curate_plot")
+  observeEvent(cur_event("plotly_click"), {
+    ev <- cur_event("plotly_click")
     if (is.null(ev) || is.null(ev$customdata)) return()
     tk <- as.character(ev$customdata)[1]; cur <- rv_selection()
     rv_selection(if (tk %in% cur) setdiff(cur, tk) else union(cur, tk))
@@ -740,6 +1012,27 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
         tags$div(style = "font-size:0.72rem; color:#999; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
                  sel_preview))
 
+    # What has been done so far, by new label, with a link to the log below
+    rel <- rv_relabel(); exc <- rv_exclude()
+    if (length(rel) || length(exc)) {
+      by_lab <- table(factor(unname(rel), levels = sort_tones(unname(rel))))
+      labs <- if (length(by_lab))
+        paste(sprintf("to %s: %d", names(by_lab), as.integer(by_lab)), collapse = " \u00b7 ") else ""
+      chips[[length(chips) + 1]] <- tags$div(
+        style = "flex:0 1 auto; min-width:200px; border:1px solid #d6e4f5; background:#f3f8fd; border-left:4px solid #3b7dd8; border-radius:6px; padding:5px 12px; overflow:hidden;",
+        tags$div(style = "font-size:0.68rem; text-transform:uppercase; letter-spacing:0.04em; color:#2f63a8;",
+                 HTML("&#10003; Curated so far")),
+        tags$div(style = "font-size:1.05rem; color:#24538f; line-height:1.3;",
+                 HTML(sprintf("<strong>%d</strong> relabelled &middot; <strong>%d</strong> excluded",
+                              length(rel), length(exc)))),
+        # The link first, so a long list of labels cannot push it out of
+        # sight; the whole list is in the tooltip.
+        tags$div(style = "font-size:0.72rem; color:#6b85a6; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;",
+                 title = if (nzchar(labs)) labs,
+                 tags$a(href = "#curate_log_anchor", style = "color:#2f63a8;", "see the curation log"),
+                 if (nzchar(labs)) paste0(" \u00b7 ", labs)))
+    }
+
     tags$div(style = "display:flex; gap:10px; flex-wrap:wrap; align-items:stretch; margin:4px 0 8px 0;",
              chips)
   })
@@ -749,44 +1042,58 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
     toks <- rv_selection(); lab <- input$curate_new_label; reason <- input$curate_note %||% ""
     if (length(toks) == 0) { showNotification("Select one or more tokens first.", type = "warning", duration = 4); return() }
     if (is.null(lab) || !nzchar(lab)) { showNotification("Choose or type a label to relabel to.", type = "warning", duration = 4); return() }
+    undo_push(sprintf("relabel %d token(s) to \"%s\"", length(toks), lab))
     rel <- rv_relabel(); rel[toks] <- lab; rv_relabel(rel)
     if (nzchar(reason)) { nt <- rv_note(); nt[toks] <- reason; rv_note(nt) }
     log_curate("relabel", toks, to = lab, note = reason)
+    rv_selection(character(0))   # ready for the next group
     showNotification(sprintf("Relabelled %d token(s) to \"%s\". They stay in the Curated data unless you also exclude them.", length(toks), lab),
                      type = "message", duration = 5)
   })
   observeEvent(input$curate_exclude_apply, {
     toks <- rv_selection(); reason <- input$curate_note %||% ""
     if (length(toks) == 0) { showNotification("Select one or more tokens first.", type = "warning", duration = 4); return() }
+    undo_push(sprintf("exclude %d token(s)", length(toks)))
     rv_exclude(union(rv_exclude(), toks))
     if (nzchar(reason)) { nt <- rv_note(); nt[toks] <- reason; rv_note(nt) }
     log_curate("exclude", toks, note = reason)
+    rv_selection(character(0))
     showNotification(sprintf("Excluded %d token(s) from the Curated data (the original upload is untouched).", length(toks)),
                      type = "message", duration = 5)
   })
   observeEvent(input$curate_clear_apply, {
     toks <- rv_selection(); if (length(toks) == 0) return()
+    undo_push(sprintf("clear curation on %d token(s)", length(toks)))
     rel <- rv_relabel(); rel <- rel[setdiff(names(rel), toks)]; rv_relabel(rel)
     nt <- rv_note(); nt <- nt[setdiff(names(nt), toks)]; rv_note(nt)
     rv_exclude(setdiff(rv_exclude(), toks)); log_curate("clear", toks)
+    rv_selection(character(0))
     showNotification(sprintf("Cleared curation on %d token(s).", length(toks)), type = "message", duration = 3)
   })
   observeEvent(input$curate_exclude_relabelled, {
     toks <- names(rv_relabel())
     if (length(toks) == 0) {
       showNotification("No relabelled tokens to exclude yet.", type = "warning", duration = 4); return() }
+    # Nothing new to exclude: no step (Undo would then seem to do nothing)
+    if (!length(setdiff(toks, rv_exclude()))) {
+      showNotification("Every relabelled token is already excluded.", type = "message", duration = 3); return() }
+    undo_push(sprintf("exclude all %d relabelled token(s)", length(toks)))
     rv_exclude(union(rv_exclude(), toks))
     log_curate("exclude (all relabelled)", toks)
     showNotification(sprintf("Excluded all %d relabelled token(s).", length(toks)),
                      type = "message", duration = 3)
   })
-  reset_curation <- function() {
+  reset_curation <- function(keep_undo = FALSE) {
     rv_relabel(stats::setNames(character(0), character(0)))
     rv_exclude(character(0)); rv_note(stats::setNames(character(0), character(0)))
     rv_selection(character(0)); rv_log(rv_log()[0, , drop = FALSE])
+    if (!keep_undo) rv_undo(list())
   }
   observeEvent(input$curate_reset, {
-    reset_curation()
+    if (!length(rv_relabel()) && !length(rv_exclude()) && !length(rv_note()) && !nrow(rv_log())) {
+      showNotification("Nothing to reset.", type = "message", duration = 3); return() }
+    undo_push("reset all curation")
+    reset_curation(keep_undo = TRUE)
     showNotification("All curation reset.", type = "message", duration = 3)
   })
   # A new upload starts a new curation: relabels and exclusions are keyed by
@@ -795,6 +1102,18 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
   # A change of rows on the Start page (data_version) keeps them: the tokens
   # are the same, so the relabels and exclusions still apply.
   observeEvent(input$uploadfile, reset_curation(), ignoreInit = TRUE)
+
+  # Undo last step: put back the curation (and the selection it acted on)
+  # from before the most recent relabel, exclude, clear, reset or resume.
+  observeEvent(input$curate_undo, {
+    st <- rv_undo()
+    if (!length(st)) {
+      showNotification("Nothing to undo.", type = "warning", duration = 3); return() }
+    s <- st[[length(st)]]; rv_undo(st[-length(st)])
+    rv_relabel(s$relabel); rv_exclude(s$exclude); rv_note(s$note); rv_log(s$log)
+    rv_selection(s$selection)
+    showNotification(sprintf("Undone: %s.", s$what), type = "message", duration = 4)
+  })
 
   # ---- publish analysis-ready curated data (keeps curate_note) ----
   observe({
@@ -855,7 +1174,8 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
   # ---- curation log (yellow summary right under the heading) ----
   output$curate_log_block <- renderUI({
     tagList(
-      tags$h4(style = "margin-top: 18px;", "Curation log"),
+      # scroll-margin-top: the link in the status box lands below the sticky navbar
+      tags$h4(id = "curate_log_anchor", style = "margin-top: 18px; scroll-margin-top: 80px;", "Curation log"),
       uiOutput("curate_summary"),
       tags$div(style = "display: flex; align-items: center; gap: 12px; margin-bottom: 6px;",
         downloadButton("curate_log_download", "Download curation log (CSV)", icon = icon("download")),
@@ -997,6 +1317,7 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
     } else skipped <- c(skipped, "no curate_note column (notes skipped)")
 
     # set all three in one flush so the publish observe regenerates once
+    undo_push(sprintf("resume from %s", fi$name))
     rv_relabel(rel); rv_exclude(exc); rv_note(nt)
 
     # rebuild a synthetic log (the CSV has no per-action history / timestamps)

@@ -273,7 +273,7 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
                     selected = gca_pick("gca_speaker_var", vars,
                                         role_var(active, "speaker", vars, var_patterns$speaker, 4))),
         selectInput("gca_tone_var", "Select Tone category variable:",
-                    choices = setNames(vars, var_types),
+                    choices = tone_choices(vars, data_types),
                     selected = gca_pick("gca_tone_var", vars,
                                         role_var(active, "tone", vars, var_patterns$tone, 5))),
         selectInput("gca_item_var", "Select Item variable (word/syllable type):",

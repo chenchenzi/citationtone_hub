@@ -89,6 +89,55 @@ test_that("tone_factor_code() spells out the order only when as.factor() gives a
                    "dat$tone.ord <- as.ordered(dat$tone)")
 })
 
+test_that("tone_choices() tags every column of a Tone menu as used as a factor", {
+  h <- app_env()
+  d <- data.frame(int = 1:2, num = c(1.5, 2), chr = c("a", "b"), lgl = c(TRUE, FALSE),
+                  fct = factor(c("a", "b")), ord = factor(c("a", "b"), ordered = TRUE),
+                  stringsAsFactors = FALSE)
+  types <- sapply(d, class)
+  expect_true(is.list(types))                       # ord has two classes
+  got <- h$tone_choices(names(d), types)
+  # The values are the column names, as the menu sends them; the labels say
+  # the column is used as a factor, whatever it holds
+  expect_identical(got, c("int {integer \u2192 factor}" = "int",
+                          "num {numeric \u2192 factor}" = "num",
+                          "chr {character \u2192 factor}" = "chr",
+                          "lgl {logical \u2192 factor}" = "lgl",
+                          "fct {factor}" = "fct",
+                          "ord {factor}" = "ord"))
+  # The arrow is one character, U+2192, not "->"
+  arrow <- sub("^int \\{integer (.+) factor\\}$", "\\1", names(got)[1])
+  expect_identical(utf8ToInt(arrow), 0x2192L)
+  expect_false(any(grepl("->", names(got), fixed = TRUE)))
+
+  # sapply() gives a character vector when no column has two classes
+  d1 <- d[c("int", "chr", "fct")]
+  expect_false(is.list(sapply(d1, class)))
+  expect_identical(h$tone_choices(names(d1), sapply(d1, class)),
+                   c("int {integer \u2192 factor}" = "int", "chr {character \u2192 factor}" = "chr",
+                     "fct {factor}" = "fct"))
+  # A column of two classes that is not a factor: its first class
+  d2 <- data.frame(tone = 1:2, when = as.POSIXct(c("2024-01-01", "2024-01-02"), tz = "UTC"))
+  expect_identical(names(h$tone_choices(names(d2), sapply(d2, class))),
+                   c("tone {integer \u2192 factor}", "when {POSIXct \u2192 factor}"))
+  # Before any data: "{NA}", with no arrow, for one placeholder or one per column
+  expect_identical(h$tone_choices("No dataset available", "NA"),
+                   c("No dataset available {NA}" = "No dataset available"))
+  expect_identical(h$tone_choices(c("a", "b"), rep("NA", 2)), c("a {NA}" = "a", "b {NA}" = "b"))
+  expect_identical(h$tone_choices(c("a", "b"), "NA"), c("a {NA}" = "a", "b {NA}" = "b"))
+  expect_identical(h$tone_choices(c("a", "b"), c(NA, "integer")),
+                   c("a {NA}" = "a", "b {integer \u2192 factor}" = "b"))
+})
+
+test_that("tone_choices() reads sapply()'s matrix when every column has two classes", {
+  h <- app_env()
+  d <- data.frame(tone = factor(c("a", "b"), ordered = TRUE),
+                  when = as.POSIXct(c("2024-01-01", "2024-01-02"), tz = "UTC"))
+  expect_true(is.matrix(sapply(d, class)))
+  expect_identical(names(h$tone_choices(names(d), sapply(d, class))),
+                   c("tone {factor}", "when {POSIXct \u2192 factor}"))
+})
+
 test_that("Visualise orders the legend and facets of Chinese tone names", {
   env <- app_env("visualise_ui.R")
   d <- tone_data(rev(mandarin), n_spk = 2, n_item = 1)

@@ -1,5 +1,37 @@
 # shinytone (development version)
 
+* **Curate: one group after another, and you can see what is done.**
+  Relabel, Exclude and *Clear curation on selected* now clear the
+  selection, so the next box or lasso starts a new group. Before, it added
+  to the last one, and a second relabel also relabelled the first group.
+  On the plot, relabelled tokens are blue and excluded ones dotted, and the
+  hover names what was done to a token. A *Curated so far* box counts the
+  relabelled and excluded tokens, by new label, and links to the curation
+  log. The line under the pointer is drawn darker, so a click adds or
+  removes just that token, and a box or lasso dragged with Option (Alt)
+  held takes its tokens out of the selection. *Undo last step* takes back
+  the last relabel, exclude, clear, reset or resume, with the selection it
+  acted on. Your zoom and the box or lasso choice stay while the view is
+  the same. Keyboard shortcuts: Q clears the selection (as in F0
+  Correction), A selects every token in the view, I inverts, B and L pick
+  the box and the lasso, Enter relabels, X excludes, Cmd/Ctrl+Z undoes,
+  and , and . step through the speakers.
+* **Cluster: click a contour to hear it.** The candidate contours on
+  screen can now be clicked: a click plays that cluster as a pitch glide
+  and a second click stops it. The six audio players are replaced by a
+  row of tiles under the plot, one per cluster, each with its contour
+  drawn small in the cluster's colour, on one pitch scale, with its size.
+  A click on a tile plays it too. Hovering a curve or a tile brings that
+  curve forward. While a clip plays, the other curves fade and a dot
+  moves along the curve and along its tile. The sound options (timbre,
+  pitch, duration) sit under the tiles, so the separate *Listen to the
+  contours* card is gone. *Download plot (PNG)* saves the same figure as
+  before.
+* **Tone menus say that tone is used as a factor.** In the Tone menus of
+  Normalise, Visualise, Inspect, Curate, Model: Polynomials, GCA, GAMM and
+  Cluster, a column reads `tone {integer → factor}`: the type the column
+  has, and that the app treats it as categories. A factor column reads
+  `{factor}`. The data are not changed.
 * **The two "as factors" boxes are gone.** The Start page's *String
   variables as factors (recommended)* box and Visualise's *Convert Tone
   category as factors* box are removed. The models already treat tone,

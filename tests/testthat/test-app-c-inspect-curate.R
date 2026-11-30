@@ -338,3 +338,36 @@ test_that("the two modules still work without the Start-page arguments", {
     expect_null(ir())
   }))
 })
+
+test_that("the Tone menus of Inspect and Curate say the column is used as a factor", {
+  env <- ic_env()
+  # Inspect: tones as integers, after "(none)"
+  d <- transform(ic_data(), tone = as.integer(factor(tone)))
+  b <- ic_bind(env, "inspect_ui", dataset = shiny::reactiveVal(d),
+               inspect_result = shiny::reactiveVal(NULL),
+               start_cols = NULL, data_version = NULL, start_settings = NULL)
+  shiny::testServer(b$server, {
+    ui <- output$ui_inspect
+    opts <- expect_tone_menu(ui, "inspect_tone_var", d, lead = c("(none)" = ""),
+                             plain_id = "inspect_speaker_var")
+    expect_identical(names(opts)[opts == "tone"], "tone {integer \u2192 factor}")
+    expect_identical(ic_selected(ui, "inspect_tone_var"), "tone")
+  })
+
+  # Curate: tones as a factor. The Relabel menu's tone labels are kept in
+  # relabel_choices, apart from the tone_choices() helper; both menus work.
+  dc <- transform(ic_data(), tone = factor(tone))
+  b  <- ic_bind(env, "curate_ui", dataset_in = shiny::reactiveVal(dc),
+                normalised_data = shiny::reactiveVal(NULL),
+                curated_data = shiny::reactiveVal(NULL), inspect_result = shiny::reactiveVal(NULL),
+                cluster_data = shiny::reactiveVal(NULL), curated_norm_data = shiny::reactiveVal(NULL),
+                start_cols = NULL, data_version = NULL, start_settings = NULL)
+  ic_quiet(shiny::testServer(b$server, {
+    ui <- output$ui_curate
+    opts <- expect_tone_menu(ui, "curate_tone_var", dc, plain_id = "curate_speaker_var")
+    expect_identical(names(opts)[opts == "tone"], "tone {factor}")
+    expect_identical(names(opts)[opts == "speaker"], "speaker {character \u2192 factor}")
+    expect_identical(ic_selected(ui, "curate_tone_var"), "tone")
+    expect_identical(unname(menu_options(ui, "curate_new_label")), c("T1", "T2"))
+  }))
+})
