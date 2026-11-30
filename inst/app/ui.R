@@ -86,8 +86,13 @@ ui <- fluidPage(
       span.tone-letters { font-size: 1.35em; line-height: 0; }
       #visualise_guide strong, #normalise_guide strong, #view_guide strong, #inspect_guide strong, #model_guide strong, #gca_guide strong, #gamm_guide strong, #summarise_guide strong { font-weight: 900; color: #3a3a3a; }
       /* The top menu (About, F0 Analysis, ...) a step larger than the sub-tabs
-         below it (14.4 px), and still smaller than the logo */
-      #main_nav .nav-link { font-size: 17px; }
+         below it (14.4 px), and still smaller than the logo. On a full-width
+         menu (992 px and up; narrower windows fold it into the toggle), 28 px
+         between items instead of Bootstrap's 16, and 16 px more after the logo. */
+      #main_nav .nav-link { font-size: 16px; }
+      @media (min-width: 992px) {
+        #main_nav { --bs-nav-underline-gap: 28px; margin-left: 16px; }
+      }
       /* Foldable guide boxes (native <details>, open by default) */
       details.guide-box {
         background-color: #f0faf7; border-left: 4px solid #78c2ad;

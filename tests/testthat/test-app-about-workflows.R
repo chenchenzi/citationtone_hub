@@ -106,10 +106,13 @@ test_that("the other workflows keep their chips", {
                    c("Normalise", "Cluster", "Curate", "clean f0 + cluster labels .csv"))
 })
 
-test_that("the top menu is a step larger than the sub-tabs", {
+test_that("the top menu is a step larger than the sub-tabs, with room between items", {
   ui <- about_ui()
   html <- paste(as.character(htmltools::renderTags(ui)$head), as.character(ui), collapse = " ")
-  expect_match(html, "#main_nav .nav-link { font-size: 17px; }", fixed = TRUE)
+  expect_match(html, "#main_nav .nav-link { font-size: 16px; }", fixed = TRUE)
+  # The wider gap only on the full-width menu, not in the folded one
+  expect_match(html, paste0("@media \\(min-width: 992px\\) \\{\\s*#main_nav \\{ --bs-nav-underline-gap: 28px; ",
+                            "margin-left: 16px; \\}"), perl = TRUE)
 })
 
 test_that("the app's header CSS reaches the browser unescaped, child selectors included", {
