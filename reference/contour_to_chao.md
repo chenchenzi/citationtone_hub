@@ -54,7 +54,16 @@ contour_to_chao(
 
 A data frame with one row per tone, containing:
 
-- `tone`: tone label.
+- `tone`: tone label. The rows are in the order of the levels of a
+  factor tone column, or else in the order the tones first appear in
+  `contour_data`, which for
+  [`compute_mean_contour()`](https://chenchenzi.github.io/citationtone_hub/reference/compute_mean_contour.md),
+  [`predict_gca()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gca.md)
+  and
+  [`predict_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm.md)
+  is the order of
+  [`sort_tones()`](https://chenchenzi.github.io/citationtone_hub/reference/sort_tones.md)
+  (or of a factor's levels).
 
 - `n_digits`, `n_digits_int`: number of digits (`2` or `3`) in the
   reference-line and interval-based numerals.

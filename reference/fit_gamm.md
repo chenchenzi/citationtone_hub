@@ -46,9 +46,11 @@ fit_gamm(
 - f0, time, token, tone, speaker, item:
 
   Column names. Tone levels follow a factor's own levels, or else
-  [`sort_tones()`](https://chenchenzi.github.io/citationtone_hub/reference/sort_tones.md)
-  with `natural = FALSE`, which puts traditional Chinese tone names in
-  their traditional order; the first level is the reference.
+  [`sort_tones()`](https://chenchenzi.github.io/citationtone_hub/reference/sort_tones.md):
+  traditional Chinese tone names in their traditional order, then the
+  other labels in natural order (`T2` before `T10`, `35` before `214`,
+  whether the codes are numbers or text). The first level is the
+  reference.
 
 - duration:
 

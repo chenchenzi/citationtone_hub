@@ -160,9 +160,10 @@ from a TextGrid tier, gives one tone per token whatever the row order.</p></li>
 convention used by <code><a href="predict_gca.html">predict_gca()</a></code> and <code><a href="predict_gamm.html">predict_gamm()</a></code> so the
 same downstream tools can consume either model predictions or
 raw mean contours). Tones are in the order of the levels of a factor
-<code>tone</code> column. Otherwise traditional Chinese tone names come first, in
-their traditional order (see <code><a href="sort_tones.html">sort_tones()</a></code>), and other labels follow
-in alphabetical (C-locale) order.</p></li>
+<code>tone</code> column. Otherwise they are in the order <code><a href="sort_tones.html">sort_tones()</a></code> gives,
+as in <code><a href="fit_gca.html">fit_gca()</a></code> and <code><a href="fit_gamm.html">fit_gamm()</a></code>: traditional Chinese tone names
+first, in their traditional order, then the other labels in natural
+order (<code>T2</code> before <code>T10</code>, <code>35</code> before <code>214</code>).</p></li>
 </ol></div>
     <div class="section level2">
     <h2 id="references">References<a class="anchor" aria-label="anchor" href="#references"></a></h2>

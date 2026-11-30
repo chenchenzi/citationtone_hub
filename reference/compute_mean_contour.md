@@ -123,10 +123,15 @@ Internally:
     [`predict_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm.md)
     so the same downstream tools can consume either model predictions or
     raw mean contours). Tones are in the order of the levels of a factor
-    `tone` column. Otherwise traditional Chinese tone names come first,
-    in their traditional order (see
-    [`sort_tones()`](https://chenchenzi.github.io/citationtone_hub/reference/sort_tones.md)),
-    and other labels follow in alphabetical (C-locale) order.
+    `tone` column. Otherwise they are in the order
+    [`sort_tones()`](https://chenchenzi.github.io/citationtone_hub/reference/sort_tones.md)
+    gives, as in
+    [`fit_gca()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gca.md)
+    and
+    [`fit_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gamm.md):
+    traditional Chinese tone names first, in their traditional order,
+    then the other labels in natural order (`T2` before `T10`, `35`
+    before `214`).
 
 ## References
 

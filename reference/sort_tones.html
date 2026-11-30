@@ -100,9 +100,14 @@ Within a category, a name without yin or yang comes first. Space around a
 label is ignored when matching. Anything else, such as the neutral tone
 qingsheng or tone numbers written in Chinese, sorts with the other labels.</p>
 <p>Natural order compares runs of digits as numbers, ignoring case, so
-<code>T2</code> comes before <code>T10</code>. With <code>natural = FALSE</code> the other labels are in
-the order <code><a href="https://rdrr.io/r/base/factor.html" class="external-link">factor()</a></code> gives them: alphabetical in the current locale, or
-numeric for a numeric <code>x</code>.</p>
+<code>T2</code> comes before <code>T10</code> and <code>"2"</code> before <code>"10"</code>. Labels that are all
+numbers, such as <code>1</code>, <code>2</code>, <code>10</code> or <code>-1</code>, <code>0.5</code>, are in numeric order,
+whether <code>x</code> holds numbers or text, so a tone column of number codes keeps
+its order when it is read as text. With <code>natural = FALSE</code> the other
+labels are in the order <code><a href="https://rdrr.io/r/base/factor.html" class="external-link">factor()</a></code> gives them: alphabetical in the
+current locale, or numeric for a numeric <code>x</code>.</p>
+<p><code><a href="fit_gca.html">fit_gca()</a></code>, <code><a href="fit_gamm.html">fit_gamm()</a></code> and <code><a href="compute_mean_contour.html">compute_mean_contour()</a></code> use the default
+order, and so do the app's plots, tables and menus.</p>
     </div>
 
     <div class="section level2">

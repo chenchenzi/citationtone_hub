@@ -2,6 +2,50 @@
 
 ## shinytone (development version)
 
+- **The two “as factors” boxes are gone.** The Start page’s *String
+  variables as factors (recommended)* box and Visualise’s *Convert Tone
+  category as factors* box are removed. The models already treat tone,
+  speaker and item as categories, number codes included, and the other
+  tabs use tone only to group the rows. Ticked, the Start box changed
+  the tone order and turned a text duration column into level numbers in
+  GAMM, and the R code did not do the same. Visualise now always makes
+  tone a factor when it colours by tone, and so does its R code. *What
+  the data look like* says that tones are treated as categories, even
+  when they are numbers.
+- **GCA tables name the tone column.** Interaction terms read
+  `ot1:toneT2`, not `ot1:.toneT2`. Pairwise contrasts of number codes
+  read `tone1 - tone2`, not `.tone1 - .tone2`. A fitting error and the
+  convergence warning name your columns too.
+- **GAMM tables keep dotted column names whole.** A tone column named
+  `lexical.tone` read `lexicallexical.tone.ordT2` in the GAMM summary
+  tables and in the k-check and concurvity tables of the diagnostics.
+  Each model term is now renamed once, so it reads `lexical.tone.ordT2`.
+  The same goes for speaker, item, time and duration columns with a dot
+  in their name.
+- **One tone order everywhere.** The model fits (levels and reference
+  tone), legends, facets, tables, CSV downloads, menus and the R code
+  all use the order of
+  [`sort_tones()`](https://chenchenzi.github.io/citationtone_hub/reference/sort_tones.md).
+  Chinese tone names come first, in their traditional order, then the
+  other labels in natural order. Number codes 1 to 12 read 1, 2, …, 12,
+  as numbers or as text, not 1, 10, 11, 12, 2 as in the Summarise table,
+  the Cluster cross-tab and the Curate menus. Chao codes 55, 35, 214 and
+  51 read 35, 51, 55, 214, and as text they no longer make 214 the
+  reference tone. T1 to T12 read T1, T2, …, T12 in every tab, where
+  Visualise and the models put T10 before T2. Curated data, where a
+  relabel turns number codes into text, keeps its order. A factor keeps
+  its own levels.
+  [`fit_gca()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gca.md),
+  [`fit_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gamm.md)
+  and
+  [`compute_mean_contour()`](https://chenchenzi.github.io/citationtone_hub/reference/compute_mean_contour.md)
+  use this order.
+  [`sort_tones()`](https://chenchenzi.github.io/citationtone_hub/reference/sort_tones.md)
+  puts labels that are all numbers in numeric order, also when they are
+  text.
+  [`cluster_agreement()`](https://chenchenzi.github.io/citationtone_hub/reference/cluster_agreement.md)
+  lists the clusters in numeric order and the labels in this order, with
+  the same counts and ARI.
 - **Start page: rows without f0 are removed, and the gaps are marked.**
   A new *Data screening* box in the Start sidebar has token, time and f0
   pickers, and screens the chosen f0 variable when a file is uploaded
@@ -570,8 +614,7 @@
   and menus sorted 阴平 阳平 上声 去声 by code point, as 上声 去声 阳平
   阴平. Traditional tone names, in simplified or traditional characters,
   now sort 平 上 去 入 with 阴 before 阳, so GCA and GAMM fits take 阴平
-  as the reference tone. A factor keeps its own levels, and other labels
-  keep their order. New
+  as the reference tone. A factor keeps its own levels. New
   [`sort_tones()`](https://chenchenzi.github.io/citationtone_hub/reference/sort_tones.md).
 - **GCA and GAMM plots: readable axis numbers.** In the app, the axis
   numbers of the GCA and GAMM prediction plots were tiny or missing, and

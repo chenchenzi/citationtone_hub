@@ -102,7 +102,11 @@ contours themselves.</p></dd>
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
-    <p>A data frame with one row per tone, containing:</p><ul><li><p><code>tone</code>: tone label.</p></li>
+    <p>A data frame with one row per tone, containing:</p><ul><li><p><code>tone</code>: tone label. The rows are in the order of the levels of a
+factor tone column, or else in the order the tones first appear in
+<code>contour_data</code>, which for <code><a href="compute_mean_contour.html">compute_mean_contour()</a></code>, <code><a href="predict_gca.html">predict_gca()</a></code>
+and <code><a href="predict_gamm.html">predict_gamm()</a></code> is the order of <code><a href="sort_tones.html">sort_tones()</a></code> (or of a factor's
+levels).</p></li>
 <li><p><code>n_digits</code>, <code>n_digits_int</code>: number of digits (<code>2</code> or <code>3</code>) in the
 reference-line and interval-based numerals.</p></li>
 <li><p><code>refline</code>: reference-line method numeral, e.g. <code>"55"</code>.</p></li>

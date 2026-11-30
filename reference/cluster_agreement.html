@@ -64,7 +64,10 @@
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>A list with <code>table</code> (clusters x labels contingency table) and <code>ari</code>
-(adjusted Rand index; 1 = perfect, ~0 = chance).</p>
+(adjusted Rand index; 1 = perfect, ~0 = chance). The rows are the
+clusters in numeric order (1, 2, ..., 10, not 1, 10, 2) and the columns
+the labels in the order of <code><a href="sort_tones.html">sort_tones()</a></code>, or a factor's levels.
+Tokens with a missing cluster or label are left out.</p>
     </div>
 
   </main><aside class="col-md-3"><nav id="toc" aria-label="Table of contents"><h2>On this page</h2>

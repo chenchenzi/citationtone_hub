@@ -46,9 +46,18 @@ tone qingsheng or tone numbers written in Chinese, sorts with the other
 labels.
 
 Natural order compares runs of digits as numbers, ignoring case, so `T2`
-comes before `T10`. With `natural = FALSE` the other labels are in the
-order [`factor()`](https://rdrr.io/r/base/factor.html) gives them:
+comes before `T10` and `"2"` before `"10"`. Labels that are all numbers,
+such as `1`, `2`, `10` or `-1`, `0.5`, are in numeric order, whether `x`
+holds numbers or text, so a tone column of number codes keeps its order
+when it is read as text. With `natural = FALSE` the other labels are in
+the order [`factor()`](https://rdrr.io/r/base/factor.html) gives them:
 alphabetical in the current locale, or numeric for a numeric `x`.
+
+[`fit_gca()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gca.md),
+[`fit_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gamm.md)
+and
+[`compute_mean_contour()`](https://chenchenzi.github.io/citationtone_hub/reference/compute_mean_contour.md)
+use the default order, and so do the app's plots, tables and menus.
 
 ## Examples
 
