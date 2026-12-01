@@ -2,6 +2,11 @@
 
 ## shinytone (development version)
 
+- **F0 Extraction: a wide filename preview scrolls.** When a filename
+  splits into many columns, the preview under *Column names* scrolls
+  sideways inside the sidebar, with a thin scrollbar. Before, the extra
+  columns ran over the guide. The Start page’s preview of the same kind
+  gets the same scrollbar.
 - **Curate: one group after another, and you can see what is done.**
   Relabel, Exclude and *Clear curation on selected* now clear the
   selection, so the next box or lasso starts a new group. Before, it
