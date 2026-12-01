@@ -1,5 +1,10 @@
 # shinytone (development version)
 
+* **Curate: a plot with 4 panels shows each one in its place.** With
+  exactly 4 panels (for example the sample data's tone 6 for one speaker,
+  faceted by character), the first panel's lines were drawn over the
+  second panel, and the first panel was left empty. Four panels now go 2
+  a row. Other numbers of panels keep 3 a row.
 * **F0 Extraction: a wide filename preview scrolls.** When a filename
   splits into many columns, the preview under *Column names* scrolls
   sideways inside the sidebar, with a thin scrollbar. Before, the extra

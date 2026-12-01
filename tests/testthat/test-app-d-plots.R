@@ -688,6 +688,94 @@ test_that("Curate's plot sends no hover events and binds window.curatePlot with 
   }))
 })
 
+# The place of each panel in a rendered Curate plot: one row per panel
+# (its x and y axis) with the box the panel's axes span, from the traces.
+dp_panel_boxes <- function(out) {
+  w <- jsonlite::fromJSON(out, simplifyVector = FALSE)$x
+  ax <- function(id, k) {
+    nm <- paste0(k, "axis", sub("^[xy]", "", id))
+    unlist(w$layout[[nm]]$domain)
+  }
+  pairs <- unique(t(vapply(w$data, function(t) c(t$xaxis %||% "x", t$yaxis %||% "y"), c("", ""))))
+  do.call(rbind, lapply(seq_len(nrow(pairs)), function(i) {
+    x <- ax(pairs[i, 1], "x"); y <- ax(pairs[i, 2], "y")
+    data.frame(xa = pairs[i, 1], ya = pairs[i, 2], x0 = x[1], x1 = x[2], y0 = y[1], y1 = y[2])
+  }))
+}
+
+test_that("Curate's faceted plot puts each panel in its own place, also with 4 panels", {
+  skip_if_not_installed("plotly")
+  env <- dp_env()
+  # plotly takes the columns to be ceiling(panels / rows): the panels per row
+  # given to ggplot must agree with that for every count of panels
+  for (n in 1:40) {
+    k <- env$plotly_facet_ncol(n)
+    expect_lte(k, 3)
+    expect_identical(ceiling(n / ceiling(n / k)), k, info = paste(n, "panels"))
+  }
+  expect_identical(env$plotly_facet_ncol(4), 2)
+  expect_identical(vapply(c(3, 5, 6, 7, 13), env$plotly_facet_ncol, 0), c(3, 3, 3, 3, 3))
+
+  # One tone, one speaker, 4 items, 3 tokens each, faceted by item (the
+  # sample data's tone 6 for one speaker: 4 characters)
+  mk <- function(tok, item, tone, base) data.frame(
+    token = tok, time = round(0.005 + 0.01 * (0:5), 4), f0 = base + 0:5, speaker = "S1",
+    item = item, tone = tone, stringsAsFactors = FALSE)
+  items <- c("w1", "w2", "w3", "w4")
+  d <- do.call(rbind, unlist(lapply(seq_along(items), function(i) lapply(1:3, function(j)
+    mk(sprintf("S1_%s_%d", items[i], j), items[i], "T6", 100 * i + 10 * j))), recursive = FALSE))
+  d <- suppressMessages(drop_rows_without_f0(d))
+  overlap <- function(b) {
+    hit <- FALSE
+    for (i in seq_len(nrow(b))) for (j in seq_len(nrow(b))) if (i < j)
+      hit <- hit || (b$x0[i] < b$x1[j] && b$x0[j] < b$x1[i] && b$y0[i] < b$y1[j] && b$y0[j] < b$y1[i])
+    hit
+  }
+  dp_quiet(shiny::testServer(dp_curate(env, d), {
+    dp_curate_view(session, tone = "T6")
+    session$setInputs(curate_facet_by = "__item__", curate_item_var = "item")
+    b <- dp_panel_boxes(output$curate_plot)
+    expect_identical(nrow(b), 4L)
+    expect_false(overlap(b))
+    # 2 a row: two columns, two rows
+    expect_identical(length(unique(round(b$x0, 3))), 2L)
+    expect_identical(length(unique(round(b$y0, 3))), 2L)
+    # each panel draws its own item's tokens
+    tr <- jsonlite::fromJSON(output$curate_plot, simplifyVector = FALSE)$x$data
+    for (t in tr) {
+      toks <- unique(unlist(t$customdata))
+      toks <- toks[!is.na(toks)]
+      if (length(toks)) expect_length(unique(sub("_[0-9]$", "", toks)), 1L)
+    }
+  }))
+
+  # 2, 3 and 5 panels: up to 3 a row, each in its own place
+  for (keep in list(items[1:3], c(items, "w5"), items[1:2])) {
+    d2 <- d[d$item %in% keep, ]
+    if ("w5" %in% keep) {
+      e <- d[d$item == "w1", ]; e$item <- "w5"; e$token <- sub("w1", "w5", e$token)
+      d2 <- rbind(d2, e)
+    }
+    dp_quiet(shiny::testServer(dp_curate(env, d2), {
+      dp_curate_view(session, tone = "T6")
+      session$setInputs(curate_facet_by = "__item__", curate_item_var = "item")
+      b <- dp_panel_boxes(output$curate_plot)
+      expect_identical(nrow(b), length(keep))
+      expect_false(overlap(b))
+      expect_identical(length(unique(round(b$x0, 3))), min(3L, length(keep)))
+    }))
+  }
+
+  # "All tones" with 4 tones: one panel per tone, each in its own place
+  d4 <- d; d4$tone <- c(w1 = "T1", w2 = "T2", w3 = "T3", w4 = "T4")[d4$item]
+  dp_quiet(shiny::testServer(dp_curate(env, d4), {
+    dp_curate_view(session)
+    b <- dp_panel_boxes(output$curate_plot)
+    expect_identical(nrow(b), 4L)
+    expect_false(overlap(b))
+  }))
+})
+
 test_that("Curate's status box counts what is curated, by new label, with a link to the log", {
   skip_if_not_installed("plotly")
   env <- dp_env()

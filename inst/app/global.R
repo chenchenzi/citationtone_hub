@@ -807,6 +807,19 @@ tone_needs_levels <- function(x) {
   !is.null(x) && !is.factor(x) &&
     !identical(sort_tones(x), levels(factor(x)))
 }
+
+# ---------------------------------------------------------------------------
+# Panels per row for a faceted ggplot that plotly draws (ggplotly): at most
+# `max_cols`, and laid out the way plotly expects. plotly takes the number of
+# columns to be ceiling(panels / rows). With 4 panels at 3 a row, ggplot
+# makes 3 + 1 and plotly works out 2 columns, so the panels' axes go to the
+# wrong places: the first panel is drawn over the second and its own space
+# is left empty. This gives 4 panels 2 a row; other counts keep 3.
+# ---------------------------------------------------------------------------
+plotly_facet_ncol <- function(n, max_cols = 3) {
+  n <- max(1, n)
+  ceiling(n / ceiling(n / max_cols))
+}
 tone_factor_code <- function(var, x = NULL, ordered = FALSE, to = var) {
   fun <- if (ordered) "ordered" else "factor"
   if (tone_needs_levels(x))

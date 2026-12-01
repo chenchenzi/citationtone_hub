@@ -687,12 +687,15 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
     if (all_tones) {
       # one panel per tone so every cluster is visible at once; box/lasso-select
       # works in any panel exactly as for a single tone.
-      p <- p + ggplot2::facet_wrap(ggplot2::vars(.data[[v$tone]]), scales = "free_y", ncol = 3)
+      # (up to 3 a row; 4 panels go 2 a row, see plotly_facet_ncol())
+      p <- p + ggplot2::facet_wrap(ggplot2::vars(.data[[v$tone]]), scales = "free_y",
+                                   ncol = plotly_facet_ncol(length(unique(sub[[v$tone]]))))
       faceted <- TRUE
     } else {
       fc <- facet_col()
       if (!is.null(fc) && fc %in% names(sub)) {
-        p <- p + ggplot2::facet_wrap(ggplot2::vars(.data[[fc]]), scales = "free_y", ncol = 3)
+        p <- p + ggplot2::facet_wrap(ggplot2::vars(.data[[fc]]), scales = "free_y",
+                                     ncol = plotly_facet_ncol(length(unique(sub[[fc]]))))
         faceted <- TRUE
       }
     }
