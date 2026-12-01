@@ -374,8 +374,10 @@ fp_extraction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
     tags$div(style = "margin-top: 6px;",
       tags$div(style = "font-size: 0.78rem; color: #777; margin-bottom: 3px;",
                sprintf("Preview (first 3 of %d rows):", nrow(df))),
-      tags$table(style = "border-collapse: collapse; width: 100%;",
-                 hdr, rows)
+      # Many columns: the table scrolls sideways inside the sidebar
+      tags$div(class = "preview-scroll",
+        tags$table(style = "border-collapse: collapse; width: 100%;",
+                   hdr, rows))
     )
   })
 

@@ -1356,10 +1356,11 @@ output$meta_preview <- renderUI({
   rows <- lapply(seq_len(nrow(sub)), function(i)
     tags$tr(lapply(names(sub), function(n)
       tags$td(style = "padding: 2px 6px; font-size: 0.76rem; color: #555;", as.character(sub[i, n])))))
-  tags$div(style = "margin-top: 6px; overflow-x: auto;",
+  tags$div(style = "margin-top: 6px;",
     tags$div(style = "font-size: 0.76rem; color: #777; margin-bottom: 3px;",
              sprintf("Preview (first 3 of %s rows):", fmt_count(nrow(df)))),
-    tags$table(style = "border-collapse: collapse;", hdr, rows))
+    tags$div(class = "preview-scroll",
+      tags$table(style = "border-collapse: collapse;", hdr, rows)))
 })
 
 # Upload-CSV path.

@@ -112,6 +112,14 @@ ui <- fluidPage(
       details.guide-box[open] > summary.guide-summary::before { transform: rotate(90deg); }
       details.guide-box > .guide-body { margin-top: 8px; }
       details.guide-box > .guide-body > *:last-child { margin-bottom: 0; }
+      /* Small preview tables in a sidebar (Start page and F0 Extraction
+         metadata): a wide one scrolls sideways inside the sidebar. The thin
+         scrollbar is styled so it stays visible where the system would hide it. */
+      .preview-scroll { overflow-x: auto; padding-bottom: 4px; }
+      .preview-scroll table { white-space: nowrap; }
+      .preview-scroll::-webkit-scrollbar { height: 6px; }
+      .preview-scroll::-webkit-scrollbar-thumb { background: #c8c8c8; border-radius: 3px; }
+      .preview-scroll::-webkit-scrollbar-track { background: transparent; }
       /* Keyboard-shortcut reference: keys on the left, description on the right */
       .kbd-ref { padding: 6px 0 2px 2px; font-size: 0.84rem; color: #555; }
       .kbd-ref .kbd-set-title {
