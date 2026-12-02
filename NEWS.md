@@ -1,5 +1,22 @@
 # shinytone (development version)
 
+* **Inspect says what a flag means, and where the jumps are.** The
+  summary now opens with a line saying the checks lean towards flagging:
+  a flag means a token is worth a look, not that it is wrong. Under
+  *Samples with potential jumps* it counts the jumps themselves (the other
+  flagged samples are carryover around them) and says what share is in
+  the first or last 3 samples of a token, where f0 often moves fast (the
+  consonant before the vowel, creak, voicing starting or stopping). On the
+  sample data that is 95%. The guide's note on the rise and fall
+  thresholds says the same. Nothing that is flagged changes.
+* **Review before you discard.** The fast-path advice (Inspect, and the
+  tip, the note under *Discard all flagged tokens* and the guide in F0
+  Correction) now says: if the flagged set is small enough to look
+  through, step through it and press X on the tokens beyond repair; only
+  for a set too large for that, discard it in one click and Restore any
+  worth repairing. When most flagged tokens are flagged only for jumps at
+  the edges, Inspect adds that a corpus you have already checked can keep
+  them.
 * **Curate: a plot with 4 panels shows each one in its place.** With
   exactly 4 panels (for example the sample data's tone 6 for one speaker,
   faceted by character), the first panel's lines were drawn over the

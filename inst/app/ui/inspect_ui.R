@@ -68,7 +68,7 @@ inspect_ui <- function(input, output, session, dataset, inspect_result = reactiv
         tags$strong("Default thresholds:"),
         tags$ul(style = "margin-bottom: 0; padding-left: 18px;",
           tags$li(tags$strong("Extreme-value (z-score) = 3:"), " A standard convention for outlier detection (\u00b13 SD covers 99.7% of a normal distribution)."),
-          tags$li(tags$strong("Rise = 1.263 ST, Fall = 1.714 ST per 10ms:"), " Based on the maximum rate of f0 change in human speech production (Sundberg, 1973). Changes exceeding these rates are physiologically implausible and likely tracking errors."),
+          tags$li(tags$strong("Rise = 1.263 ST, Fall = 1.714 ST per 10ms:"), " Based on the maximum rate of f0 change in human speech production (Sundberg, 1973). In the middle of a vowel, faster changes are implausible and likely tracking errors. Where voicing starts and stops, f0 can move faster (the consonant before the vowel, creak), so a jump in a token's first or last few samples is often real; the summary says how many jumps are there."),
           tags$li(tags$strong("Token-level (modified z) = 3.5:"), " The cutoff recommended by Iglewicz & Hoaglin (1993) for the median/MAD modified z-score, the robust analogue of the \u00b13 SD rule. Requires at least 5 same-speaker-same-tone tokens (more is more reliable)."),
           tags$li(tags$strong("Low-intensity drop = 15 dB:"), " Voiced frames more than 15 dB below the token\u2019s peak intensity are flagged. The comparison is relative-to-peak (not an absolute dB level), so it transfers across recordings regardless of microphone distance or gain.")
         )
@@ -508,6 +508,37 @@ inspect_ui <- function(input, output, session, dataset, inspect_result = reactiv
     n_level_tokens   <- sum(per_token_checks$level)
     n_jump_tokens    <- sum(per_token_checks$jump)
 
+    # Where the jumps are: the samples a jump or an octave jump was found at
+    # (not the carryover samples around them), and how many of them are in
+    # the first or last EDGE_N samples with f0 of their token. f0 often moves
+    # fast where voicing starts and stops (the consonant before the vowel,
+    # creak), faster than the rise and fall thresholds allow, so jumps there
+    # are often real contours; jumps in the middle are the likelier errors.
+    # Positions follow the row order, which is time order within a token.
+    EDGE_N <- 3
+    notes_x <- as.character(result$flag_notes)
+    is_jump <- with_f0 & (result$flagged_jump %in% TRUE) &
+      (grepl("jump (", notes_x, fixed = TRUE) | grepl("octave jump", notes_x, fixed = TRUE))
+    k_f0 <- n_f0 <- integer(length(with_f0))
+    if (any(with_f0)) {
+      k_f0[with_f0] <- stats::ave(seq_len(sum(with_f0)), tok_all[with_f0], FUN = seq_along)
+      n_f0[with_f0] <- stats::ave(seq_len(sum(with_f0)), tok_all[with_f0], FUN = length)
+    }
+    at_edge <- with_f0 & (k_f0 <= EDGE_N | k_f0 > n_f0 - EDGE_N)
+    n_jumps      <- sum(is_jump)
+    n_edge_jumps <- sum(is_jump & at_edge)
+    # Flagged tokens whose only reason is a jump at the edges: no token-level
+    # check fired, and every jump found in the token is in its first or last
+    # EDGE_N samples with f0.
+    jt <- data.frame(tok = tok_all, jump = is_jump, mid = is_jump & !at_edge)
+    jt <- jt[jt$jump, , drop = FALSE]
+    edge_only_toks <- setdiff(unique(jt$tok), unique(jt$tok[jt$mid]))
+    tok_checks <- per_token_checks$extreme | per_token_checks$level
+    edge_only_toks <- setdiff(edge_only_toks,
+                              as.character(per_token_checks[[token_var]][tok_checks]))
+    flagged_ids <- as.character(token_level[[token_var]][token_level$flagged_token %in% TRUE])
+    n_edge_only_tokens <- length(intersect(edge_only_toks, flagged_ids))
+
     # Each token's speaker and tone as the level check read them: the most
     # frequent value on its rows with f0 (inspect_f0()'s "token_groups"
     # attribute). A tone column read from a TextGrid tier can change within
@@ -582,6 +613,9 @@ inspect_ui <- function(input, output, session, dataset, inspect_result = reactiv
     tagList(
       tags$div(style = "background-color: #fff8e1; border-left: 4px solid #ffc107; padding: 10px 14px; margin-bottom: 12px; border-radius: 4px; font-size: 0.88rem;",
         tags$strong("Inspection summary:"),
+        tags$p(style = "margin: 2px 0 4px 0; font-size: 0.82rem; color: #8a6d00;",
+          "These checks lean towards flagging. A flag means a token is worth a look, ",
+          "not that it is wrong, and a clean corpus usually keeps some flags."),
         tags$ul(style = "margin-bottom: 4px; padding-left: 18px;",
           tags$li(paste0("Tokens flagged: ", fmt_count(n_flagged_tokens), " of ",
                          count_label(n_tokens, "token"), " with f0",
@@ -599,7 +633,19 @@ inspect_ui <- function(input, output, session, dataset, inspect_result = reactiv
           ),
           tags$li(paste0("Samples with potential jumps: ", fmt_count(n_flagged_samples),
                          " of ", count_label(n_samples, "sample"), " with f0",
-                         " (", round(100 * n_flagged_samples / max(n_samples, 1), 1), "%)")),
+                         " (", round(100 * n_flagged_samples / max(n_samples, 1), 1), "%)"),
+            # Where the jumps are (EDGE_N above)
+            if (n_jumps > 0)
+              tags$ul(style = "margin: 2px 0; padding-left: 18px;",
+                tags$li(
+                  paste0("Of these, ", fmt_count(n_jumps), " are the jumps themselves (the rest are ",
+                         "carryover around them), and ",
+                         round(100 * n_edge_jumps / n_jumps), "% of the jumps are in the first or last ",
+                         EDGE_N, " samples of a token. "),
+                  tags$span(style = "color: #8a6d00;",
+                    "f0 often moves fast there (the consonant before the vowel, creak, voicing ",
+                    "starting or stopping), so these are often real. Jumps in the middle of a ",
+                    "token are the likelier tracking errors.")))),
           if (has_intensity) tags$li(paste0(
             "Low-intensity samples (advisory): ", fmt_count(n_lowint_samples),
             " of ", count_label(n_samples, "sample"), " with f0",
@@ -628,8 +674,9 @@ inspect_ui <- function(input, output, session, dataset, inspect_result = reactiv
 
       # Bulk-discard offer: for a large corpus with a small flagged share
       # (thresholds in global.R), repairing every flagged token one by one
-      # is rarely worth the time, so point at the F0 Correction tab's
-      # discard-the-set-then-review route instead.
+      # is rarely worth the time. Review first (discard only what is beyond
+      # repair) when the set is small enough to look through; otherwise the
+      # F0 Correction tab's discard-the-set-then-Restore route.
       if (offer_bulk_triage(n_tokens, n_flagged_tokens)) {
         tags$div(style = paste(
             "background-color: #e8f5f0; border-left: 4px solid #78c2ad;",
@@ -637,18 +684,28 @@ inspect_ui <- function(input, output, session, dataset, inspect_result = reactiv
             "font-size: 0.88rem; color: #2c5f4f;"),
           nows(icon("bolt"), " ",
             tags$strong("Fast path for this corpus: "),
-            sprintf("only %.1f%% of %d tokens are flagged. ",
-                    100 * n_flagged_tokens / max(n_tokens, 1), n_tokens),
-            "Instead of repairing each one, consider a bulk discard: download ",
-            "the flagged tokens below, then in ",
+            sprintf("only %.1f%% of %s tokens are flagged (%s), so there is no need to repair each one. ",
+                    100 * n_flagged_tokens / max(n_tokens, 1), fmt_count(n_tokens),
+                    fmt_count(n_flagged_tokens)),
+            "Download the flagged tokens below and upload that CSV in ",
             tags$strong("F0 Processing \u2192 F0 Correction"),
-            " upload that CSV and click ",
-            tags$strong("Discard all flagged tokens"),
-            ". Reviewing the discards afterwards (",
-            tags$em("Only discarded"), ") is optional, and you can ",
-            tags$strong("Restore"),
-            " any worth repairing. The illustrated guide on that tab walks ",
-            "through it.")
+            ". If the set is small enough to look through, review it before ",
+            "discarding: step through the tokens (", tags$kbd("."),
+            " for the next) and press ", tags$kbd("X"),
+            " on the ones beyond repair. If it is too large, click ",
+            tags$strong("Discard all flagged tokens"), ", then ",
+            tags$strong("Restore"), " any worth repairing (",
+            tags$em("Only discarded"), " lists them). The guide on that tab ",
+            "walks through both. ",
+            # A corpus already checked by hand still has flags; most of them,
+            # when this holds, are fast f0 at the start or end of a token.
+            if (n_edge_only_tokens >= 0.5 * n_flagged_tokens)
+              paste0("If you have already checked these tokens, keep them: ",
+                     fmt_count(n_edge_only_tokens), " of the ", fmt_count(n_flagged_tokens),
+                     " flagged tokens are flagged only for a jump in their first or last ",
+                     EDGE_N, " samples.")
+            else
+              "If you have already checked these tokens, keep the ones you judged fine.")
         )
       }
     )

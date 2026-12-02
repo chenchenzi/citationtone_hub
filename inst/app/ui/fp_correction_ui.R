@@ -1327,10 +1327,12 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
                    icon = icon("ban"), class = "btn-sm",
                    title = "Mark every flagged token as discarded (asks for confirmation)"),
       tags$div(style = "color: #888; font-size: 0.72rem; font-style: italic; margin-top: 4px;",
-        nows("Fast route for a big corpus: discard the whole flagged set in ",
-             "one click, then review it (", tags$em("Only discarded"),
-             " in the edit / discard filter) and Restore any worth repairing. ",
-             "Reviewing is optional."))
+        nows("If the flagged set is small enough to look through, review it ",
+             "first: step through with ", tags$kbd("."), " and press ",
+             tags$kbd("X"), " on the tokens beyond repair. For a big set, ",
+             "discard it here in one click, then review it (",
+             tags$em("Only discarded"),
+             " in the edit / discard filter) and Restore any worth repairing."))
     )
   })
   outputOptions(output, "fp_corr_bulk_discard_ui", suspendWhenHidden = FALSE)
@@ -1402,12 +1404,14 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
       n_matched <- length(bulk_discard_targets())
       if (offer_bulk_triage(n_total, n_matched)) {
         showNotification(
-          sprintf(paste("Tip: only %.1f%% of your %d tokens are flagged.",
-                        "Instead of repairing each one, click “Discard",
-                        "all flagged tokens” in the filter drawer, then",
-                        "review with “Only discarded” and Restore any",
-                        "worth keeping. See the guide above the plot."),
-                  100 * n_matched / max(n_total, 1), n_total),
+          sprintf(paste("Tip: only %.1f%% of your %s tokens are flagged.",
+                        "If that is few enough to look through, step",
+                        "through them with . and press X on the ones",
+                        "beyond repair. Otherwise click \u201cDiscard all",
+                        "flagged tokens\u201d in the filter drawer, then",
+                        "review with \u201cOnly discarded\u201d and Restore",
+                        "any worth keeping. See the guide above the plot."),
+                  100 * n_matched / max(n_total, 1), fmt_count(n_total)),
           type = "message", duration = 12, id = "fp_corr_triage_tip")
       }
     }
@@ -3342,7 +3346,10 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
                                "(click to expand)")),
         tags$p(style = "margin: 10px 0 0 0; color: #5a4d2c; font-size: 0.88rem;",
           nows("When only a small share of a large corpus is flagged, repairing ",
-               "every flagged token is rarely worth the time. Discard the whole ",
+               "every flagged token is rarely worth the time. If the flagged set ",
+               "is small enough to look through, review it before discarding: ",
+               "step through the flagged tokens and press ", tags$kbd("X"),
+               " on the ones beyond repair. For a set too large for that, discard the whole ",
                "flagged set in one click, then review the discards and keep back ",
                "any worth repairing. Reviewing is optional: you can discard the ",
                "set and move on. Discarding is ", tags$strong("non-destructive"),
