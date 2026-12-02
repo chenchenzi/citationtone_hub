@@ -676,7 +676,8 @@ inspect_ui <- function(input, output, session, dataset, inspect_result = reactiv
       # (thresholds in global.R), repairing every flagged token one by one
       # is rarely worth the time. Review first (discard only what is beyond
       # repair) when the set is small enough to look through; otherwise the
-      # F0 Correction tab's discard-the-set-then-Restore route.
+      # F0 Correction tab's discard-the-set-then-Restore route. Kept short:
+      # the keys and buttons are on the F0 Correction tab and in its guide.
       if (offer_bulk_triage(n_tokens, n_flagged_tokens)) {
         tags$div(style = paste(
             "background-color: #e8f5f0; border-left: 4px solid #78c2ad;",
@@ -684,28 +685,26 @@ inspect_ui <- function(input, output, session, dataset, inspect_result = reactiv
             "font-size: 0.88rem; color: #2c5f4f;"),
           nows(icon("bolt"), " ",
             tags$strong("Fast path for this corpus: "),
-            sprintf("only %.1f%% of %s tokens are flagged (%s), so there is no need to repair each one. ",
+            sprintf("only %.1f%% of %s tokens are flagged (%s). Three ways on:",
                     100 * n_flagged_tokens / max(n_tokens, 1), fmt_count(n_tokens),
-                    fmt_count(n_flagged_tokens)),
-            "Download the flagged tokens below and upload that CSV in ",
-            tags$strong("F0 Processing \u2192 F0 Correction"),
-            ". If the set is small enough to look through, review it before ",
-            "discarding: step through the tokens (", tags$kbd("."),
-            " for the next) and press ", tags$kbd("X"),
-            " on the ones beyond repair. If it is too large, click ",
-            tags$strong("Discard all flagged tokens"), ", then ",
-            tags$strong("Restore"), " any worth repairing (",
-            tags$em("Only discarded"), " lists them). The guide on that tab ",
-            "walks through both. ",
+                    fmt_count(n_flagged_tokens))),
+          tags$ul(style = "margin: 4px 0 0 0; padding-left: 20px;",
+            tags$li(nows(tags$strong("Review them: "),
+              "download them below, open the CSV in ",
+              tags$strong("F0 Processing \u2192 F0 Correction"),
+              " and discard the ones beyond repair.")),
+            tags$li(nows(tags$strong("Too many to review? "),
+              "Discard them all there, then ", tags$strong("Restore"),
+              " any worth keeping.")),
             # A corpus already checked by hand still has flags; most of them,
             # when this holds, are fast f0 at the start or end of a token.
-            if (n_edge_only_tokens >= 0.5 * n_flagged_tokens)
-              paste0("If you have already checked these tokens, keep them: ",
-                     fmt_count(n_edge_only_tokens), " of the ", fmt_count(n_flagged_tokens),
-                     " flagged tokens are flagged only for a jump in their first or last ",
-                     EDGE_N, " samples.")
-            else
-              "If you have already checked these tokens, keep the ones you judged fine.")
+            tags$li(tags$strong("Already checked them? "),
+              if (n_edge_only_tokens >= 0.5 * n_flagged_tokens)
+                paste0("Keep them. ", fmt_count(n_edge_only_tokens), " of the ",
+                       fmt_count(n_flagged_tokens),
+                       " are flagged only for a jump at the start or end.")
+              else
+                "Keep the ones you judged fine."))
         )
       }
     )
