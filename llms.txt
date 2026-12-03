@@ -357,6 +357,10 @@ diagnostics.
   : Fit a Generalised Additive Mixed Model (GAMM) to f0 contours
 - [`predict_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm.md)
   : Predict population-level f0 smooth curves from a GAMM fit
+- [`predict_gamm_duration()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm_duration.md)
+  : Predict each tone's contour at a short, a median and a long duration
+- [`gamm_tone_differences()`](https://chenchenzi.github.io/citationtone_hub/reference/gamm_tone_differences.md)
+  : Pairwise differences between the predicted tone contours of a GAMM
 - [`diagnose_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/diagnose_gamm.md)
   : Diagnose a fitted GAMM
 

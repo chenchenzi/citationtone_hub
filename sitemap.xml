@@ -33,6 +33,7 @@
 <url><loc>https://chenchenzi.github.io/citationtone_hub/reference/flag_low_intensity.html</loc></url>
 <url><loc>https://chenchenzi.github.io/citationtone_hub/reference/flag_outliers.html</loc></url>
 <url><loc>https://chenchenzi.github.io/citationtone_hub/reference/flag_pitch_jumps.html</loc></url>
+<url><loc>https://chenchenzi.github.io/citationtone_hub/reference/gamm_tone_differences.html</loc></url>
 <url><loc>https://chenchenzi.github.io/citationtone_hub/reference/hz_f0_columns.html</loc></url>
 <url><loc>https://chenchenzi.github.io/citationtone_hub/reference/index.html</loc></url>
 <url><loc>https://chenchenzi.github.io/citationtone_hub/reference/inspect_f0.html</loc></url>
@@ -42,6 +43,7 @@
 <url><loc>https://chenchenzi.github.io/citationtone_hub/reference/normalise_time_landmarks.html</loc></url>
 <url><loc>https://chenchenzi.github.io/citationtone_hub/reference/normalise_time_token.html</loc></url>
 <url><loc>https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm.html</loc></url>
+<url><loc>https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm_duration.html</loc></url>
 <url><loc>https://chenchenzi.github.io/citationtone_hub/reference/predict_gca.html</loc></url>
 <url><loc>https://chenchenzi.github.io/citationtone_hub/reference/read_csv_utf8.html</loc></url>
 <url><loc>https://chenchenzi.github.io/citationtone_hub/reference/read_textgrid.html</loc></url>

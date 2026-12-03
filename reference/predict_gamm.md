@@ -30,7 +30,9 @@ A data frame with columns `time`, `f0_predicted`, `se`, `tone`, carrying
 the fit's `time_axis` (`"unit"` or `"sequential"`), `n_segments` and
 `time_coverage` (where each tone's fitted rows start and end on the time
 axis; `NULL` for a fit made by an earlier version) as attributes of the
-same names.
+same names. A fit with `duration_by_tone = TRUE` also gives
+`duration_at`: the duration each tone is drawn at, a numeric vector
+named by tone.
 
 ## Details
 
@@ -56,11 +58,19 @@ Internally:
     prediction once the corresponding terms are excluded.
 
 3.  Identify the random-effect terms that need to be excluded so the
-    prediction reflects only the population-average fixed smooths.
+    prediction reflects only the population-average fixed smooths. A
+    by-speaker smooth by tone has one term per tone, and each is
+    excluded.
 
 4.  Call [`stats::predict()`](https://rdrr.io/r/stats/predict.html) on
     the mgcv model with `exclude = <random terms>` and `se.fit = TRUE`
     to also return standard errors.
+
+With a duration column, the curves of a fit without `duration_by_tone`
+are drawn at the mean duration, with `s(duration)` left out too. A fit
+with `duration_by_tone = TRUE` draws each tone at its own median token
+duration (the fit's `duration_median`) and keeps the duration terms, so
+each curve shows that tone's contour at a typical duration for it.
 
 Predictions are on the scale of the f0 column used to fit the model
 (typically semitones if you passed `f0 = "f0_st"` from
@@ -84,3 +94,7 @@ Acoustical Society of America*, 156(4), 2538–2565.
 for the model fit.
 [`contour_to_chao()`](https://chenchenzi.github.io/citationtone_hub/reference/contour_to_chao.md)
 for converting the predicted contours to Chao numerals.
+[`gamm_tone_differences()`](https://chenchenzi.github.io/citationtone_hub/reference/gamm_tone_differences.md)
+for the differences between the curves, and
+[`predict_gamm_duration()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm_duration.md)
+for each tone at several durations.

@@ -2,6 +2,43 @@
 
 ## shinytone (development version)
 
+- **GAMM: duration can change each tone’s contour, and tones are
+  compared in pairs.** With a Duration variable chosen, a new box,
+  *Duration × tone*, adds `s(duration, by = tone)` and
+  `ti(time, duration, by = tone)` to the model (with difference smooths,
+  by the ordered tone factor, after the reference terms `s(duration)`
+  and `ti(time, duration)`). Each tone’s curve is then drawn at its own
+  median token duration, and a line under the plot gives those
+  durations. Without the box the model is as before.
+  [`fit_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gamm.md)
+  gains `duration_by_tone`, and
+  [`predict_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm.md)
+  then predicts each tone at its own median duration, with the duration
+  terms kept. *Show R code* fits the same model and draws the same
+  curves, and *Run model diagnostics* checks *k* for the `ti()` terms
+  too. With the box ticked, a new plot under the curves, *How duration
+  changes each tone*, draws each tone at the 10th, 50th and 90th
+  percentile of its own token durations, one panel per tone.
+  [`predict_gamm_duration()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm_duration.md)
+  gives these curves. After any fit, a new section, *Pairwise tone
+  differences*, plots each later tone minus each earlier tone, or each
+  tone against one tone, with a pointwise 95% confidence interval. The
+  stretches where the interval excludes 0 are red, and *Download
+  pairwise plot* saves the plot.
+  [`gamm_tone_differences()`](https://chenchenzi.github.io/citationtone_hub/reference/gamm_tone_differences.md)
+  computes the differences from the model’s linear predictor matrix, as
+  `itsadug::get_difference()` does. *Show R code* computes both with
+  mgcv alone and draws them.
+- **GAMM: the curves leave out every by-speaker smooth.** With *Speaker
+  by Tone* or *Speaker + Speaker by Tone* random smooths, the model has
+  a by-speaker smooth for each tone. The curves did not leave those out,
+  so a tone’s curve kept the first speaker’s smooth for that tone (every
+  tone but the reference, with *Speaker + Speaker by Tone* and
+  difference smooths). On the sample data that moved some curves by up
+  to about 1 semitone.
+  [`predict_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm.md),
+  the plot, the Chao numerals Summarise makes from it and *Show R code*
+  now leave them all out, as `itsadug` does with `rm.ranef = TRUE`.
 - **Inspect says what a flag means, and where the jumps are.** The
   summary now opens with a line saying the checks lean towards flagging:
   a flag means a token is worth a look, not that it is wrong. Under

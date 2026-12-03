@@ -33,7 +33,8 @@ fit_gamm(
   random_intercept_item = TRUE,
   random_smooth = c("none", "speaker", "speaker_tone", "speaker_by_tone", "ref_diff"),
   use_ar1 = FALSE,
-  time_normalised = c("auto", "no", "yes", "sequential")
+  time_normalised = c("auto", "no", "yes", "sequential"),
+  duration_by_tone = FALSE
 )
 ```
 
@@ -54,8 +55,8 @@ fit_gamm(
 
 - duration:
 
-  Optional column name with a per-sample duration covariate. Use `NULL`
-  to omit the duration smooth.
+  Optional column name with a duration covariate, normally one value per
+  token. Use `NULL` to omit the duration smooth.
 
 - k:
 
@@ -98,6 +99,13 @@ fit_gamm(
   segments, whatever its name). See
   [`resolve_time_norm()`](https://chenchenzi.github.io/citationtone_hub/reference/resolve_time_norm.md).
 
+- duration_by_tone:
+
+  Logical. If `TRUE`, duration can change each tone's contour. The model
+  then adds duration smooths by tone and `ti(time, duration)`
+  interactions by tone (see Duration in Details). Needs a `duration`
+  column. Default `FALSE`, which gives `s(duration)` alone.
+
 ## Value
 
 An S3 object of class `"shinytone_gamm"`, a list with:
@@ -138,6 +146,13 @@ An S3 object of class `"shinytone_gamm"`, a list with:
   a tone can stop short of 0 or 1, and
   [`predict_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm.md)
   then extrapolates its curve to the ends.
+
+- `duration_by_tone`: `TRUE` when the model has the duration terms by
+  tone (`FALSE` without a duration column).
+
+- `duration_median`: with a duration column, the median token duration
+  of each tone (one value per token, over the rows the model fits), as a
+  numeric vector named by tone, in tone level order; else `NULL`.
 
 ## Details
 
@@ -234,6 +249,31 @@ Following Sóskuthy (2021), several patterns are supported via
 - `"none"`: only the random-effect intercepts (if any) are included.
 
 Refer to Sóskuthy (2021) for guidance on choosing between these.
+
+### Duration
+
+With a `duration` column, the model adds `s(duration)`. Duration then
+moves every tone's curve up or down by the same amount, and
+[`predict_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm.md)
+leaves that term out. With `duration_by_tone = TRUE`, duration can also
+change each tone's contour. The duration terms are then
+
+- for `smooth_type = "difference"`, `s(duration)`,
+  `s(duration, by = tone.ord)`, `ti(time, duration)` and
+  `ti(time, duration, by = tone.ord)`;
+
+- for `smooth_type = "separate"`, `s(duration, by = tone)` and
+  `ti(time, duration, by = tone)`.
+
+Each `ti()` term has `k = c(k, 5)` and `bs = c(bs, "cr")`. That is the
+time smooth's own basis and `k` for time, and a cubic regression spline
+with 5 basis functions for duration.
+[`predict_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm.md)
+then draws each tone at its own median token duration, with the duration
+terms kept. Give one duration per token, such as `token_f0_dur` from
+[`contour_duration()`](https://chenchenzi.github.io/citationtone_hub/reference/contour_duration.md).
+A column that varies within a token counts as its mean over the token's
+rows.
 
 ## References
 
