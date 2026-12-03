@@ -885,13 +885,15 @@ offer_bulk_triage <- function(n_tokens, n_flagged) {
     isTRUE(n_flagged / n_tokens <= TRIAGE_OFFER_MAX_FLAGGED_PROP)
 }
 
+# An item column named char (one character, the word, as in the sample
+# data) counts too, as on the Curate tab.
 var_patterns <- list(
   token    = c("^token$", "^token", "^filename", "^basename", "^item$", "^segment", "^id$"),
   f0       = c("^f0_st$", "^f0_zscore$", "^f0_lz$", "^f0_norm", "^f0_hz$", "^f0$", "^f0_", "^pitch"),
   time     = c("^time$", "^time", "^t$", "^timepoint", "^measurement"),
   speaker  = c("^speaker$", "^speaker", "^spk", "^subject", "^subj"),
   tone     = c("^tone$", "^tone", "^category", "^tonecat", "^label"),
-  item     = c("^item$", "^word", "^syllable", "^syl"),
+  item     = c("^item$", "^word", "^syllable", "^syl", "^char$"),
   duration = c("^duration$", "^dur")
 )
 

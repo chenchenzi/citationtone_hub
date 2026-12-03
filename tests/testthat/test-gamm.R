@@ -528,3 +528,590 @@ test_that("diagnose_gamm falls back to a plain ACF without token grouping", {
 test_that("diagnose_gamm rejects non-shinytone_gamm input", {
   expect_error(diagnose_gamm(list(model = NULL)), "shinytone_gamm")
 })
+
+# make_gamm_data() with one duration per token, `dur`, which tilts T2's
+# contour: up for a long token, down for a short one.
+make_duration_data <- function(...) {
+  df <- make_gamm_data(...)
+  set.seed(11)
+  toks <- unique(df$token)
+  dur  <- stats::setNames(round(stats::runif(length(toks), 0.12, 0.36), 4), toks)
+  df$dur <- unname(dur[df$token])
+  t2 <- df$tone == "T2"
+  df$f0[t2] <- df$f0[t2] + 200 * (df$dur[t2] - 0.24) * (df$time[t2] - 0.5)
+  df
+}
+
+fit_dur <- function(df, ...) suppressMessages(suppressWarnings(
+  fit_gamm(df, k = 5, duration = "dur", ...)))
+
+# Each tone's median over its tokens, one duration per token
+dur_medians <- function(df) {
+  tok <- df[!duplicated(df$token), ]
+  vapply(split(tok$dur, factor(tok$tone)), stats::median, numeric(1))
+}
+
+test_that("fit_gamm with duration_by_tone adds duration terms by tone", {
+  df <- make_duration_data()
+  f_diff <- fit_dur(df, smooth_type = "difference", random_smooth = "none",
+                    duration_by_tone = TRUE)
+  labels <- vapply(f_diff$model$smooth, function(s) s$label, character(1))
+  expect_identical(labels, c(
+    "s(.time_norm)", "s(.time_norm):.tone_ordT2", "s(.time_norm):.tone_ordT3",
+    "s(.duration)", "s(.duration):.tone_ordT2", "s(.duration):.tone_ordT3",
+    "ti(.time_norm,.duration)", "ti(.time_norm,.duration):.tone_ordT2",
+    "ti(.time_norm,.duration):.tone_ordT3", "s(.speaker)", "s(.item)"))
+  expect_true(f_diff$duration_by_tone)
+  # ti() takes the time smooth's basis and k for time, and "cr" with k = 5
+  # for duration
+  ti_sm <- f_diff$model$smooth[[which(labels == "ti(.time_norm,.duration)")]]
+  expect_identical(vapply(ti_sm$margin, function(m) class(m)[1], ""),
+                   c("tprs.smooth", "cr.smooth"))
+  expect_identical(vapply(ti_sm$margin, function(m) as.integer(m$bs.dim), 1L), c(5L, 5L))
+  expect_identical(f_diff$formula_str, paste0(
+    'f0 ~ tone.ord + s(time, k = 5, bs = "tp") + s(time, by = tone.ord, k = 5, bs = "tp")',
+    ' + s(dur) + s(dur, by = tone.ord)',
+    ' + ti(time, dur, k = c(5, 5), bs = c("tp", "cr"))',
+    ' + ti(time, dur, by = tone.ord, k = c(5, 5), bs = c("tp", "cr"))',
+    ' + s(speaker, bs = "re") + s(item, bs = "re")'))
+  expect_equal(f_diff$duration_median, dur_medians(df))
+
+  f_sep <- fit_dur(df, smooth_type = "separate", random_smooth = "none", bs = "cr",
+                   duration_by_tone = TRUE)
+  expect_identical(vapply(f_sep$model$smooth, function(s) s$label, character(1)), c(
+    "s(.time_norm):.toneT1", "s(.time_norm):.toneT2", "s(.time_norm):.toneT3",
+    "s(.duration):.toneT1", "s(.duration):.toneT2", "s(.duration):.toneT3",
+    "ti(.time_norm,.duration):.toneT1", "ti(.time_norm,.duration):.toneT2",
+    "ti(.time_norm,.duration):.toneT3", "s(.speaker)", "s(.item)"))
+  expect_identical(f_sep$formula_str, paste0(
+    'f0 ~ tone + s(time, by = tone, k = 5, bs = "cr") + s(dur, by = tone)',
+    ' + ti(time, dur, by = tone, k = c(5, 5), bs = c("cr", "cr"))',
+    ' + s(speaker, bs = "re") + s(item, bs = "re")'))
+})
+
+test_that("fit_gamm without duration_by_tone keeps s(duration) alone", {
+  df <- make_duration_data()
+  f0 <- fit_dur(df, smooth_type = "difference", random_smooth = "none")
+  expect_false(f0$duration_by_tone)
+  expect_identical(vapply(f0$model$smooth, function(s) s$label, character(1)),
+                   c("s(.time_norm)", "s(.time_norm):.tone_ordT2", "s(.time_norm):.tone_ordT3",
+                     "s(.duration)", "s(.speaker)", "s(.item)"))
+  expect_match(f0$formula_str, ' + s(dur) + s(speaker, bs = "re")', fixed = TRUE)
+  # Curves at the mean duration with s(.duration), the speaker and the item
+  # left out, as before; no duration_at
+  pr <- predict_gamm(f0, n = 30)
+  expect_null(attr(pr, "duration_at"))
+  dat <- f0$data_for_predict
+  nd <- data.frame(.time_norm = seq(0, 1, length.out = 30),
+                   .speaker = factor("S1", levels = levels(dat$.speaker)),
+                   .item = factor("w1", levels = levels(dat$.item)),
+                   .tone_ord = ordered("T2", levels = c("T1", "T2", "T3")),
+                   .duration = mean(dat$.duration))
+  manual <- stats::predict(f0$model, nd, exclude = c("s(.speaker)", "s(.item)", "s(.duration)"))
+  expect_equal(pr$f0_predicted[pr$tone == "T2"], as.numeric(manual), tolerance = 1e-8)
+  # No duration column: no duration terms, duration_median NULL
+  f_none <- suppressMessages(suppressWarnings(fit_gamm(df, k = 5, random_smooth = "none")))
+  expect_false(f_none$duration_by_tone)
+  expect_null(f_none$duration_median)
+})
+
+test_that("fit_gamm: duration_by_tone = TRUE needs a duration column", {
+  df <- make_duration_data()
+  expect_error(fit_gamm(df, k = 5, duration_by_tone = TRUE),
+               "duration_by_tone = TRUE needs a duration column", fixed = TRUE)
+  expect_error(fit_gamm(df, k = 5, duration = "dur", duration_by_tone = NA),
+               "must be TRUE or FALSE", fixed = TRUE)
+  expect_error(fit_gamm(df, k = 5, duration = "dur", duration_by_tone = "yes"),
+               "must be TRUE or FALSE", fixed = TRUE)
+})
+
+test_that("predict_gamm draws each tone at its own median duration, duration terms kept", {
+  df <- make_duration_data()
+  for (st in c("difference", "separate")) {
+    fit <- fit_dur(df, smooth_type = st, random_smooth = "none", duration_by_tone = TRUE)
+    pr  <- predict_gamm(fit, n = 40)
+    expect_equal(attr(pr, "duration_at"), dur_medians(df), info = st)
+    expect_identical(gamm_exclude_terms(fit), c("s(.speaker)", "s(.item)"))
+    for (tn in c("T1", "T2", "T3")) {
+      nd <- gamm_newdata(fit, tn, seq(0, 1, length.out = 40),
+                         duration = dur_medians(df)[[tn]])
+      expect_equal(unique(nd$.duration), dur_medians(df)[[tn]])
+      manual <- stats::predict(fit$model, nd, exclude = c("s(.speaker)", "s(.item)"),
+                               se.fit = TRUE)
+      expect_equal(pr$f0_predicted[pr$tone == tn], as.numeric(manual$fit),
+                   tolerance = 1e-8, info = paste(st, tn))
+      expect_equal(pr$se[pr$tone == tn], as.numeric(manual$se.fit),
+                   tolerance = 1e-8, info = paste(st, tn))
+    }
+    # The duration terms count: T2 at a long duration rises more over time
+    # than at a short one
+    tg <- seq(0, 1, length.out = 40)
+    p_at <- function(d) as.numeric(stats::predict(
+      fit$model, gamm_newdata(fit, "T2", tg, duration = d), exclude = gamm_exclude_terms(fit)))
+    slope <- function(p) p[40] - p[1]
+    expect_gt(slope(p_at(0.34)) - slope(p_at(0.14)), 5)
+  }
+})
+
+test_that("duration_by_tone fits with Speaker + Speaker by Tone smooths and AR1", {
+  df <- make_duration_data(n_speakers = 3, n_items = 3)
+  fit <- fit_dur(df, smooth_type = "difference", random_smooth = "ref_diff",
+                 random_intercept_speaker = FALSE, use_ar1 = TRUE, duration_by_tone = TRUE)
+  expect_true(is.numeric(fit$rho))
+  expect_match(fit$formula_str,
+               'ti(time, dur, by = tone.ord, k = c(5, 5), bs = c("tp", "cr")) + s(time, speaker, bs = "fs"',
+               fixed = TRUE)
+  pr <- predict_gamm(fit, n = 25)
+  expect_identical(unique(pr$tone), c("T1", "T2", "T3"))
+  expect_false(anyNA(pr$f0_predicted))
+  expect_identical(names(attr(pr, "duration_at")), c("T1", "T2", "T3"))
+  # The by-speaker smooths by tone are random effects too, each by its name
+  expect_identical(gamm_exclude_terms(fit),
+                   c("s(.time_norm,.speaker)", "s(.item)",
+                     "s(.time_norm,.speaker):.tone_ordT2", "s(.time_norm,.speaker):.tone_ordT3"))
+  # A per-token duration counts once per token, however many rows it has:
+  # the medians are those of the tokens, not of the rows
+  expect_equal(fit$duration_median, dur_medians(df))
+})
+
+test_that("duration_median takes one value per token over the rows the model fits", {
+  df <- make_duration_data()
+  # A token with more rows does not weigh more, and rows without f0 do not
+  # count: T1's first token gets 30 extra rows without f0 and a far duration
+  extra <- df[rep(which(df$token == df$token[1])[1], 30), ]
+  extra$f0  <- NA
+  extra$dur <- 9
+  extra$time <- seq(1.01, 1.3, length.out = 30)
+  fit <- fit_dur(rbind(df, extra), smooth_type = "separate", random_smooth = "none",
+                 duration_by_tone = TRUE)
+  expect_equal(fit$duration_median, dur_medians(df))
+  # A duration that varies within a token counts as its mean over the
+  # token's rows
+  td <- gamm_token_durations(data.frame(.token = factor(c("a", "a", "b", "b", "c")),
+                                        .tone = factor(c("T1", "T1", "T1", "T1", "T2")),
+                                        .duration = c(1, 3, 4, 4, 7)))
+  expect_identical(td$token, c("a", "b", "c"))
+  expect_equal(td$duration, c(2, 4, 7))
+  expect_identical(levels(td$tone), c("T1", "T2"))
+  expect_equal(gamm_tone_durations(data.frame(.token = factor(c("a", "a", "b", "b", "c")),
+                                              .tone = factor(c("T1", "T1", "T1", "T1", "T2")),
+                                              .duration = c(1, 3, 4, 4, 7))),
+               c(T1 = 3, T2 = 7))
+})
+
+test_that("backmap_gamm_terms names the duration x tone terms", {
+  cn <- list(time = "t.item", tone = "lexical.tone", speaker = "spk.speaker",
+             item = "word.item", duration = "dur.tone")
+  expect_identical(
+    backmap_gamm_terms(c("s(.duration):.tone_ordT2", "ti(.time_norm,.duration)",
+                         "ti(.time_norm,.duration):.tone_ordT2", "s(.duration):.toneT1",
+                         "ti(.time_norm,.duration):.toneT3"), cn),
+    c("s(dur.tone):lexical.tone.ordT2", "ti(t.item,dur.tone)",
+      "ti(t.item,dur.tone):lexical.tone.ordT2", "s(dur.tone):lexical.toneT1",
+      "ti(t.item,dur.tone):lexical.toneT3"))
+})
+
+test_that("backmap_gamm_terms writes a ti() term with time first, as the formula does", {
+  cn <- list(time = "t.item", tone = "lexical.tone", duration = "dur.tone")
+  # bam(discrete = TRUE) can name the duration margin first
+  expect_identical(
+    backmap_gamm_terms(c("ti(.duration,.time_norm)", "ti(.duration,.time_norm):.tone_ordT2",
+                         "s(.duration)"), cn),
+    c("ti(t.item,dur.tone)", "ti(t.item,dur.tone):lexical.tone.ordT2", "s(dur.tone)"))
+})
+
+test_that("diagnose_gamm checks k for the ti() terms", {
+  df <- make_duration_data()
+  fit <- fit_dur(df, smooth_type = "difference", random_smooth = "speaker",
+                 duration_by_tone = TRUE)
+  diag <- suppressWarnings(diagnose_gamm(fit))
+  kc <- diag$k_check
+  ti_rows <- startsWith(kc$Smooth, "ti(")
+  expect_identical(kc$Smooth[ti_rows],
+                   c("ti(time,dur)", "ti(time,dur):tone.ordT2", "ti(time,dur):tone.ordT3"))
+  expect_true(all(kc$k_flag[ti_rows] %in% c("ok", "low")))
+  # The by-speaker random smooth is still not checked
+  expect_identical(kc$k_flag[kc$Smooth == "s(time,speaker)"], "na")
+})
+
+test_that("predict_gamm leaves out the by-speaker smooths by tone", {
+  df <- make_duration_data(n_speakers = 3, n_items = 3)
+  for (rs in c("ref_diff", "speaker_by_tone")) for (st in c("difference", "separate")) {
+    fit <- fit_dur(df, smooth_type = st, random_smooth = rs, random_intercept_speaker = FALSE)
+    labels <- vapply(fit$model$smooth, function(s) s$label, character(1))
+    random <- labels[grepl(".speaker", labels, fixed = TRUE) | labels == "s(.item)"]
+    expect_true(all(random %in% gamm_exclude_terms(fit)), info = paste(rs, st))
+    # So the curves do not depend on the reference speaker
+    pr <- predict_gamm(fit, n = 20)
+    for (tn in c("T2", "T3")) {
+      nd <- gamm_newdata(fit, tn, seq(0, 1, length.out = 20), duration = mean(df$dur))
+      nd$.speaker[] <- "S3"
+      p_s3 <- stats::predict(fit$model, nd, exclude = c(random, "s(.duration)"))
+      expect_equal(pr$f0_predicted[pr$tone == tn], as.numeric(p_s3), tolerance = 1e-10,
+                   info = paste(rs, st, tn))
+    }
+  }
+})
+
+test_that("predict_gamm_duration draws each tone at its short, median and long durations", {
+  df <- make_duration_data()
+  for (st in c("difference", "separate")) {
+    fit <- fit_dur(df, smooth_type = st, random_smooth = "none", duration_by_tone = TRUE)
+    dc  <- predict_gamm_duration(fit, n = 30)
+    expect_identical(names(dc), c("tone", "duration_label", "prob", "duration", "time",
+                                  "f0_predicted", "se"))
+    expect_identical(nrow(dc), 3L * 3L * 30L)
+    expect_identical(unique(dc$tone), c("T1", "T2", "T3"))
+    expect_identical(levels(dc$duration_label), c("short", "median", "long"))
+    expect_identical(attr(dc, "time_axis"), "unit")
+    # The durations: the tone's token durations at the 10th, 50th, 90th percentile
+    tok <- df[!duplicated(df$token), ]
+    for (tn in c("T1", "T2", "T3")) {
+      d_tn <- dc[dc$tone == tn & dc$time == 0, ]
+      expect_equal(d_tn$duration,
+                   stats::quantile(tok$dur[tok$tone == tn], c(0.1, 0.5, 0.9), names = FALSE),
+                   info = paste(st, tn))
+    }
+    # The median curve is predict_gamm()'s
+    pr  <- predict_gamm(fit, n = 30)
+    med <- dc[dc$duration_label == "median", ]
+    expect_equal(med$f0_predicted, pr$f0_predicted, tolerance = 1e-10, info = st)
+    expect_equal(med$se, pr$se, tolerance = 1e-10, info = st)
+    # The data tilts T2 with duration: its long curve rises more than its short one
+    rise <- function(lab) {
+      x <- dc$f0_predicted[dc$tone == "T2" & dc$duration_label == lab]
+      x[30] - x[1]
+    }
+    expect_gt(rise("long") - rise("short"), 5)
+  }
+})
+
+test_that("predict_gamm_duration takes other percentiles and checks its arguments", {
+  df  <- make_duration_data()
+  fit <- fit_dur(df, smooth_type = "separate", random_smooth = "none", duration_by_tone = TRUE)
+  dc  <- predict_gamm_duration(fit, probs = c(0.25, 0.75), n = 10)
+  expect_identical(levels(dc$duration_label), c("25%", "75%"))
+  dc  <- predict_gamm_duration(fit, probs = c(0.25, 0.75), n = 10, labels = c("lo", "hi"))
+  expect_identical(levels(dc$duration_label), c("lo", "hi"))
+  # The words short, median and long only for three sorted percentiles
+  # around the median, so "median" is always the 50th percentile
+  lab <- function(p) levels(predict_gamm_duration(fit, probs = p, n = 5)$duration_label)
+  expect_identical(lab(c(0.1, 0.5, 0.9)), c("short", "median", "long"))
+  expect_identical(lab(c(0.25, 0.5, 0.75)), c("short", "median", "long"))
+  expect_identical(lab(c(0.1, 0.3, 0.9)), c("10%", "30%", "90%"))
+  expect_identical(lab(c(0.5, 0.1, 0.9)), c("50%", "10%", "90%"))
+  expect_identical(lab(c(0.9, 0.5, 0.1)), c("90%", "50%", "10%"))
+  expect_error(predict_gamm_duration(fit, probs = c(0.1, 1.2)), "between 0 and 1")
+  expect_error(predict_gamm_duration(fit, labels = c("a", "b")), "one label per probability")
+  expect_error(predict_gamm_duration(list()), "shinytone_gamm")
+  plain <- fit_dur(df, smooth_type = "separate", random_smooth = "none")
+  expect_error(predict_gamm_duration(plain), "needs a fit with duration_by_tone = TRUE")
+})
+
+test_that("gamm_tone_differences are predict_gamm's curves subtracted", {
+  df <- make_duration_data()
+  # T3 30 Hz above the others
+  df$f0[df$tone == "T3"] <- df$f0[df$tone == "T3"] + 30
+  for (st in c("difference", "separate")) for (byt in c(FALSE, TRUE)) {
+    info <- paste(st, byt)
+    fit <- fit_dur(df, smooth_type = st, random_smooth = "none", duration_by_tone = byt)
+    pr  <- predict_gamm(fit, n = 25)
+    dd  <- gamm_tone_differences(fit, n = 25)
+    expect_identical(names(dd), c("pair", "tone_a", "tone_b", "time", "diff", "se",
+                                  "lower", "upper", "excludes_zero"))
+    expect_identical(levels(dd$pair),
+                     paste(c("T2", "T3", "T3"), "\u2212", c("T1", "T1", "T2")))
+    for (pp in levels(dd$pair)) {
+      r <- dd[dd$pair == pp, ]
+      expect_equal(r$diff, pr$f0_predicted[pr$tone == r$tone_b[1]] -
+                     pr$f0_predicted[pr$tone == r$tone_a[1]], tolerance = 1e-10, info = info)
+      expect_equal(r$time, pr$time[pr$tone == "T1"])
+    }
+    expect_equal(dd$lower, dd$diff - 1.96 * dd$se)
+    expect_equal(dd$upper, dd$diff + 1.96 * dd$se)
+    expect_identical(dd$excludes_zero, dd$lower > 0 | dd$upper < 0)
+    # T3 lies 30 Hz above T1 all along; T2 is near T1 for much of it
+    expect_true(all(dd$excludes_zero[dd$tone_a == "T1" & dd$tone_b == "T3"]), info = info)
+    expect_false(all(dd$excludes_zero[dd$tone_a == "T1" & dd$tone_b == "T2"]), info = info)
+    if (byt) expect_equal(attr(dd, "duration_at"), dur_medians(df), info = info)
+    else expect_null(attr(dd, "duration_at"))
+  }
+})
+
+test_that("gamm_tone_differences match itsadug::get_difference()", {
+  skip_if_not_installed("itsadug")
+  # Not in Suggests: called through getExportedValue(), and only when installed
+  get_difference <- getExportedValue("itsadug", "get_difference")
+  df <- make_duration_data(n_speakers = 3, n_items = 3)
+  grid <- seq(0, 1, length.out = 20)
+  for (st in c("difference", "separate")) for (byt in c(FALSE, TRUE)) {
+    info <- paste(st, byt)
+    fit <- fit_dur(df, smooth_type = st, random_smooth = "ref_diff",
+                   random_intercept_speaker = FALSE, duration_by_tone = byt)
+    dd  <- gamm_tone_differences(fit, n = 20)
+    at  <- if (byt) dur_medians(df) else
+             stats::setNames(rep(mean(fit$data_for_predict$.duration), 3), c("T1", "T2", "T3"))
+    tone_col <- if (st == "difference") ".tone_ord" else ".tone"
+    for (pp in levels(dd$pair)) {
+      r <- dd[dd$pair == pp, ]
+      a <- r$tone_a[1]
+      b <- r$tone_b[1]
+      comp <- stats::setNames(list(c(b, a)), tone_col)
+      cond <- list(.time_norm = grid, .speaker = "S1", .item = "w1")
+      if (byt) comp$.duration <- c(at[[b]], at[[a]]) else cond$.duration <- at[[a]]
+      g <- suppressWarnings(get_difference(fit$model, comp = comp, cond = cond,
+                                           rm.ranef = TRUE, print.summary = FALSE))
+      expect_equal(r$diff, g$difference, tolerance = 1e-8, info = paste(info, pp))
+      expect_equal(1.96 * r$se, g$CI, tolerance = 1e-8, info = paste(info, pp))
+    }
+  }
+})
+
+test_that("gamm_tone_differences takes pairs or a tone to compare against", {
+  df  <- make_duration_data()
+  fit <- fit_dur(df, smooth_type = "difference", random_smooth = "none")
+  all <- gamm_tone_differences(fit, n = 10)
+  vs2 <- gamm_tone_differences(fit, against = "T2", n = 10)
+  expect_identical(levels(vs2$pair), c("T1 \u2212 T2", "T3 \u2212 T2"))
+  expect_equal(vs2$diff[vs2$tone_b == "T1"], -all$diff[all$pair == "T2 \u2212 T1"],
+               tolerance = 1e-10)
+  expect_equal(vs2$se[vs2$tone_b == "T1"], all$se[all$pair == "T2 \u2212 T1"],
+               tolerance = 1e-10)
+  # A pair is c(A, B) for B minus A, as a vector, a list or a table
+  one <- gamm_tone_differences(fit, pairs = c("T3", "T1"), n = 10)
+  expect_identical(levels(one$pair), "T1 \u2212 T3")
+  two <- gamm_tone_differences(fit, pairs = list(c("T1", "T3"), c("T2", "T3")), n = 10)
+  tab <- gamm_tone_differences(fit, pairs = data.frame(a = c("T1", "T2"), b = c("T3", "T3")),
+                               n = 10)
+  expect_identical(levels(two$pair), c("T3 \u2212 T1", "T3 \u2212 T2"))
+  expect_equal(tab, two)
+  expect_error(gamm_tone_differences(fit, pairs = c("T1", "T9")), "two different tones")
+  expect_error(gamm_tone_differences(fit, pairs = c("T1", "T1")), "two different tones")
+  expect_error(gamm_tone_differences(fit, against = "T9"), "must be one of the model's tones")
+  expect_error(gamm_tone_differences(fit, pairs = c("T1", "T2"), against = "T1"), "not both")
+  expect_error(gamm_tone_differences(list()), "shinytone_gamm")
+})
+
+test_that("gamm_tone_differences keeps a sequential axis", {
+  df <- make_gamm_data(n_speakers = 2, n_items = 2, n_tones = 2)
+  # Two syllables in sequence: 0 to 2
+  df$syl_tseq <- df$time * 2
+  fit <- suppressMessages(suppressWarnings(
+    fit_gamm(df, time = "syl_tseq", k = 5, random_smooth = "none")))
+  dd <- gamm_tone_differences(fit, n = 15)
+  expect_identical(attr(dd, "time_axis"), "sequential")
+  expect_identical(attr(dd, "n_segments"), 2L)
+  expect_equal(range(dd$time), c(0, 2))
+})
+
+# --- Independent checks of the duration x tone model and the differences ---
+
+# make_duration_data() with tokens of 6 to 12 frames (the last frames cut),
+# and a duration that varies a little within each token. A tone's median
+# over its tokens then differs from its median over the rows.
+make_uneven_duration_data <- function() {
+  df <- make_duration_data()
+  set.seed(23)
+  n_keep <- stats::setNames(sample(6:12, length(unique(df$token)), replace = TRUE),
+                            unique(df$token))
+  df <- df[stats::ave(seq_len(nrow(df)), df$token, FUN = seq_along) <= n_keep[df$token], ]
+  df$dur <- df$dur + stats::rnorm(nrow(df), sd = 0.01)
+  rownames(df) <- NULL
+  df
+}
+
+# The random-effect smooths of a model, by their mgcv class
+gamm_random_labels <- function(model) {
+  cls <- vapply(model$smooth, function(s) class(s)[1], "")
+  vapply(model$smooth, function(s) s$label, "")[cls %in% c("fs.interaction", "random.effect")]
+}
+
+# New data for one tone, built here and not by gamm_newdata()
+hand_newdata <- function(fit, tone, time, duration) {
+  dat <- fit$data_for_predict
+  nd  <- data.frame(.time_norm = time,
+                    .speaker   = factor(levels(dat$.speaker)[1], levels = levels(dat$.speaker)),
+                    .item      = factor(levels(dat$.item)[1], levels = levels(dat$.item)),
+                    .duration  = duration)
+  nd$.tone     <- factor(tone, levels = levels(dat$.tone))
+  nd$.tone_ord <- ordered(tone, levels = levels(dat$.tone))
+  stats::contrasts(nd$.tone_ord) <- "contr.treatment"
+  if (".speaker_tone" %in% names(dat)) {
+    nd$.speaker_tone <- factor(paste(nd$.speaker, tone, sep = "."), levels = levels(dat$.speaker_tone))
+  }
+  nd
+}
+
+test_that("fit_gamm: the model formula has the designed duration terms, and is as before without them", {
+  df <- make_duration_data()
+  formula_of <- function(...) paste(deparse(stats::formula(fit_dur(df, ...)$model),
+                                            width.cutoff = 500L), collapse = "")
+  re <- ' + s(.speaker, bs = "re") + s(.item, bs = "re")'
+  # As before (the formula of shinytone 1.0.0.9000 before duration x tone)
+  expect_identical(formula_of(smooth_type = "separate", random_smooth = "none"), paste0(
+    '.f0 ~ .tone + s(.time_norm, by = .tone, k = 5, bs = "tp") + s(.duration)', re))
+  expect_identical(formula_of(smooth_type = "difference", random_smooth = "none"), paste0(
+    '.f0 ~ .tone_ord + s(.time_norm, k = 5, bs = "tp") + s(.time_norm, by = .tone_ord, k = 5, bs = "tp")',
+    ' + s(.duration)', re))
+  # Duration x tone, with a cyclic time basis
+  expect_identical(formula_of(smooth_type = "separate", random_smooth = "none", bs = "cc",
+                              duration_by_tone = TRUE), paste0(
+    '.f0 ~ .tone + s(.time_norm, by = .tone, k = 5, bs = "cc") + s(.duration, by = .tone)',
+    ' + ti(.time_norm, .duration, by = .tone, k = c(5, 5), bs = c("cc", "cr"))', re))
+  expect_identical(formula_of(smooth_type = "difference", random_smooth = "none", bs = "cc",
+                              duration_by_tone = TRUE), paste0(
+    '.f0 ~ .tone_ord + s(.time_norm, k = 5, bs = "cc") + s(.time_norm, by = .tone_ord, k = 5, bs = "cc")',
+    ' + s(.duration) + s(.duration, by = .tone_ord)',
+    ' + ti(.time_norm, .duration, k = c(5, 5), bs = c("cc", "cr"))',
+    ' + ti(.time_norm, .duration, by = .tone_ord, k = c(5, 5), bs = c("cc", "cr"))', re))
+  # duration_by_tone = FALSE is the default
+  a <- fit_dur(df, smooth_type = "difference", random_smooth = "none")
+  b <- fit_dur(df, smooth_type = "difference", random_smooth = "none", duration_by_tone = FALSE)
+  expect_identical(stats::coef(a$model), stats::coef(b$model))
+})
+
+test_that("duration_median and the duration percentiles are over tokens, each its mean over its fitted rows", {
+  df <- make_uneven_duration_data()
+  # Rows with f0 but no duration drop out, and so does a token with none
+  set.seed(4)
+  df$dur[sample(nrow(df), 25)] <- NA
+  lost <- df$token[df$tone == "T2"][1]
+  df$dur[df$token == lost] <- NA
+  ok   <- !is.na(df$dur)
+  tok_dur  <- tapply(df$dur[ok], df$token[ok], mean)
+  tok_tone <- tapply(df$tone[ok], df$token[ok], function(x) x[1])
+  med <- tapply(tok_dur, tok_tone, stats::median)
+  # The data is such that the medians over the rows differ
+  expect_gt(max(abs(tapply(df$dur[ok], df$tone[ok], stats::median) - med)), 1e-3)
+  for (st in c("separate", "difference")) {
+    fit <- fit_dur(df, smooth_type = st, random_smooth = "none", use_ar1 = TRUE,
+                   duration_by_tone = TRUE)
+    expect_identical(nrow(fit$model$model), sum(ok), info = st)
+    # The AR1 series starts on each token's first fitted row
+    expect_identical(sum(fit$model$model[["(AR.start)"]]), length(tok_dur), info = st)
+    expect_equal(fit$duration_median, c(med), tolerance = 1e-12, info = st)
+    expect_equal(attr(predict_gamm(fit, n = 10), "duration_at"), c(med), tolerance = 1e-12,
+                 info = st)
+    dc <- predict_gamm_duration(fit, n = 10)
+    for (tn in c("T1", "T2", "T3")) {
+      expect_equal(dc$duration[dc$tone == tn & dc$time == 0],
+                   stats::quantile(tok_dur[tok_tone == tn], c(0.1, 0.5, 0.9), names = FALSE),
+                   tolerance = 1e-12, info = paste(st, tn))
+    }
+    expect_false(lost %in% gamm_token_durations(gamm_fit_rows(fit))$token)
+  }
+})
+
+test_that("predict_gamm with duration x tone matches predict() by hand, random effects by mgcv class", {
+  df <- make_duration_data(n_speakers = 3, n_items = 3)
+  med <- dur_medians(df)
+  tg  <- seq(0, 1, length.out = 15)
+  for (cfg in list(list(st = "difference", rs = "ref_diff", ar1 = TRUE),
+                   list(st = "separate", rs = "speaker_tone", ar1 = FALSE))) {
+    info <- paste(cfg$st, cfg$rs)
+    fit <- fit_dur(df, smooth_type = cfg$st, random_smooth = cfg$rs, use_ar1 = cfg$ar1,
+                   random_intercept_speaker = FALSE, duration_by_tone = TRUE)
+    random <- gamm_random_labels(fit$model)
+    # Every random effect is left out, and no other term
+    expect_setequal(gamm_exclude_terms(fit), random)
+    expect_false(any(grepl(".duration", gamm_exclude_terms(fit), fixed = TRUE)), info = info)
+    pr <- predict_gamm(fit, n = 15)
+    for (tn in c("T1", "T2", "T3")) {
+      p <- stats::predict(fit$model, hand_newdata(fit, tn, tg, med[[tn]]),
+                          exclude = random, se.fit = TRUE)
+      expect_equal(pr$f0_predicted[pr$tone == tn], as.numeric(p$fit), tolerance = 1e-10,
+                   info = paste(info, tn))
+      expect_equal(pr$se[pr$tone == tn], as.numeric(p$se.fit), tolerance = 1e-10,
+                   info = paste(info, tn))
+    }
+  }
+})
+
+test_that("gamm_tone_differences: diff and se from a hand lpmatrix with the whole Vp, cyclic basis too", {
+  df <- make_duration_data()
+  tg <- seq(0, 1, length.out = 15)
+  for (cfg in list(list(st = "difference", bs = "cc", byt = TRUE),
+                   list(st = "separate", bs = "cr", byt = FALSE))) {
+    info <- paste(cfg$st, cfg$bs, cfg$byt)
+    fit <- fit_dur(df, smooth_type = cfg$st, random_smooth = "speaker", bs = cfg$bs,
+                   duration_by_tone = cfg$byt)
+    m  <- fit$model
+    at <- if (cfg$byt) dur_medians(df) else
+            stats::setNames(rep(mean(fit$data_for_predict$.duration), 3), c("T1", "T2", "T3"))
+    ex <- c(gamm_random_labels(m), if (!cfg$byt) "s(.duration)")
+    X  <- lapply(c(T1 = "T1", T2 = "T2", T3 = "T3"), function(tn)
+            stats::predict(m, hand_newdata(fit, tn, tg, at[[tn]]), type = "lpmatrix", exclude = ex))
+    dd <- gamm_tone_differences(fit, n = 15)
+    for (pp in levels(dd$pair)) {
+      r <- dd[dd$pair == pp, ]
+      D <- X[[r$tone_b[1]]] - X[[r$tone_a[1]]]
+      expect_equal(r$diff, as.numeric(D %*% stats::coef(m)), tolerance = 1e-10, info = paste(info, pp))
+      expect_equal(r$se, as.numeric(sqrt(rowSums((D %*% m$Vp) * D))), tolerance = 1e-10,
+                   info = paste(info, pp))
+    }
+    # excludes_zero: |diff| > 1.96 se, and both kinds occur here
+    expect_identical(dd$excludes_zero, abs(dd$diff) > 1.96 * dd$se)
+    expect_true(any(dd$excludes_zero), info = info)
+    expect_false(all(dd$excludes_zero), info = info)
+  }
+})
+
+test_that("gamm_tone_differences match itsadug::get_difference() on an AR1 fit with by-speaker smooths", {
+  skip_if_not_installed("itsadug")
+  get_difference <- getExportedValue("itsadug", "get_difference")
+  df  <- make_duration_data(n_speakers = 3, n_items = 3)
+  med <- dur_medians(df)
+  grid <- seq(0, 1, length.out = 12)
+  for (st in c("difference", "separate")) {
+    fit <- fit_dur(df, smooth_type = st, random_smooth = "speaker", use_ar1 = TRUE,
+                   duration_by_tone = TRUE)
+    dd  <- gamm_tone_differences(fit, against = "T3", n = 12)
+    expect_identical(levels(dd$pair), c("T1 \u2212 T3", "T2 \u2212 T3"))
+    tone_col <- if (st == "difference") ".tone_ord" else ".tone"
+    for (pp in levels(dd$pair)) {
+      r <- dd[dd$pair == pp, ]
+      b <- r$tone_b[1]
+      comp <- stats::setNames(list(c(b, "T3")), tone_col)
+      comp$.duration <- c(med[[b]], med[["T3"]])
+      g <- suppressWarnings(get_difference(fit$model, comp = comp,
+                                           cond = list(.time_norm = grid, .speaker = "S1", .item = "w1"),
+                                           rm.ranef = TRUE, print.summary = FALSE))
+      expect_equal(r$diff, g$difference, tolerance = 1e-8, info = paste(st, pp))
+      expect_equal(1.96 * r$se, g$CI, tolerance = 1e-8, info = paste(st, pp))
+    }
+  }
+})
+
+test_that("duration x tone with a tone of one token: the fit, curves and differences still work", {
+  df  <- make_duration_data()
+  t3  <- unique(df$token[df$tone == "T3"])
+  df  <- df[df$tone != "T3" | df$token == t3[1], ]
+  for (st in c("separate", "difference")) {
+    fit <- fit_dur(df, smooth_type = st, random_smooth = "none", duration_by_tone = TRUE)
+    expect_equal(fit$duration_median[["T3"]], df$dur[df$token == t3[1]][1], info = st)
+    pr <- predict_gamm(fit, n = 12)
+    dc <- predict_gamm_duration(fit, n = 12)
+    dd <- gamm_tone_differences(fit, n = 12)
+    expect_true(all(is.finite(c(pr$f0_predicted, pr$se, dc$f0_predicted, dc$se, dd$diff, dd$se))),
+                info = st)
+    # Its three durations are its one token's
+    expect_equal(unique(dc$duration[dc$tone == "T3"]), df$dur[df$token == t3[1]][1], info = st)
+  }
+})
+
+test_that("predict_gamm_duration and gamm_tone_differences keep a sequential axis with duration x tone", {
+  df <- make_duration_data()
+  df$syl_tseq <- df$time * 2
+  fit <- fit_dur(df, time = "syl_tseq", smooth_type = "difference", random_smooth = "none",
+                 duration_by_tone = TRUE)
+  pr <- predict_gamm(fit, n = 21)
+  dc <- predict_gamm_duration(fit, n = 21)
+  dd <- gamm_tone_differences(fit, n = 21)
+  for (x in list(dc, dd)) {
+    expect_identical(attr(x, "time_axis"), "sequential")
+    expect_identical(attr(x, "n_segments"), 2L)
+    expect_equal(range(x$time), c(0, 2))
+  }
+  expect_equal(dc$f0_predicted[dc$duration_label == "median"], pr$f0_predicted, tolerance = 1e-10)
+  expect_equal(attr(dd, "duration_at"), dur_medians(df))
+})

@@ -105,14 +105,36 @@
 #'
 #' Refer to Sóskuthy (2021) for guidance on choosing between these.
 #'
+#' ## Duration
+#'
+#' With a `duration` column, the model adds `s(duration)`. Duration then
+#' moves every tone's curve up or down by the same amount, and
+#' [predict_gamm()] leaves that term out. With `duration_by_tone = TRUE`,
+#' duration can also change each tone's contour. The duration terms are
+#' then
+#'
+#' * for `smooth_type = "difference"`, `s(duration)`,
+#'   `s(duration, by = tone.ord)`, `ti(time, duration)` and
+#'   `ti(time, duration, by = tone.ord)`;
+#' * for `smooth_type = "separate"`, `s(duration, by = tone)` and
+#'   `ti(time, duration, by = tone)`.
+#'
+#' Each `ti()` term has `k = c(k, 5)` and `bs = c(bs, "cr")`. That is the
+#' time smooth's own basis and `k` for time, and a cubic regression spline
+#' with 5 basis functions for duration. [predict_gamm()] then draws each tone at
+#' its own median token duration, with the duration terms kept. Give one
+#' duration per token, such as `token_f0_dur` from [contour_duration()]. A
+#' column that varies within a token counts as its mean over the token's
+#' rows.
+#'
 #' @param data A long-format data frame with one row per f0 sample.
 #' @param f0,time,token,tone,speaker,item Column names. Tone levels follow
 #'   a factor's own levels, or else [sort_tones()]: traditional Chinese tone
 #'   names in their traditional order, then the other labels in natural
 #'   order (`T2` before `T10`, `35` before `214`, whether the codes are
 #'   numbers or text). The first level is the reference.
-#' @param duration Optional column name with a per-sample duration
-#'   covariate. Use `NULL` to omit the duration smooth.
+#' @param duration Optional column name with a duration covariate,
+#'   normally one value per token. Use `NULL` to omit the duration smooth.
 #' @param k Basis dimension for the time smooth. Default `10`.
 #' @param bs Spline basis type passed to [mgcv::s()]. Default `"tp"`
 #'   (thin-plate regression spline).
@@ -133,6 +155,11 @@
 #'   or `"sequential"` (declare a sequential landmark axis running from 0
 #'   to the number of segments, whatever its name). See
 #'   [resolve_time_norm()].
+#' @param duration_by_tone Logical. If `TRUE`, duration can change each
+#'   tone's contour. The model then adds duration smooths by tone and
+#'   `ti(time, duration)` interactions by tone (see Duration in Details).
+#'   Needs a `duration` column. Default `FALSE`, which gives `s(duration)`
+#'   alone.
 #'
 #' @return An S3 object of class `"shinytone_gamm"`, a list with:
 #' * `model`: the fitted [mgcv::bam()] object.
@@ -158,6 +185,11 @@
 #'   column used as it is, such as `time_prop` with no f0 at an end point, a
 #'   tone can stop short of 0 or 1, and [predict_gamm()] then extrapolates
 #'   its curve to the ends.
+#' * `duration_by_tone`: `TRUE` when the model has the duration terms by
+#'   tone (`FALSE` without a duration column).
+#' * `duration_median`: with a duration column, the median token duration
+#'   of each tone (one value per token, over the rows the model fits), as a
+#'   numeric vector named by tone, in tone level order; else `NULL`.
 #'
 #' @seealso
 #' * [predict_gamm()] for per-tone prediction on a time grid.
@@ -219,11 +251,20 @@ fit_gamm <- function(data,
                                                   "ref_diff"),
                      use_ar1                  = FALSE,
                      time_normalised          = c("auto", "no", "yes",
-                                                  "sequential")) {
+                                                  "sequential"),
+                     duration_by_tone         = FALSE) {
 
   smooth_type     <- match.arg(smooth_type)
   random_smooth   <- match.arg(random_smooth)
   time_normalised <- match.arg(time_normalised)
+  if (!is.logical(duration_by_tone) || length(duration_by_tone) != 1 ||
+      is.na(duration_by_tone)) {
+    stop("`duration_by_tone` must be TRUE or FALSE.", call. = FALSE)
+  }
+  if (duration_by_tone && is.null(duration)) {
+    stop("duration_by_tone = TRUE needs a duration column. Pass one with ",
+         "duration = \"<column>\".", call. = FALSE)
+  }
 
   required <- c(f0, time, token, tone, speaker, item)
   if (!is.null(duration)) required <- c(required, duration)
@@ -300,7 +341,11 @@ fit_gamm <- function(data,
     diff_smooth <- sprintf('s(.time_norm, by = .tone_ord, k = %d, bs = "%s")', k, bs)
     fixed_part  <- paste0(".f0 ~ .tone_ord + ", ref_smooth, " + ", diff_smooth)
   }
-  dur_term <- if (!is.null(duration)) " + s(.duration)" else ""
+  dur_term <- if (is.null(duration)) "" else
+    paste0(" + ", paste(gamm_duration_terms(
+      smooth_type, duration_by_tone, time = ".time_norm", duration = ".duration",
+      tone = if (smooth_type == "difference") ".tone_ord" else ".tone", k = k, bs = bs),
+      collapse = " + "))
 
   random_parts <- character(0)
   if (random_smooth == "speaker") {
@@ -362,7 +407,8 @@ fit_gamm <- function(data,
   display_formula <- build_gamm_display_formula(
     smooth_type, random_smooth,
     f0, time, tone, speaker, item, duration,
-    k, bs, random_intercept_speaker, random_intercept_item
+    k, bs, random_intercept_speaker, random_intercept_item,
+    duration_by_tone = duration_by_tone
   )
 
   # --- Fit -----------------------------------------------------------------
@@ -418,10 +464,145 @@ fit_gamm <- function(data,
       n_segments          = n_segments,
       time_coverage       = tone_time_coverage(dat$.time_norm[fitted_row],
                                                dat$.tone[fitted_row]),
+      duration_by_tone    = duration_by_tone,
+      duration_median     = if (!is.null(duration))
+                              gamm_tone_durations(dat[fitted_row, , drop = FALSE]),
       data_for_predict    = dat
     ),
     class = "shinytone_gamm"
   )
+}
+
+
+# The duration terms of the model formula, with the names given: `time`,
+# `duration`, and `tone` (the factor the smooths go by: the ordered factor
+# for difference smooths, the plain one for separate smooths). Without
+# `by_tone`, s(duration) alone. With it, duration smooths by tone and
+# ti(time, duration) by tone, with the reference terms for difference
+# smooths. A ti() term has the time smooth's own basis and k for time, and
+# a cubic regression spline with 5 basis functions for duration (ti()
+# itself defaults to "cr" for both). Internal helper for fit_gamm() and
+# build_gamm_display_formula(); the GAMM tab's R code builds the same terms.
+gamm_duration_terms <- function(smooth_type, by_tone, time, duration, tone, k, bs) {
+  if (!isTRUE(by_tone)) return(sprintf("s(%s)", duration))
+  ti_args <- sprintf('k = c(%d, 5), bs = c("%s", "cr")', as.integer(k), bs)
+  if (smooth_type == "difference") {
+    c(sprintf("s(%s)", duration),
+      sprintf("s(%s, by = %s)", duration, tone),
+      sprintf("ti(%s, %s, %s)", time, duration, ti_args),
+      sprintf("ti(%s, %s, by = %s, %s)", time, duration, tone, ti_args))
+  } else {
+    c(sprintf("s(%s, by = %s)", duration, tone),
+      sprintf("ti(%s, %s, by = %s, %s)", time, duration, tone, ti_args))
+  }
+}
+
+
+# The rows bam() fits: those with every model variable. A tone, speaker or
+# item that only other rows carry has no smooth or effect in the model.
+# Internal helper for predict_gamm() and the functions built on it.
+gamm_fit_rows <- function(gamm_obj) {
+  dat      <- gamm_obj$data_for_predict
+  fit_vars <- intersect(all.vars(stats::formula(gamm_obj$model)), names(dat))
+  dat[stats::complete.cases(dat[fit_vars]), , drop = FALSE]
+}
+
+
+# One duration per token, over the rows `dat` (the rows the model fits,
+# from gamm_fit_rows()): the mean of the token's .duration, which is its
+# one value for a per-token column. A data frame with `token`, `tone` (the
+# token's first row's tone, a factor in the fit's tone level order) and
+# `duration`. Internal helper.
+gamm_token_durations <- function(dat) {
+  tok  <- droplevels(as.factor(dat$.token))
+  dur  <- tapply(dat$.duration, tok, mean)
+  tone <- as.character(dat$.tone)[match(levels(tok), as.character(tok))]
+  data.frame(token    = levels(tok),
+             tone     = factor(tone, levels = levels(droplevels(dat$.tone))),
+             duration = as.numeric(dur),
+             stringsAsFactors = FALSE)
+}
+
+
+# Per tone, the `prob` quantile of its tokens' durations (one value per
+# token, gamm_token_durations()), as a numeric vector named by tone in tone
+# level order. prob = 0.5 is the median, from stats::median(), as the
+# GAMM tab's R code computes it. Internal helper.
+gamm_tone_durations <- function(dat, prob = 0.5) {
+  td <- gamm_token_durations(dat)
+  q  <- if (isTRUE(all.equal(prob, 0.5))) function(x) stats::median(x)
+        else function(x) stats::quantile(x, prob, names = FALSE)
+  vapply(split(td$duration, td$tone), q, numeric(1))
+}
+
+
+# The terms predict() leaves out for a population-level curve: the random
+# effects, and s(.duration) on a fit without duration by tone (its curves
+# are drawn at the mean duration, with that term left out). A fit with
+# duration by tone keeps its duration terms. Internal helper for
+# predict_gamm() and the functions built on it.
+gamm_exclude_terms <- function(gamm_obj) {
+  model         <- gamm_obj$model
+  random_smooth <- gamm_obj$random_smooth
+  labels        <- vapply(model$smooth, function(s) s$label, character(1))
+  exclude_terms <- character(0)
+  if (random_smooth == "speaker")          exclude_terms <- "s(.time_norm,.speaker)"
+  else if (random_smooth == "speaker_tone") exclude_terms <- "s(.time_norm,.speaker_tone)"
+  else if (random_smooth == "speaker_by_tone") exclude_terms <- "s(.time_norm,.speaker)"
+  else if (random_smooth == "ref_diff")    exclude_terms <- "s(.time_norm,.speaker)"
+  else if ("s(.speaker)" %in% labels)
+    exclude_terms <- "s(.speaker)"
+  if ("s(.item)" %in% labels)
+    exclude_terms <- c(exclude_terms, "s(.item)")
+  if (!is.null(gamm_obj$col_names$duration) && !isTRUE(gamm_obj$duration_by_tone))
+    exclude_terms <- c(exclude_terms, "s(.duration)")
+  # A by-speaker smooth by tone (Speaker by Tone, and the second part of
+  # Speaker + Speaker by Tone) has one term per tone, such as
+  # s(.time_norm,.speaker):.tone_ordT2. predict() leaves a term out only by
+  # its full name, so each of them is named too.
+  by_tone <- labels[sub(":.*$", "", labels) %in% exclude_terms & !labels %in% exclude_terms]
+  c(exclude_terms, by_tone)
+}
+
+
+# The new data for one tone's curve: `time` along the time axis, the
+# reference speaker and item (the first level of each among the fitted rows
+# `dat`; their terms are left out by gamm_exclude_terms()), and `duration`
+# (one value, or one per time point) when the model has a duration term.
+# Internal helper for predict_gamm() and the functions built on it.
+gamm_newdata <- function(gamm_obj, tone, time, duration = NULL,
+                         dat = gamm_fit_rows(gamm_obj)) {
+  fit_levels     <- function(x) levels(droplevels(x))
+  tone_levels    <- fit_levels(dat$.tone)
+  speaker_levels <- fit_levels(dat$.speaker)
+  item_levels    <- fit_levels(dat$.item)
+  n  <- length(time)
+  nd <- data.frame(
+    .time_norm = time,
+    .speaker   = factor(rep(speaker_levels[1], n), levels = speaker_levels),
+    .item      = factor(rep(item_levels[1],    n), levels = item_levels),
+    stringsAsFactors = FALSE
+  )
+  if (gamm_obj$smooth_type == "separate") {
+    nd$.tone <- factor(rep(tone, n), levels = tone_levels)
+  } else {
+    nd$.tone_ord <- ordered(rep(tone, n), levels = tone_levels)
+    stats::contrasts(nd$.tone_ord) <- "contr.treatment"
+    if (gamm_obj$random_smooth == "speaker_by_tone") {
+      nd$.tone <- factor(rep(tone, n), levels = tone_levels)
+    }
+  }
+  if (gamm_obj$random_smooth == "speaker_tone") {
+    nd$.speaker_tone <- factor(
+      as.character(interaction(nd$.speaker,
+                               factor(rep(tone, n), levels = tone_levels),
+                               drop = FALSE)),
+      levels = fit_levels(dat$.speaker_tone))
+  }
+  if (!is.null(gamm_obj$col_names$duration)) {
+    nd$.duration <- rep(as.numeric(duration), length.out = n)
+  }
+  nd
 }
 
 
@@ -430,7 +611,8 @@ build_gamm_display_formula <- function(smooth_type, random_smooth,
                                        f0, time, tone, speaker, item, duration,
                                        k, bs,
                                        random_intercept_speaker,
-                                       random_intercept_item) {
+                                       random_intercept_item,
+                                       duration_by_tone = FALSE) {
   tone_display <- if (smooth_type == "difference") paste0(tone, ".ord") else tone
 
   if (smooth_type == "separate") {
@@ -440,7 +622,11 @@ build_gamm_display_formula <- function(smooth_type, random_smooth,
     fixed <- sprintf('%s ~ %s.ord + s(%s, k = %d, bs = "%s") + s(%s, by = %s.ord, k = %d, bs = "%s")',
                      f0, tone, time, k, bs, time, tone, k, bs)
   }
-  if (!is.null(duration)) fixed <- paste0(fixed, sprintf(" + s(%s)", duration))
+  if (!is.null(duration)) {
+    fixed <- paste0(fixed, " + ", paste(gamm_duration_terms(
+      smooth_type, duration_by_tone, time = time, duration = duration,
+      tone = tone_display, k = k, bs = bs), collapse = " + "))
+  }
 
   randoms <- character(0)
   if (random_smooth == "speaker") {
@@ -498,10 +684,17 @@ build_gamm_display_formula <- function(smooth_type, random_smooth,
 #'    these reference values are placeholders that don't affect the
 #'    prediction once the corresponding terms are excluded.
 #' 3. Identify the random-effect terms that need to be excluded so the
-#'    prediction reflects only the population-average fixed smooths.
+#'    prediction reflects only the population-average fixed smooths. A
+#'    by-speaker smooth by tone has one term per tone, and each is excluded.
 #' 4. Call [stats::predict()] on the mgcv model with `exclude =
 #'    <random terms>` and `se.fit = TRUE` to also return standard
 #'    errors.
+#'
+#' With a duration column, the curves of a fit without `duration_by_tone`
+#' are drawn at the mean duration, with `s(duration)` left out too. A fit
+#' with `duration_by_tone = TRUE` draws each tone at its own median token
+#' duration (the fit's `duration_median`) and keeps the duration terms, so
+#' each curve shows that tone's contour at a typical duration for it.
 #'
 #' Predictions are on the scale of the f0 column used to fit the model
 #' (typically semitones if you passed `f0 = "f0_st"` from
@@ -515,10 +708,14 @@ build_gamm_display_formula <- function(smooth_type, random_smooth,
 #'   `tone`, carrying the fit's `time_axis` (`"unit"` or `"sequential"`),
 #'   `n_segments` and `time_coverage` (where each tone's fitted rows start
 #'   and end on the time axis; `NULL` for a fit made by an earlier version)
-#'   as attributes of the same names.
+#'   as attributes of the same names. A fit with `duration_by_tone = TRUE`
+#'   also gives `duration_at`: the duration each tone is drawn at, a
+#'   numeric vector named by tone.
 #'
 #' @seealso [fit_gamm()] for the model fit. [contour_to_chao()] for
 #'   converting the predicted contours to Chao numerals.
+#'   [gamm_tone_differences()] for the differences between the curves, and
+#'   [predict_gamm_duration()] for each tone at several durations.
 #'
 #' @references
 #' Sóskuthy, M. (2021). Evaluating generalised additive mixed modelling
@@ -536,70 +733,24 @@ predict_gamm <- function(gamm_obj, n = 200) {
     stop("`gamm_obj` must be a shinytone_gamm object from fit_gamm().",
          call. = FALSE)
   }
-  model         <- gamm_obj$model
-  smooth_type   <- gamm_obj$smooth_type
-  random_smooth <- gamm_obj$random_smooth
-  duration      <- gamm_obj$col_names$duration
-  dat           <- gamm_obj$data_for_predict
+  model <- gamm_obj$model
 
-  # The tones, the reference speaker and item, and the duration mean come
-  # from the rows bam() fits, as the time range does. A tone, speaker or item
+  # The tones, the reference speaker and item, and the durations come from
+  # the rows bam() fits, as the time range does. A tone, speaker or item
   # that only rows without f0 carry has no smooth or effect in the model, so
   # it is not predicted and is not the reference.
-  fit_vars   <- intersect(all.vars(stats::formula(model)), names(dat))
-  dat        <- dat[stats::complete.cases(dat[fit_vars]), , drop = FALSE]
-  fit_levels <- function(x) levels(droplevels(x))
-
-  tone_levels <- fit_levels(dat$.tone)
-  # Fits saved before time_range existed were always on [0, 1].
-  time_range  <- if (is.null(gamm_obj$time_range)) c(0, 1) else gamm_obj$time_range
-  time_seq    <- seq(time_range[1], time_range[2], length.out = n)
-  speaker_levels <- fit_levels(dat$.speaker)
-  item_levels    <- fit_levels(dat$.item)
-  ref_speaker <- speaker_levels[1]
-  ref_item    <- item_levels[1]
-
+  dat           <- gamm_fit_rows(gamm_obj)
+  tone_levels   <- levels(droplevels(dat$.tone))
+  time_seq      <- gamm_time_grid(gamm_obj, n)
+  dur_at        <- gamm_curve_durations(gamm_obj, dat)
   # Random-effect terms to exclude from prediction (population-average).
-  exclude_terms <- character(0)
-  if (random_smooth == "speaker")          exclude_terms <- "s(.time_norm,.speaker)"
-  else if (random_smooth == "speaker_tone") exclude_terms <- "s(.time_norm,.speaker_tone)"
-  else if (random_smooth == "speaker_by_tone") exclude_terms <- "s(.time_norm,.speaker)"
-  else if (random_smooth == "ref_diff")    exclude_terms <- "s(.time_norm,.speaker)"
-  else if ("s(.speaker)" %in% sapply(model$smooth, function(s) s$label))
-    exclude_terms <- "s(.speaker)"
-  if ("s(.item)" %in% sapply(model$smooth, function(s) s$label))
-    exclude_terms <- c(exclude_terms, "s(.item)")
-  if (!is.null(duration))
-    exclude_terms <- c(exclude_terms, "s(.duration)")
+  exclude_terms <- gamm_exclude_terms(gamm_obj)
 
   plot_rows <- vector("list", length(tone_levels))
   for (i in seq_along(tone_levels)) {
     tone_i <- tone_levels[i]
-    nd <- data.frame(
-      .time_norm = time_seq,
-      .speaker   = factor(rep(ref_speaker, n), levels = speaker_levels),
-      .item      = factor(rep(ref_item,    n), levels = item_levels),
-      stringsAsFactors = FALSE
-    )
-    if (smooth_type == "separate") {
-      nd$.tone <- factor(rep(tone_i, n), levels = tone_levels)
-    } else {
-      nd$.tone_ord <- ordered(rep(tone_i, n), levels = tone_levels)
-      stats::contrasts(nd$.tone_ord) <- "contr.treatment"
-      if (random_smooth == "speaker_by_tone") {
-        nd$.tone <- factor(rep(tone_i, n), levels = tone_levels)
-      }
-    }
-    if (random_smooth == "speaker_tone") {
-      nd$.speaker_tone <- factor(
-        as.character(interaction(nd$.speaker,
-                                 factor(rep(tone_i, n), levels = tone_levels),
-                                 drop = FALSE)),
-        levels = fit_levels(dat$.speaker_tone))
-    }
-    if (!is.null(duration)) {
-      nd$.duration <- rep(mean(dat$.duration, na.rm = TRUE), n)
-    }
+    nd <- gamm_newdata(gamm_obj, tone_i, time_seq,
+                       duration = if (!is.null(dur_at)) dur_at[[tone_i]], dat = dat)
     preds <- stats::predict(model, newdata = nd, type = "response",
                             exclude = exclude_terms, se.fit = TRUE)
     plot_rows[[i]] <- data.frame(
@@ -611,10 +762,296 @@ predict_gamm <- function(gamm_obj, n = 200) {
     )
   }
 
-  out <- do.call(rbind, plot_rows)
+  out <- gamm_axis_attrs(do.call(rbind, plot_rows), gamm_obj)
+  attr(out, "time_coverage") <- gamm_obj$time_coverage
+  if (isTRUE(gamm_obj$duration_by_tone)) attr(out, "duration_at") <- dur_at
+  out
+}
+
+
+# The time grid of the curves: n points across [0, 1], or across the part
+# of a sequential axis the model fits (the fit's time_range). Fits saved
+# before time_range existed were always on [0, 1]. Internal helper for
+# predict_gamm() and the functions built on it.
+gamm_time_grid <- function(gamm_obj, n = 200) {
+  time_range <- if (is.null(gamm_obj$time_range)) c(0, 1) else gamm_obj$time_range
+  seq(time_range[1], time_range[2], length.out = n)
+}
+
+
+# The duration each tone's curve is drawn at, as a numeric vector named by
+# tone in tone level order, over the fitted rows `dat`: with duration by
+# tone, each tone's own median token duration (the fit's duration_median,
+# or worked out again for a fit that lacks it); else the mean duration over
+# the rows, the same for every tone, whose term is left out anyway. NULL
+# without a duration column. Internal helper for predict_gamm() and the
+# functions built on it.
+gamm_curve_durations <- function(gamm_obj, dat = gamm_fit_rows(gamm_obj)) {
+  if (is.null(gamm_obj$col_names$duration)) return(NULL)
+  tone_levels <- levels(droplevels(dat$.tone))
+  if (isTRUE(gamm_obj$duration_by_tone)) {
+    at <- gamm_obj$duration_median
+    if (is.null(at) || !all(tone_levels %in% names(at))) at <- gamm_tone_durations(dat)
+    return(at[tone_levels])
+  }
+  stats::setNames(rep(mean(dat$.duration, na.rm = TRUE), length(tone_levels)), tone_levels)
+}
+
+
+# The time axis attributes predict_gamm() gives its curves, for the curves
+# of the functions built on it. Internal helper.
+gamm_axis_attrs <- function(out, gamm_obj) {
   attr(out, "time_axis")  <- if (is.null(gamm_obj$time_axis)) "unit" else gamm_obj$time_axis
   attr(out, "n_segments") <- if (is.null(gamm_obj$n_segments)) 1L else gamm_obj$n_segments
-  attr(out, "time_coverage") <- gamm_obj$time_coverage
+  out
+}
+
+
+#' Predict each tone's contour at a short, a median and a long duration
+#'
+#' @description
+#' For a [fit_gamm()] fit with `duration_by_tone = TRUE`, predicts each
+#' tone's population-level contour at several durations of its own: by
+#' default the 10th, 50th and 90th percentile of the tone's token durations.
+#' The curves show how duration changes each tone's contour.
+#'
+#' @details
+#' The durations are those of the tone's tokens, one value per token (its
+#' mean over the rows the model fits), so a tone is drawn only at durations
+#' its own tokens have. The curve at the 50th percentile is the one
+#' [predict_gamm()] draws. Random effects are left out, and the duration
+#' terms are kept, as in [predict_gamm()].
+#'
+#' @param gamm_obj An object of class `"shinytone_gamm"` from [fit_gamm()],
+#'   fitted with a `duration` column and `duration_by_tone = TRUE`.
+#' @param probs Percentiles of each tone's token durations, as
+#'   probabilities. Default `c(0.1, 0.5, 0.9)`.
+#' @param n Number of time points across the time axis. Default `200`.
+#' @param labels A label for each of `probs`. `NULL` (default) gives
+#'   `"short"`, `"median"` and `"long"` for three probabilities in
+#'   increasing order with 0.5 in the middle, and the percentile (`"25%"`)
+#'   otherwise.
+#'
+#' @return A data frame with columns `tone`, `duration_label` (a factor
+#'   with `labels` as levels, in the order of `probs`), `prob`, `duration`
+#'   (the tone's duration at `prob`, in the duration column's units),
+#'   `time`, `f0_predicted` and `se`. Tones come in the fit's tone level
+#'   order. Like [predict_gamm()], it carries the fit's `time_axis` and
+#'   `n_segments` as attributes.
+#'
+#' @seealso [fit_gamm()], [predict_gamm()], [gamm_tone_differences()].
+#'
+#' @examples
+#' \dontrun{
+#' fit <- fit_gamm(dat, f0 = "f0_st", time = "time", token = "token",
+#'                 tone = "tone", speaker = "speaker", item = "item",
+#'                 duration = "token_f0_dur", duration_by_tone = TRUE)
+#' curves <- predict_gamm_duration(fit)
+#' library(ggplot2)
+#' ggplot(curves, aes(time, f0_predicted, colour = duration_label)) +
+#'   geom_line() +
+#'   facet_wrap(~ tone)
+#' }
+#' @export
+predict_gamm_duration <- function(gamm_obj, probs = c(0.1, 0.5, 0.9), n = 200,
+                                  labels = NULL) {
+  if (!inherits(gamm_obj, "shinytone_gamm")) {
+    stop("`gamm_obj` must be a shinytone_gamm object from fit_gamm().",
+         call. = FALSE)
+  }
+  if (!isTRUE(gamm_obj$duration_by_tone)) {
+    stop("predict_gamm_duration() needs a fit with duration_by_tone = TRUE. ",
+         "Without it, duration moves every tone's curve up or down by the same ",
+         "amount and does not change its shape.", call. = FALSE)
+  }
+  if (!is.numeric(probs) || !length(probs) || anyNA(probs) ||
+      any(probs < 0 | probs > 1)) {
+    stop("`probs` must be probabilities between 0 and 1.", call. = FALSE)
+  }
+  if (is.null(labels)) {
+    # Words only for three sorted percentiles with the median in the middle,
+    # so "median" is always the 50th percentile
+    words  <- length(probs) == 3 && !is.unsorted(probs, strictly = TRUE) &&
+              isTRUE(all.equal(probs[2], 0.5))
+    labels <- if (words) c("short", "median", "long")
+              else paste0(signif(100 * probs, 3), "%")
+  }
+  labels <- as.character(labels)
+  if (length(labels) != length(probs) || anyDuplicated(labels)) {
+    stop("`labels` must give one label per probability in `probs`, each its own.",
+         call. = FALSE)
+  }
+
+  model       <- gamm_obj$model
+  dat         <- gamm_fit_rows(gamm_obj)
+  tone_levels <- levels(droplevels(dat$.tone))
+  time_seq    <- gamm_time_grid(gamm_obj, n)
+  exclude     <- gamm_exclude_terms(gamm_obj)
+  # One named vector per probability: the tone's duration there
+  dur_at      <- lapply(probs, function(p) gamm_tone_durations(dat, p))
+
+  rows <- list()
+  for (tone_i in tone_levels) for (j in seq_along(probs)) {
+    d  <- dur_at[[j]][[tone_i]]
+    nd <- gamm_newdata(gamm_obj, tone_i, time_seq, duration = d, dat = dat)
+    preds <- stats::predict(model, newdata = nd, type = "response",
+                            exclude = exclude, se.fit = TRUE)
+    rows[[length(rows) + 1L]] <- data.frame(
+      tone           = tone_i,
+      duration_label = labels[j],
+      prob           = probs[j],
+      duration       = d,
+      time           = time_seq,
+      f0_predicted   = as.numeric(preds$fit),
+      se             = as.numeric(preds$se.fit),
+      stringsAsFactors = FALSE
+    )
+  }
+  out <- do.call(rbind, rows)
+  out$duration_label <- factor(out$duration_label, levels = labels)
+  rownames(out) <- NULL
+  gamm_axis_attrs(out, gamm_obj)
+}
+
+
+#' Pairwise differences between the predicted tone contours of a GAMM
+#'
+#' @description
+#' For each pair of tones, the difference between their population-level
+#' contours from a [fit_gamm()] fit, along the time axis, with a pointwise
+#' 95% confidence interval. Where the interval excludes 0, the two tones
+#' differ there.
+#'
+#' @details
+#' The difference of tones A and B at each time point is \eqn{(X_B - X_A)
+#' \beta}, where \eqn{X_A} and \eqn{X_B} are the rows of the model's linear
+#' predictor matrix for the two curves of [predict_gamm()] and \eqn{\beta}
+#' the coefficients. Its standard error is the square root of the diagonal
+#' of \eqn{(X_B - X_A) V_p (X_B - X_A)^T}, with \eqn{V_p} the model's
+#' Bayesian covariance matrix (`model$Vp`). This is what
+#' `itsadug::get_difference()` and `itsadug::plot_diff()` compute, with
+#' `rm.ranef = TRUE`. The settings are those of [predict_gamm()]: random
+#' effects are left out, and with `duration_by_tone = TRUE` each tone is at
+#' its own median token duration, so a difference includes the effect of
+#' their typical durations. The differences are therefore those of the
+#' curves [predict_gamm()] draws.
+#'
+#' The interval is pointwise. Each time point is tested on its own, so over
+#' many time points and pairs, some stretches will exclude 0 by chance.
+#'
+#' @param gamm_obj An object of class `"shinytone_gamm"` from [fit_gamm()].
+#' @param pairs The pairs of tones, each as `c(A, B)` for B minus A: a list
+#'   of such vectors, one such vector, or a two-column matrix or data frame
+#'   with A in the first column. `NULL` (default) gives every pair, with A
+#'   before B in the fit's tone level order.
+#' @param against One tone, or `NULL` (default). With a tone, each other
+#'   tone minus that tone. Give `pairs` or `against`, not both.
+#' @param n Number of time points across the time axis. Default `200`.
+#'
+#' @return A data frame with columns `pair` (a factor that names the pair
+#'   as B, a minus sign (U+2212) and A, with its levels in the order of
+#'   the pairs), `tone_a`, `tone_b`, `time`,
+#'   `diff` (B minus A, on the scale of the f0 column), `se`, `lower` and
+#'   `upper` (`diff` minus and plus 1.96 `se`) and `excludes_zero` (`TRUE`
+#'   where the interval excludes 0). It carries the fit's `time_axis` and
+#'   `n_segments` as attributes, and with `duration_by_tone = TRUE` also
+#'   `duration_at`, the duration each tone is at.
+#'
+#' @seealso [fit_gamm()], [predict_gamm()], [predict_gamm_duration()].
+#'
+#' @examples
+#' \dontrun{
+#' fit <- fit_gamm(dat, f0 = "f0_st", time = "time", token = "token",
+#'                 tone = "tone", speaker = "speaker", item = "item",
+#'                 smooth_type = "difference", random_smooth = "ref_diff")
+#' d <- gamm_tone_differences(fit)                 # every pair
+#' d <- gamm_tone_differences(fit, against = "T1") # each tone minus T1
+#' library(ggplot2)
+#' ggplot(d, aes(time, diff)) +
+#'   geom_ribbon(aes(ymin = lower, ymax = upper), alpha = 0.25) +
+#'   geom_line() +
+#'   geom_hline(yintercept = 0, linetype = "dashed") +
+#'   facet_wrap(~ pair)
+#' }
+#' @export
+gamm_tone_differences <- function(gamm_obj, pairs = NULL, against = NULL, n = 200) {
+  if (!inherits(gamm_obj, "shinytone_gamm")) {
+    stop("`gamm_obj` must be a shinytone_gamm object from fit_gamm().",
+         call. = FALSE)
+  }
+  if (!is.null(pairs) && !is.null(against)) {
+    stop("Give `pairs` or `against`, not both.", call. = FALSE)
+  }
+  model       <- gamm_obj$model
+  dat         <- gamm_fit_rows(gamm_obj)
+  tone_levels <- levels(droplevels(dat$.tone))
+  if (length(tone_levels) < 2) {
+    stop("The model has one tone, so there is no pair to compare.", call. = FALSE)
+  }
+  tone_list <- paste(tone_levels, collapse = ", ")
+
+  if (!is.null(against)) {
+    against <- as.character(against)
+    if (length(against) != 1 || !against %in% tone_levels) {
+      stop("`against` must be one of the model's tones: ", tone_list, ".", call. = FALSE)
+    }
+    pairs <- lapply(setdiff(tone_levels, against), function(b) c(against, b))
+  } else if (is.null(pairs)) {
+    pairs <- utils::combn(tone_levels, 2, simplify = FALSE)
+  } else {
+    if (is.data.frame(pairs) || is.matrix(pairs)) {
+      pm <- as.matrix(pairs)
+      if (ncol(pm) != 2) stop("`pairs` as a table needs two columns.", call. = FALSE)
+      pairs <- lapply(seq_len(nrow(pm)), function(i) as.character(pm[i, ]))
+    } else if (is.atomic(pairs)) {
+      pairs <- list(pairs)
+    }
+    pairs <- lapply(pairs, as.character)
+    ok <- vapply(pairs, function(p) length(p) == 2 && all(p %in% tone_levels) &&
+                   p[1] != p[2], logical(1))
+    if (!length(pairs) || !all(ok)) {
+      stop("Each pair must be two different tones of the model, c(A, B) for ",
+           "B minus A. The tones are ", tone_list, ".", call. = FALSE)
+    }
+  }
+
+  # The curves of predict_gamm(): the same grid, durations and terms left out
+  time_seq <- gamm_time_grid(gamm_obj, n)
+  dur_at   <- gamm_curve_durations(gamm_obj, dat)
+  exclude  <- gamm_exclude_terms(gamm_obj)
+  used     <- unique(unlist(pairs))
+  X <- lapply(stats::setNames(used, used), function(tone_i) {
+    nd <- gamm_newdata(gamm_obj, tone_i, time_seq,
+                       duration = if (!is.null(dur_at)) dur_at[[tone_i]], dat = dat)
+    stats::predict(model, newdata = nd, type = "lpmatrix", exclude = exclude)
+  })
+  beta <- stats::coef(model)
+  Vp   <- model$Vp
+
+  rows <- lapply(pairs, function(p) {
+    D  <- X[[p[2]]] - X[[p[1]]]
+    # Only the columns where the two curves differ add to the variance
+    nz <- which(colSums(D != 0) > 0)
+    se <- if (length(nz)) {
+      Dn <- D[, nz, drop = FALSE]
+      sqrt(pmax(rowSums((Dn %*% Vp[nz, nz, drop = FALSE]) * Dn), 0))
+    } else rep(0, nrow(D))
+    data.frame(pair   = paste(p[2], "\u2212", p[1]),
+               tone_a = p[1],
+               tone_b = p[2],
+               time   = time_seq,
+               diff   = as.numeric(D %*% beta),
+               se     = as.numeric(se),
+               stringsAsFactors = FALSE)
+  })
+  out <- do.call(rbind, rows)
+  out$pair  <- factor(out$pair, levels = unique(out$pair))
+  out$lower <- out$diff - 1.96 * out$se
+  out$upper <- out$diff + 1.96 * out$se
+  out$excludes_zero <- out$lower > 0 | out$upper < 0
+  rownames(out) <- NULL
+  out <- gamm_axis_attrs(out, gamm_obj)
+  if (isTRUE(gamm_obj$duration_by_tone)) attr(out, "duration_at") <- dur_at
   out
 }
 
@@ -686,7 +1123,9 @@ backmap_gamm_terms <- function(x, col_names) {
   ok <- !is.na(x)
   if (!length(map) || !any(ok)) return(x)
   pat <- paste0("(?<=^|[:(, ])\\.(", paste(names(map), collapse = "|"), ")")
-  y <- x[ok]
+  # bam(discrete = TRUE) can name a ti() term with its duration margin
+  # first. It is written with time first, as in the model formula.
+  y <- gsub("ti(.duration,.time_norm)", "ti(.time_norm,.duration)", x[ok], fixed = TRUE)
   m <- gregexpr(pat, y, perl = TRUE)
   regmatches(y, m) <- lapply(regmatches(y, m), function(hit)
     unname(map[substring(hit, 2L)]))
@@ -816,8 +1255,9 @@ diagnose_gamm <- function(gamm_obj) {
       pval  <- suppressWarnings(as.numeric(kc[, "p-value"]))
       # A term is a spline smooth (where the k-index diagnostic is meaningful)
       # when it is a smooth of the time axis or duration and NOT a grouped
-      # factor smooth "s(x,group)" random effect (those carry a comma).
-      is_spline <- !grepl(",", orig, fixed = TRUE) &
+      # factor smooth "s(x,group)" random effect (those carry a comma). A
+      # ti(time, duration) interaction carries a comma too, but is a spline.
+      is_spline <- (!grepl(",", orig, fixed = TRUE) | startsWith(orig, "ti(")) &
                    grepl("\\.time_norm|\\.duration", orig)
       k_flag <- ifelse(
         !is_spline, "na",

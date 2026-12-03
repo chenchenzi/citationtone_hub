@@ -17,7 +17,9 @@ A data frame with columns \code{time}, \code{f0_predicted}, \code{se},
 \code{tone}, carrying the fit's \code{time_axis} (\code{"unit"} or \code{"sequential"}),
 \code{n_segments} and \code{time_coverage} (where each tone's fitted rows start
 and end on the time axis; \code{NULL} for a fit made by an earlier version)
-as attributes of the same names.
+as attributes of the same names. A fit with \code{duration_by_tone = TRUE}
+also gives \code{duration_at}: the duration each tone is drawn at, a
+numeric vector named by tone.
 }
 \description{
 Generates per-tone population-average smooth curves from a fitted
@@ -45,10 +47,17 @@ grouping factors) to the first level of their respective factors;
 these reference values are placeholders that don't affect the
 prediction once the corresponding terms are excluded.
 \item Identify the random-effect terms that need to be excluded so the
-prediction reflects only the population-average fixed smooths.
+prediction reflects only the population-average fixed smooths. A
+by-speaker smooth by tone has one term per tone, and each is excluded.
 \item Call \code{\link[stats:predict]{stats::predict()}} on the mgcv model with \verb{exclude = <random terms>} and \code{se.fit = TRUE} to also return standard
 errors.
 }
+
+With a duration column, the curves of a fit without \code{duration_by_tone}
+are drawn at the mean duration, with \code{s(duration)} left out too. A fit
+with \code{duration_by_tone = TRUE} draws each tone at its own median token
+duration (the fit's \code{duration_median}) and keeps the duration terms, so
+each curve shows that tone's contour at a typical duration for it.
 
 Predictions are on the scale of the f0 column used to fit the model
 (typically semitones if you passed \code{f0 = "f0_st"} from
@@ -67,4 +76,6 @@ tone production studies: Methodology and recommendations.
 \seealso{
 \code{\link[=fit_gamm]{fit_gamm()}} for the model fit. \code{\link[=contour_to_chao]{contour_to_chao()}} for
 converting the predicted contours to Chao numerals.
+\code{\link[=gamm_tone_differences]{gamm_tone_differences()}} for the differences between the curves, and
+\code{\link[=predict_gamm_duration]{predict_gamm_duration()}} for each tone at several durations.
 }

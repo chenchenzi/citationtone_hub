@@ -20,7 +20,8 @@ fit_gamm(
   random_intercept_item = TRUE,
   random_smooth = c("none", "speaker", "speaker_tone", "speaker_by_tone", "ref_diff"),
   use_ar1 = FALSE,
-  time_normalised = c("auto", "no", "yes", "sequential")
+  time_normalised = c("auto", "no", "yes", "sequential"),
+  duration_by_tone = FALSE
 )
 }
 \arguments{
@@ -32,8 +33,8 @@ names in their traditional order, then the other labels in natural
 order (\code{T2} before \code{T10}, \code{35} before \code{214}, whether the codes are
 numbers or text). The first level is the reference.}
 
-\item{duration}{Optional column name with a per-sample duration
-covariate. Use \code{NULL} to omit the duration smooth.}
+\item{duration}{Optional column name with a duration covariate,
+normally one value per token. Use \code{NULL} to omit the duration smooth.}
 
 \item{k}{Basis dimension for the time smooth. Default \code{10}.}
 
@@ -61,6 +62,12 @@ token), \code{"yes"} (declare the column already normalised to \verb{[0, 1]}),
 or \code{"sequential"} (declare a sequential landmark axis running from 0
 to the number of segments, whatever its name). See
 \code{\link[=resolve_time_norm]{resolve_time_norm()}}.}
+
+\item{duration_by_tone}{Logical. If \code{TRUE}, duration can change each
+tone's contour. The model then adds duration smooths by tone and
+\code{ti(time, duration)} interactions by tone (see Duration in Details).
+Needs a \code{duration} column. Default \code{FALSE}, which gives \code{s(duration)}
+alone.}
 }
 \value{
 An S3 object of class \code{"shinytone_gamm"}, a list with:
@@ -88,6 +95,11 @@ the rows the model fits, as a data frame with \code{tone}, \code{t_first} and
 column used as it is, such as \code{time_prop} with no f0 at an end point, a
 tone can stop short of 0 or 1, and \code{\link[=predict_gamm]{predict_gamm()}} then extrapolates
 its curve to the ends.
+\item \code{duration_by_tone}: \code{TRUE} when the model has the duration terms by
+tone (\code{FALSE} without a duration column).
+\item \code{duration_median}: with a duration column, the median token duration
+of each tone (one value per token, over the rows the model fits), as a
+numeric vector named by tone, in tone level order; else \code{NULL}.
 }
 }
 \description{
@@ -182,6 +194,30 @@ random smooths, matched to \code{smooth_type = "difference"}.
 }
 
 Refer to Sóskuthy (2021) for guidance on choosing between these.
+}
+
+\subsection{Duration}{
+
+With a \code{duration} column, the model adds \code{s(duration)}. Duration then
+moves every tone's curve up or down by the same amount, and
+\code{\link[=predict_gamm]{predict_gamm()}} leaves that term out. With \code{duration_by_tone = TRUE},
+duration can also change each tone's contour. The duration terms are
+then
+\itemize{
+\item for \code{smooth_type = "difference"}, \code{s(duration)},
+\code{s(duration, by = tone.ord)}, \code{ti(time, duration)} and
+\code{ti(time, duration, by = tone.ord)};
+\item for \code{smooth_type = "separate"}, \code{s(duration, by = tone)} and
+\code{ti(time, duration, by = tone)}.
+}
+
+Each \code{ti()} term has \code{k = c(k, 5)} and \code{bs = c(bs, "cr")}. That is the
+time smooth's own basis and \code{k} for time, and a cubic regression spline
+with 5 basis functions for duration. \code{\link[=predict_gamm]{predict_gamm()}} then draws each tone at
+its own median token duration, with the duration terms kept. Give one
+duration per token, such as \code{token_f0_dur} from \code{\link[=contour_duration]{contour_duration()}}. A
+column that varies within a token counts as its mean over the token's
+rows.
 }
 }
 \examples{

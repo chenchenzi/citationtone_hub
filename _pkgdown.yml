@@ -144,6 +144,8 @@ reference:
       - predict_gca
       - fit_gamm
       - predict_gamm
+      - predict_gamm_duration
+      - gamm_tone_differences
       - diagnose_gamm
 
   - title: Chao tone numerals

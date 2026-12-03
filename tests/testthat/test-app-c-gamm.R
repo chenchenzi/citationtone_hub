@@ -4,14 +4,16 @@
 # has rows without f0, and the R code starts with the Start-page steps.
 
 # The module, bound to the reactives the server passes it, with global.R's
-# helpers and shiny's exports in reach. updateSelectInput() and
-# showNotification() record what they are given.
+# helpers and shiny's exports in reach (and ggplot2's, with `plots`, to draw
+# the plots). updateSelectInput() and showNotification() record what they
+# are given.
 gamm_c_server <- function(data, start_cols = NULL, data_version = NULL, start_settings = NULL,
-                          normalised = NULL) {
+                          normalised = NULL, plots = FALSE) {
   app <- system.file("app", package = "shinytone")
   skip_if(!nzchar(app), "app not found")
   sh <- new.env(parent = globalenv())
-  for (nm in getNamespaceExports("shiny")) assign(nm, getExportedValue("shiny", nm), envir = sh)
+  for (p in c(if (plots) "ggplot2", "shiny"))
+    for (nm in getNamespaceExports(p)) assign(nm, getExportedValue(p, nm), envir = sh)
   helpers <- new.env(parent = sh)
   defs <- Filter(function(e) is.call(e) && identical(e[[1]], as.name("<-")),
                  as.list(parse(file.path(app, "global.R"), keep.source = FALSE, encoding = "UTF-8")))
@@ -511,5 +513,552 @@ test_that("GAMM: the Tone menu says the column is used as a factor", {
     expect_identical(names(opts)[opts == "item"], "item {character \u2192 factor}")
     expect_identical(names(opts)[opts == "time"], "time {numeric \u2192 factor}")
     expect_identical(gamm_c_selected(gamm_c_html(ui), "gamm_tone_var"), "tone")
+  })
+})
+
+test_that("GAMM: a column named char is the item; ti() terms read time first", {
+  d <- gamm_c_data()
+  names(d)[names(d) == "item"] <- "char"
+  srv <- gamm_c_server(d)
+  shiny::testServer(srv$server, {
+    expect_identical(gamm_c_selected(gamm_c_html(output$ui_gamm), "gamm_item_var"), "char")
+    # bam(discrete = TRUE) can put the duration margin first in a ti() label
+    cn <- list(time = "time", tone = "tone", duration = "dur")
+    expect_identical(
+      gamm_user_names(c("ti(.duration,.time_norm)", "ti(.duration,.time_norm):.tone_ordT2",
+                        "ti(.time_norm,.duration):.toneT1"), cn),
+      c("ti(time,dur)", "ti(time,dur):tone.ordT2", "ti(time,dur):toneT1"))
+  })
+})
+
+# gamm_c_data() with one duration per token, `dur`, in seconds
+gamm_c_dur_data <- function() {
+  d <- gamm_c_data()
+  set.seed(21)
+  toks <- unique(d$token)
+  dur  <- stats::setNames(round(stats::runif(length(toks), 0.08, 0.2), 4), toks)
+  d$dur <- unname(dur[d$token])
+  d
+}
+
+# Run the "Show R code" text on its own, as a fresh script would, without
+# its diagnostics block (plots, itsadug), and return its environment.
+gamm_c_run <- function(code) {
+  code <- sub("(?s)# --- Model diagnostics ---.*?(# Predict population-level)", "\\1", code,
+              perl = TRUE)
+  env <- new.env(parent = globalenv())
+  grDevices::pdf(NULL)
+  on.exit(grDevices::dev.off(), add = TRUE)
+  utils::capture.output(invisible(
+    suppressWarnings(suppressMessages(eval(parse(text = code, encoding = "UTF-8"), env)))))
+  env
+}
+
+test_that("GAMM: the Duration x tone box shows only with a duration column", {
+  srv <- gamm_c_server(gamm_c_dur_data())
+  shiny::testServer(srv$server, {
+    html <- gamm_c_html(output$ui_gamm)
+    expect_match(html, 'data-display-if="input.gamm_dur_var != &#39;none&#39;"', fixed = TRUE)
+    expect_match(html, 'id="gamm_dur_by_tone"', fixed = TRUE)
+    expect_match(html, "Duration \u00d7 tone: duration can change each tone's contour",
+                 fixed = TRUE)
+    expect_match(gsub("[[:space:]]+", " ", html),
+                 paste("Adds s(duration, by = tone) and ti(time, duration, by = tone).",
+                       "Each tone's curve is drawn at its own median duration."),
+                 fixed = TRUE)
+    # The box comes right after the Duration menu, and is not ticked
+    expect_lt(regexpr('id="gamm_dur_var"', html, fixed = TRUE)[1],
+              regexpr('id="gamm_dur_by_tone"', html, fixed = TRUE)[1])
+    expect_lt(regexpr('id="gamm_dur_by_tone"', html, fixed = TRUE)[1],
+              regexpr('id="gamm_smooth_type"', html, fixed = TRUE)[1])
+    expect_no_match(html, 'id="gamm_dur_by_tone" checked', fixed = TRUE)
+  })
+})
+
+test_that("GAMM: Duration x tone reaches the fit, the tables, the caption and the R code", {
+  skip_if_not_installed("mgcv")
+  d   <- gamm_c_dur_data()
+  csv <- tempfile("gamm_dur_", fileext = ".csv")
+  utils::write.csv(d, csv, row.names = FALSE)
+  on.exit(unlink(csv), add = TRUE)
+  tok <- d[!duplicated(d$token), ]
+  med <- vapply(split(tok$dur, tok$tone), stats::median, numeric(1))
+
+  for (st in c("difference", "separate")) {
+    srv <- gamm_c_server(d)
+    shiny::testServer(srv$server, {
+      inp <- utils::modifyList(gamm_c_fit_inputs, list(
+        gamm_dur_var = "dur", gamm_dur_by_tone = TRUE, gamm_smooth_type = st,
+        gamm_ar1 = TRUE))
+      do.call(session$setInputs, inp)
+      suppressWarnings(session$setInputs(gamm_button = 1))
+      fit <- gamm_fit_obj()
+      expect_true(fit$duration_by_tone, info = st)
+      expect_equal(fit$duration_median, med, info = st)
+      by <- if (st == "difference") "tone.ord" else "tone"
+      ti_by <- sprintf('ti(time, dur, by = %s, k = c(5, 5), bs = c("tp", "cr"))', by)
+      expect_match(gamm_formula_str(), ti_by, fixed = TRUE, info = st)
+      # The summary shows the formula; the smooth table names the terms
+      sm <- gamm_summary_data()$s_table$Smooth
+      expect_true(all(paste0(c("s(dur):", "ti(time,dur):"), by, "T2") %in% sm), info = st)
+      expect_false(any(grepl(".duration", sm, fixed = TRUE)), info = st)
+      expect_match(gamm_c_html(output$gamm_summary), ti_by, fixed = TRUE, info = st)
+
+      # The curves: each tone at its own median duration, named in the caption
+      curves <- gamm_plot_data()
+      expect_equal(attr(curves, "duration_at"), med, info = st)
+      cap <- gamm_c_html(output$gamm_dur_caption)
+      expect_match(cap, sprintf("Each tone is drawn at its own median duration (dur). T1: %s, T2: %s.",
+                                gamm_sig3(med[["T1"]]), gamm_sig3(med[["T2"]])),
+                   fixed = TRUE, info = st)
+
+      # The R code fits the same model and draws the same curves
+      session$setInputs(dataset_name = sub("[.]csv$", "", csv), gamm_show_code = 1)
+      code <- gamm_c_code(output$gamm_r_code)
+      expect_match(code, sub("time,", "time_norm,", ti_by, fixed = TRUE), fixed = TRUE, info = st)
+      expect_match(code, "tok_dur  <- tapply(dat$dur, dat$token, mean)", fixed = TRUE)
+      expect_match(code, "dur_at   <- tapply(tok_dur, factor(tok_tone, levels = tone_levels), median)",
+                   fixed = TRUE)
+      expect_match(code, sprintf("newdat$dur <- as.numeric(dur_at[as.character(newdat$%s)])", by),
+                   fixed = TRUE)
+      # The duration terms stay in the curves
+      expect_no_match(code, '"s(dur)"', fixed = TRUE)
+      expect_no_match(code, "mean(dat$dur", fixed = TRUE)
+      run <- gamm_c_run(code)
+      expect_equal(run$rho, fit$rho, tolerance = 1e-6, info = st)
+      expect_equal(as.numeric(run$dur_at), as.numeric(med), info = st)
+      j <- match(paste(curves$tone, round(curves$time, 10)),
+                 paste(run$newdat[[by]], round(run$newdat$time_norm, 10)))
+      expect_false(anyNA(j), info = st)
+      expect_equal(run$newdat$fit[j], curves$f0_predicted, tolerance = 1e-6, info = st)
+    })
+  }
+})
+
+test_that("GAMM: without Duration x tone, or without a duration column, nothing changes", {
+  skip_if_not_installed("mgcv")
+  d <- gamm_c_dur_data()
+  srv <- gamm_c_server(d)
+  shiny::testServer(srv$server, {
+    # A duration column, the box not ticked: s(dur) alone, at the mean
+    do.call(session$setInputs, utils::modifyList(gamm_c_fit_inputs, list(gamm_dur_var = "dur")))
+    suppressWarnings(session$setInputs(gamm_button = 1))
+    expect_false(gamm_fit_obj()$duration_by_tone)
+    expect_match(gamm_formula_str(), ' + s(dur) + s(speaker, bs = "re")', fixed = TRUE)
+    expect_null(attr(gamm_plot_data(), "duration_at"))
+    expect_null(output$gamm_dur_caption)
+    session$setInputs(gamm_show_code = 1)
+    code <- gamm_c_code(output$gamm_r_code)
+    expect_match(code, 'exclude = c("s(speaker)", "s(item)", "s(dur)")', fixed = TRUE)
+    expect_match(code, "newdat$dur <- mean(dat$dur, na.rm = TRUE)", fixed = TRUE)
+    expect_no_match(code, "ti(", fixed = TRUE)
+
+    # The box ticked, then the Duration menu back on None: no duration at all
+    session$setInputs(gamm_dur_by_tone = TRUE, gamm_dur_var = "none")
+    suppressWarnings(session$setInputs(gamm_button = 2))
+    expect_false(gamm_fit_obj()$duration_by_tone)
+    expect_null(gamm_fit_obj()$col_names$duration)
+    expect_null(output$gamm_dur_caption)
+    code <- gamm_c_code(output$gamm_r_code)
+    expect_no_match(code, "dat$dur", fixed = TRUE)
+    expect_no_match(code, "s(dur", fixed = TRUE)
+  })
+})
+
+test_that("GAMM: the size warning names the duration x tone terms", {
+  d <- gamm_c_dur_data()
+  big <- d[rep(seq_len(nrow(d)), 20), ]   # 5280 rows
+  srv <- gamm_c_server(big)
+  shiny::testServer(srv$server, {
+    session$setInputs(gamm_dataset = "uploaded", gamm_rs_type = "none", gamm_ar1 = FALSE,
+                      gamm_dur_var = "dur", gamm_dur_by_tone = TRUE)
+    expect_match(gamm_c_html(output$gamm_warning),
+                 "Large dataset (5,280 rows) with duration \u00d7 tone terms. Fitting may take several minutes.",
+                 fixed = TRUE)
+    session$setInputs(gamm_rs_type = "ref_diff", gamm_ar1 = TRUE)
+    expect_match(gamm_c_html(output$gamm_warning),
+                 paste("with complex random effects, AR1 correction and duration \u00d7 tone terms.",
+                       "Fitting may take several minutes."), fixed = TRUE)
+    # Without a duration column the box does nothing
+    session$setInputs(gamm_dur_var = "none")
+    expect_match(gamm_c_html(output$gamm_warning),
+                 "with complex random effects and AR1 correction. Fitting", fixed = TRUE)
+    # AR1 alone is named as AR1 alone
+    session$setInputs(gamm_rs_type = "none")
+    expect_match(gamm_c_html(output$gamm_warning),
+                 "Large dataset (5,280 rows) with AR1 correction. Fitting", fixed = TRUE)
+  })
+})
+
+# gamm_c_data() with a third tone, T3: T1's tokens 40 Hz higher
+gamm_c_data3 <- function() {
+  d  <- gamm_c_data()
+  t3 <- d[d$tone == "T1", ]
+  t3$tone  <- "T3"
+  t3$token <- sub("_T1_", "_T3_", t3$token, fixed = TRUE)
+  t3$utt   <- paste0(t3$utt, "c")
+  for (v in c("f0", "f0_corrected", "f0_smooth")) t3[[v]] <- t3[[v]] + 40
+  rbind(d, t3)
+}
+
+# The pairwise differences of the R code's run (`diffs`, pairs as "B - A")
+# matched to the tab's: same pairs, times and values
+gamm_c_expect_diffs <- function(run, app, info = NULL) {
+  expect_identical(levels(run$diffs$pair), gsub("\u2212", "-", levels(app$pair), fixed = TRUE),
+                   info = info)
+  expect_identical(nrow(run$diffs), nrow(app), info = info)
+  expect_equal(run$diffs$time_norm, app$time, tolerance = 1e-10, info = info)
+  expect_equal(run$diffs$diff, app$diff, tolerance = 1e-6, info = info)
+  expect_equal(run$diffs$se, app$se, tolerance = 1e-6, info = info)
+}
+
+test_that("GAMM: pairwise tone differences follow any fit, with a menu, a caption and a download", {
+  skip_if_not_installed("mgcv")
+  skip_if_not_installed("ggplot2")
+  d   <- gamm_c_data3()
+  csv <- tempfile("gamm_pairs_", fileext = ".csv")
+  utils::write.csv(d, csv, row.names = FALSE)
+  on.exit(unlink(csv), add = TRUE)
+  srv <- gamm_c_server(d, plots = TRUE)
+  shiny::testServer(srv$server, {
+    do.call(session$setInputs, gamm_c_fit_inputs)
+    # Nothing before a fit
+    expect_null(output$gamm_pairs_ui)
+    expect_null(output$gamm_dur_effect_ui)
+    suppressWarnings(session$setInputs(gamm_button = 1))
+    fit <- gamm_fit_obj()
+
+    html <- gamm_c_html(output$gamm_pairs_ui)
+    expect_match(html, "<h4[^>]*>Pairwise tone differences</h4>")
+    expect_identical(gamm_c_selected(html, "gamm_pair_mode"), "__all__")
+    for (tn in c("T1", "T2", "T3"))
+      expect_match(html, sprintf('<option value="%s">Each tone against %s</option>', tn, tn),
+                   fixed = TRUE)
+    expect_match(html, 'id="gamm_pairs_plot"', fixed = TRUE)
+    expect_match(html, 'id="gamm_pairs_download"', fixed = TRUE)
+    expect_match(html, "Download pairwise plot", fixed = TRUE)
+    # No duration x tone: no duration-effect plot
+    expect_null(output$gamm_dur_effect_ui)
+
+    # Every pair, later tone minus earlier tone, as the package computes it
+    pd <- gamm_pairs_data()
+    expect_identical(levels(pd$pair), paste(c("T2", "T3", "T3"), "\u2212", c("T1", "T1", "T2")))
+    expect_equal(pd, gamm_tone_differences(fit, n = 200))
+    expect_match(gamm_c_html(output$gamm_pairs_caption), paste(
+      "Later tone minus earlier tone, in the order of the Tone menu.",
+      "Shaded: pointwise 95% confidence interval. Red: where it excludes 0.",
+      "With many pairs, some stretches will be red by chance.</p>"), fixed = TRUE)
+
+    # The plot: one panel per pair, a red line where the interval excludes 0.
+    # One row of panels: the y title takes two lines.
+    p <- gamm_pairs_plot(pd, fit)
+    expect_identical(p$labels$y, paste0("Difference in predicted\n",
+                                        srv$helpers$f0_axis_label("f0_corrected")))
+    expect_identical(p$facet$params$ncol, 3L)
+    b   <- ggplot2::ggplot_build(p)
+    red <- which(vapply(p$layers, function(l) identical(l$aes_params$colour, "#c0392b"), logical(1)))
+    geom <- unname(vapply(p$layers[red], function(l) class(l$geom)[1], ""))
+    expect_identical(geom, c("GeomLine", "GeomPoint"))
+    expect_identical(!is.na(b$data[[red[1]]]$y) | !is.na(b$data[[red[2]]]$y), pd$excludes_zero)
+    # T3 lies 40 Hz above T1: red all along
+    expect_true(all(pd$excludes_zero[pd$tone_b == "T3" & pd$tone_a == "T1"]))
+    # The 0-1 axis is labelled 0, 0.5 and 1
+    expect_identical(b$layout$panel_params[[1]]$x$get_labels(), c("0", "0.5", "1"))
+    img <- output$gamm_pairs_plot
+    expect_identical(c(img$width, img$height), c(800, 300))
+
+    # A stretch of one time point is a red dot, not a line
+    lone <- pd
+    lone$excludes_zero <- FALSE
+    lone$excludes_zero[c(50, 120, 121, 260)] <- TRUE
+    bl <- ggplot2::ggplot_build(gamm_pairs_plot(lone, fit))
+    expect_identical(which(!is.na(bl$data[[red[1]]]$y)), c(120L, 121L))
+    expect_identical(which(!is.na(bl$data[[red[2]]]$y)), c(50L, 260L))
+
+    # Each tone against T2: two pairs, a narrower plot, its own first sentence
+    session$setInputs(gamm_pair_mode = "T2")
+    pd2 <- gamm_pairs_data()
+    expect_identical(levels(pd2$pair), c("T1 \u2212 T2", "T3 \u2212 T2"))
+    expect_equal(pd2, gamm_tone_differences(fit, against = "T2", n = 200))
+    expect_match(gamm_c_html(output$gamm_pairs_caption), "Each tone minus T2. Shaded:", fixed = TRUE)
+    img <- output$gamm_pairs_plot
+    expect_identical(c(img$width, img$height), c(640, 300))
+    expect_identical(gamm_pairs_layout(15), list(ncol = 5L, nrow = 3, width = 800, height = 680))
+    expect_identical(gamm_pairs_layout(1)$width, 640)
+    # Two rows or more: the y title on one line
+    pd6 <- rbind(pd, pd)
+    pd6$pair <- paste(pd6$pair, rep(c("a", "b"), each = nrow(pd)))
+    pd6$pair <- factor(pd6$pair, levels = unique(pd6$pair))
+    p6 <- gamm_pairs_plot(pd6, fit)
+    expect_identical(gamm_pairs_layout(6)$nrow, 2)
+    expect_identical(p6$labels$y, paste("Difference in predicted",
+                                        srv$helpers$f0_axis_label("f0_corrected")))
+
+    # The download is the plot as a PNG
+    session$setInputs(gamm_filename = "toy")
+    png_path <- output$gamm_pairs_download
+    expect_true(file.exists(png_path))
+    expect_identical(readBin(png_path, "raw", 8),
+                     as.raw(c(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)))
+
+    # A new fit keeps the menu's choice
+    suppressWarnings(session$setInputs(gamm_button = 2))
+    expect_identical(gamm_c_selected(gamm_c_html(output$gamm_pairs_ui), "gamm_pair_mode"), "T2")
+
+    # The R code computes every pair the same way, with mgcv alone
+    session$setInputs(gamm_pair_mode = "__all__", dataset_name = sub("[.]csv$", "", csv),
+                      gamm_show_code = 1)
+    code <- gamm_c_code(output$gamm_r_code)
+    expect_match(code, "# --- Pairwise tone differences ---", fixed = TRUE)
+    expect_match(code, "itsadug::plot_diff()", fixed = TRUE)
+    expect_match(code, paste0('Xp    <- predict(model, newdata = newdat, type = "lpmatrix", ',
+                              'exclude = c("s(speaker)", "s(item)"))'), fixed = TRUE)
+    expect_match(code, "a <- newdat$tone == p[1]", fixed = TRUE)
+    expect_match(code, "pairs <- combn(tone_levels, 2, simplify = FALSE)\n", fixed = TRUE)
+    expect_no_match(code, "How duration changes each tone", fixed = TRUE)
+    # A stretch of one time point gets a red dot
+    expect_match(code, "geom_point(data = diffs[lone, ]", fixed = TRUE)
+    gamm_c_expect_diffs(gamm_c_run(code), gamm_pairs_data())
+
+    # Each tone against T2 in the menu: the R code computes those pairs
+    session$setInputs(gamm_pair_mode = "T2")
+    code <- gamm_c_code(output$gamm_r_code)
+    expect_match(code, paste0('against <- "T2"\n',
+                              'pairs <- lapply(setdiff(tone_levels, against), function(b) c(against, b))'),
+                 fixed = TRUE)
+    expect_match(code, "# pairs <- combn(tone_levels, 2, simplify = FALSE)", fixed = TRUE)
+    expect_match(code, "# Each tone minus T2. The differences", fixed = TRUE)
+    gamm_c_expect_diffs(gamm_c_run(code), gamm_pairs_data())
+  })
+})
+
+test_that("GAMM: Duration x tone adds the duration plot; the R code draws it and the differences", {
+  skip_if_not_installed("mgcv")
+  skip_if_not_installed("ggplot2")
+  d   <- gamm_c_dur_data()
+  csv <- tempfile("gamm_dureff_", fileext = ".csv")
+  utils::write.csv(d, csv, row.names = FALSE)
+  on.exit(unlink(csv), add = TRUE)
+  tok <- d[!duplicated(d$token), ]
+  srv <- gamm_c_server(d, plots = TRUE)
+  shiny::testServer(srv$server, {
+    # Speaker + Speaker by Tone smooths: the by-tone ones are left out too
+    do.call(session$setInputs, utils::modifyList(gamm_c_fit_inputs, list(
+      gamm_dur_var = "dur", gamm_dur_by_tone = TRUE, gamm_smooth_type = "difference",
+      gamm_rs_type = "ref_diff", gamm_ri_speaker = FALSE)))
+    suppressWarnings(session$setInputs(gamm_button = 1))
+    fit <- gamm_fit_obj()
+    expect_true(fit$duration_by_tone)
+
+    html <- gamm_c_html(output$gamm_dur_effect_ui)
+    expect_match(html, "<h4[^>]*>How duration changes each tone</h4>")
+    expect_match(html, 'id="gamm_dur_effect_plot"', fixed = TRUE)
+    expect_match(gsub("[[:space:]]+", " ", html), paste(
+      "Each panel shows one tone at the 10th, 50th and 90th percentile of its own token",
+      "durations (dur). The panel title gives them. Shaded: pointwise 95% confidence",
+      "interval. Random effects are left out."), fixed = TRUE)
+    # The duration plot comes first, then the pairwise differences
+    expect_match(gamm_c_html(output$gamm_pairs_caption),
+                 "by chance. Each tone at its own median duration.</p>", fixed = TRUE)
+
+    dc <- gamm_dur_effect_data()
+    expect_equal(dc, predict_gamm_duration(fit, n = 200))
+    q <- vapply(split(tok$dur, tok$tone), stats::quantile, numeric(3), probs = c(0.1, 0.5, 0.9))
+    expect_equal(dc$duration[dc$time == 0], as.numeric(q))
+    # One panel per tone, titled with its three durations; light to dark blue
+    p <- gamm_dur_effect_plot(dc, fit)
+    b <- ggplot2::ggplot_build(p)
+    expect_identical(levels(b$plot$data$panel),
+                     sprintf("%s (%s)", c("T1", "T2"),
+                             apply(q, 2, function(x) paste(gamm_sig3(x), collapse = " / "))))
+    expect_identical(p$facet$params$ncol, 3)
+    sc <- b$plot$scales$get_scales("colour")
+    expect_identical(unname(sc$map(c("short", "median", "long"))), gamm_dur_pal)
+    expect_identical(sc$name, "Duration (10th / 50th / 90th percentile of the tone)")
+    img <- output$gamm_dur_effect_plot
+    expect_identical(c(img$width, img$height), c(800, 370))
+    # The 0-1 axis reads 0, 0.5 and 1, with a gap between the panels
+    expect_identical(b$layout$panel_params[[1]]$x$get_labels(), c("0", "0.5", "1"))
+    expect_s3_class(p$theme$panel.spacing.x, "unit")
+
+    # The saved main plot gives the durations as a caption, a tone and its
+    # duration on one line, and is taller for it
+    txt <- gamm_dur_caption_text(gamm_plot_data(), fit)
+    expect_match(txt, "^Each tone is drawn at its own median duration \\(dur\\)\\. T1: ")
+    cap <- gamm_png_caption(paste(txt, txt), width = 40)$caption
+    expect_false(any(grepl(":$", strsplit(cap, "\n")[[1]])))
+    expect_identical(gsub("\n", " ", cap), paste(txt, txt))
+    session$setInputs(gamm_filename = "toy")
+    png_path <- output$gamm_download
+    hdr <- readBin(png_path, "raw", 24)
+    expect_gt(sum(as.integer(hdr[21:24]) * 256^(3:0)), 1500)
+
+    # The R code: the duration curves and the pairwise differences, with the
+    # by-speaker smooths by tone left out by name
+    session$setInputs(dataset_name = sub("[.]csv$", "", csv), gamm_show_code = 1)
+    code <- gamm_c_code(output$gamm_r_code)
+    expect_match(code, "# --- How duration changes each tone ---", fixed = TRUE)
+    expect_match(code, 're_terms <- smooth_labels[sub(":.*", "", smooth_labels) %in%', fixed = TRUE)
+    expect_match(code, 'c("s(time_norm,speaker)", "s(item)")]', fixed = TRUE)
+    expect_match(code, "exclude = re_terms", fixed = TRUE)
+    expect_match(code, paste0("# Run the lines that make re_terms (above) on this model first.\n",
+                              "# predict(model, newdata = newdat, exclude = re_terms"), fixed = TRUE)
+    expect_match(code, "a <- newdat$tone.ord == p[1]", fixed = TRUE)
+    run <- gamm_c_run(code)
+    expect_true(all(c("s(time_norm,speaker)", "s(time_norm,speaker):tone.ordT2", "s(item)") %in%
+                      run$re_terms))
+    curves <- gamm_plot_data()
+    j <- match(paste(curves$tone, round(curves$time, 10)),
+               paste(run$newdat$tone.ord, round(run$newdat$time_norm, 10)))
+    expect_equal(run$newdat$fit[j], curves$f0_predicted, tolerance = 1e-6)
+    k <- match(paste(dc$tone, dc$duration_label, round(dc$time, 10)),
+               paste(run$dur_curves$tone.ord, run$dur_curves$duration_label,
+                     round(run$dur_curves$time_norm, 10)))
+    expect_false(anyNA(k))
+    expect_equal(run$dur_curves$dur[k], dc$duration, tolerance = 1e-10)
+    expect_equal(run$dur_curves$fit[k], dc$f0_predicted, tolerance = 1e-6)
+    expect_equal(run$dur_curves$se[k], dc$se, tolerance = 1e-6)
+    gamm_c_expect_diffs(run, gamm_pairs_data())
+  })
+})
+
+test_that("GAMM: a duration column without Duration x tone has no duration plot", {
+  skip_if_not_installed("mgcv")
+  srv <- gamm_c_server(gamm_c_dur_data())
+  shiny::testServer(srv$server, {
+    do.call(session$setInputs, utils::modifyList(gamm_c_fit_inputs, list(gamm_dur_var = "dur")))
+    suppressWarnings(session$setInputs(gamm_button = 1))
+    expect_null(output$gamm_dur_effect_ui)
+    expect_null(gamm_dur_effect_data())
+    expect_match(gamm_c_html(output$gamm_pairs_ui), "Pairwise tone differences", fixed = TRUE)
+    expect_no_match(gamm_c_html(output$gamm_pairs_caption), "median duration", fixed = TRUE)
+    # A new file clears the sections with the fit
+    session$setInputs(uploadfile = list(name = "x.csv"))
+    expect_null(output$gamm_pairs_ui)
+  })
+})
+
+test_that("GAMM: the guide says what the plots under the curves show", {
+  srv <- gamm_c_server(gamm_c_data())
+  shiny::testServer(srv$server, {
+    html <- gsub("[[:space:]]+", " ", gamm_c_html(output$gamm_guide))
+    expect_match(html, "<strong[^>]*>Under the curves:</strong>")
+    expect_match(html, paste0("<strong>How duration changes each tone:</strong> with ",
+                              "<strong>Duration \u00d7 tone</strong> , each tone at the 10th"),
+                 fixed = TRUE)
+    expect_match(html, paste("<strong>Pairwise tone differences:</strong> one tone's curve",
+                             "minus another's, with a pointwise 95% confidence interval."),
+                 fixed = TRUE)
+  })
+})
+
+test_that("GAMM: the R code reproduces Duration x tone with AR1 and by-speaker smooths, uneven durations", {
+  skip_if_not_installed("mgcv")
+  skip_if_not_installed("ggplot2")
+  # Three tones; a duration per token that varies a little within it, and no
+  # duration on some rows (they drop out of the fit, here and in the code)
+  d <- gamm_c_data3()
+  set.seed(31)
+  toks <- unique(d$token)
+  dur  <- stats::setNames(round(stats::runif(length(toks), 0.08, 0.2), 4), toks)
+  # Rounded, so the CSV the code reads holds the very numbers the app fits:
+  # bam(discrete = TRUE) bins the covariates, and a last-digit change can
+  # move the fit a little.
+  d$dur <- round(unname(dur[d$token]) + stats::rnorm(nrow(d), sd = 0.004), 4)
+  d$dur[sample(nrow(d), 30)] <- NA
+  csv <- tempfile("gamm_dur_ar1_", fileext = ".csv")
+  utils::write.csv(d, csv, row.names = FALSE)
+  on.exit(unlink(csv), add = TRUE)
+  ok  <- !is.na(d$dur)
+  tok_dur  <- tapply(d$dur[ok], d$token[ok], mean)
+  tok_tone <- tapply(d$tone[ok], d$token[ok], function(x) x[1])
+  med <- tapply(tok_dur, tok_tone, stats::median)
+
+  for (cfg in list(list(st = "difference", rs = "ref_diff", ar1 = TRUE),
+                   list(st = "separate", rs = "speaker", ar1 = FALSE))) {
+    info <- paste(cfg$st, cfg$rs)
+    srv  <- gamm_c_server(d, plots = TRUE)
+    shiny::testServer(srv$server, {
+      do.call(session$setInputs, utils::modifyList(gamm_c_fit_inputs, list(
+        gamm_dur_var = "dur", gamm_dur_by_tone = TRUE, gamm_smooth_type = cfg$st,
+        gamm_rs_type = cfg$rs, gamm_ri_speaker = FALSE, gamm_ar1 = cfg$ar1)))
+      suppressWarnings(session$setInputs(gamm_button = 1))
+      fit <- gamm_fit_obj()
+      expect_identical(nrow(fit$model$model), sum(ok), info = info)
+      expect_equal(fit$duration_median, c(med), tolerance = 1e-12, info = info)
+      curves <- gamm_plot_data()
+      dc     <- gamm_dur_effect_data()
+      pairs  <- gamm_pairs_data()
+
+      session$setInputs(dataset_name = sub("[.]csv$", "", csv), gamm_show_code = 1)
+      run <- gamm_c_run(gamm_c_code(output$gamm_r_code))
+      by  <- if (cfg$st == "difference") "tone.ord" else "tone"
+      expect_identical(nrow(run$dat), sum(ok), info = info)
+      if (cfg$ar1) expect_equal(run$rho, fit$rho, tolerance = 1e-8, info = info)
+      expect_equal(as.numeric(run$dur_at), as.numeric(med), tolerance = 1e-12, info = info)
+      j <- match(paste(curves$tone, round(curves$time, 10)),
+                 paste(run$newdat[[by]], round(run$newdat$time_norm, 10)))
+      expect_false(anyNA(j), info = info)
+      expect_equal(run$newdat$fit[j], curves$f0_predicted, tolerance = 1e-6, info = info)
+      expect_equal(run$newdat$se[j], curves$se, tolerance = 1e-6, info = info)
+      k <- match(paste(dc$tone, dc$duration_label, round(dc$time, 10)),
+                 paste(run$dur_curves[[by]], run$dur_curves$duration_label,
+                       round(run$dur_curves$time_norm, 10)))
+      expect_false(anyNA(k), info = info)
+      expect_equal(run$dur_curves$dur[k], dc$duration, tolerance = 1e-12, info = info)
+      expect_equal(run$dur_curves$fit[k], dc$f0_predicted, tolerance = 1e-6, info = info)
+      gamm_c_expect_diffs(run, pairs, info = info)
+      # The same stretches are red
+      expect_identical(run$diffs$lower > 0 | run$diffs$upper < 0, pairs$excludes_zero, info = info)
+    })
+  }
+})
+
+test_that("GAMM: Duration x tone on a sequential landmark axis draws both plots, and the R code matches", {
+  skip_if_not_installed("mgcv")
+  skip_if_not_installed("ggplot2")
+  # Two syllables in sequence: each token's 11 frames run over 0 to 2
+  d <- gamm_c_data3()
+  d$syl_tseq <- stats::ave(d$time, d$token, FUN = function(t) 2 * (t - min(t)) / (max(t) - min(t)))
+  set.seed(41)
+  toks <- unique(d$token)
+  d$dur <- unname(stats::setNames(round(stats::runif(length(toks), 0.08, 0.2), 4), toks)[d$token])
+  csv <- tempfile("gamm_seq_", fileext = ".csv")
+  utils::write.csv(d, csv, row.names = FALSE)
+  on.exit(unlink(csv), add = TRUE)
+  srv <- gamm_c_server(d, plots = TRUE)
+  shiny::testServer(srv$server, {
+    do.call(session$setInputs, utils::modifyList(gamm_c_fit_inputs, list(
+      gamm_time_var = "syl_tseq", gamm_dur_var = "dur", gamm_dur_by_tone = TRUE,
+      gamm_smooth_type = "difference")))
+    suppressMessages(suppressWarnings(session$setInputs(gamm_button = 1)))
+    fit <- gamm_fit_obj()
+    expect_identical(fit$time_axis, "sequential")
+    dc <- gamm_dur_effect_data()
+    pd <- gamm_pairs_data()
+    expect_equal(range(dc$time), c(0, 2))
+    expect_equal(range(pd$time), c(0, 2))
+    # Both plots keep the axis on 0 to 2 with a dashed line at the boundary
+    for (p in list(gamm_dur_effect_plot(dc, fit), gamm_pairs_plot(pd, fit))) {
+      b <- ggplot2::ggplot_build(p)
+      expect_equal(b$layout$panel_scales_x[[1]]$limits, c(0, 2))
+      vl <- which(vapply(p$layers, function(l) inherits(l$geom, "GeomVline"), logical(1)))
+      expect_length(vl, 1)
+      expect_equal(b$data[[vl]]$xintercept[1], 1)
+      expect_match(p$labels$x, "(syl_tseq)", fixed = TRUE)
+    }
+    # The R code predicts over the same span and gets the same differences.
+    # Its three plots each have the boundary line.
+    session$setInputs(dataset_name = sub("[.]csv$", "", csv), gamm_show_code = 1)
+    code <- gamm_c_code(output$gamm_r_code)
+    expect_length(gregexpr("geom_vline(xintercept = seq_len(ceiling(max(dat$time_norm",
+                           code, fixed = TRUE)[[1]], 3)
+    run <- suppressMessages(gamm_c_run(code))
+    curves <- gamm_plot_data()
+    j <- match(paste(curves$tone, round(curves$time, 10)),
+               paste(run$newdat$tone.ord, round(run$newdat$time_norm, 10)))
+    expect_false(anyNA(j))
+    expect_equal(run$newdat$fit[j], curves$f0_predicted, tolerance = 1e-6)
+    gamm_c_expect_diffs(run, pd)
   })
 })

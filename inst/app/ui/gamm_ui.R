@@ -192,7 +192,13 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
           tags$li(tags$strong("Speaker:"), " Grouping variable for by-speaker random effects."),
           tags$li(tags$strong("Item:"), " The word or syllable type (e.g. different segmental compositions). Grouping variable for by-item random effects."),
           tags$li(tags$strong("Tone category:"), " Fixed effect factor. Used to model f0 contour differences across tone categories."),
-          tags$li(tags$strong("Duration* (optional):"), " Syllable or token duration. Included as a smooth covariate if selected.")
+          tags$li(tags$strong("Duration* (optional):"), " Syllable or token duration, one value per token (e.g. ",
+            tags$code(style = code_style, "token_f0_dur"), " from the Start page). Included as a smooth covariate ",
+            tags$code(style = code_style, "s(duration)"), " if selected, which moves all tones up or down together. Tick ",
+            tags$strong("Duration \u00d7 tone"), " to let duration change each tone's contour. It adds ",
+            tags$code(style = code_style, "s(duration, by = tone)"), " and ",
+            tags$code(style = code_style, "ti(time, duration, by = tone)"),
+            ", and each tone's curve is drawn at its own median duration.")
         ),
         tags$strong("How GAMMs work:"),
         tags$p(style = "margin-bottom: 8px;",
@@ -235,13 +241,22 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
               " It is robust to the occasional dropped frame, but treat rho with more caution for contours with long voiceless gaps (e.g. a medial voiceless consonant). Use the ",
               tags$strong("Run model diagnostics"), " ACF panel to check the correction worked."))
         ),
+        tags$strong(style = "display: block; margin-top: 8px;", "Under the curves:"),
+        tags$ul(style = "margin-bottom: 0; padding-left: 18px;",
+          tags$li(tags$strong("How duration changes each tone:"),
+            " with ", tags$strong("Duration \u00d7 tone"), ", each tone at the 10th, 50th and 90th",
+            " percentile of its own token durations, one panel per tone."),
+          tags$li(tags$strong("Pairwise tone differences:"),
+            " one tone's curve minus another's, with a pointwise 95% confidence interval.",
+            " Where the interval excludes 0 (red), the two tones differ. Each time point is",
+            " tested on its own, so with many pairs some short red stretches come by chance.")),
         tags$p(style = "margin-bottom: 0; margin-top: 8px;",
           tags$strong("Beyond the built-in options:"),
           " The controls above cover the smooth and random-smooth structures",
           " most often used for tone contours, but mgcv supports many more,",
-          " e.g. tensor-product interactions with a covariate such as duration, ",
+          " e.g. one tensor product of time and duration, ",
           tags$code(style = code_style, "te(time_norm, duration)"),
-          ", or smooths that vary by a further factor such as prosodic",
+          ", in place of the Duration \u00d7 tone terms, or smooths that vary by a further factor such as prosodic",
           " position. Click ", tags$strong("Show R code"), " to get a runnable",
           " script that reproduces the current fit, then edit its model formula",
           " to fit any structure mgcv accepts."
@@ -481,6 +496,15 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
                     selected = guess_var(vars, var_patterns$item, 6)),
         selectInput("gamm_dur_var", "Select Duration variable (optional):",
                     choices = dur_choices, selected = "none"),
+        # Only with a duration column. The fit reads the box only then too,
+        # so a box ticked before "None" was picked again does nothing.
+        conditionalPanel("input.gamm_dur_var != 'none'",
+          checkboxInput("gamm_dur_by_tone",
+                        "Duration \u00d7 tone: duration can change each tone's contour",
+                        value = FALSE),
+          tags$p(style = "font-size: 0.8rem; color: #888; margin: -6px 0 8px;",
+            "Adds s(duration, by = tone) and ti(time, duration, by = tone).",
+            "Each tone's curve is drawn at its own median duration.")),
         tags$hr(),
         tags$strong("Smooth type:"),
         radioButtons("gamm_smooth_type", NULL,
@@ -548,6 +572,8 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     n_rows <- nrow(data)
     rs_type <- input$gamm_rs_type
     use_ar1 <- input$gamm_ar1
+    dur_var <- input$gamm_dur_var
+    dur_by_tone <- !is.null(dur_var) && dur_var != "none" && isTRUE(input$gamm_dur_by_tone)
 
     # Estimate complexity
     is_complex_rs <- !is.null(rs_type) && rs_type %in% c("speaker_tone", "speaker_by_tone", "ref_diff")
@@ -558,12 +584,20 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     if (is_very_large) {
       msg <- paste0(
         "Very large dataset (", format(n_rows, big.mark = ","), " rows). ",
-        "Fitting may take a long time. Consider using the R code in your local environment."
+        "Fitting may take a long time",
+        if (dur_by_tone) ", and the duration \u00d7 tone terms make it slower" else "",
+        ". Consider using the R code in your local environment."
       )
-    } else if (is_large && (is_complex_rs || isTRUE(use_ar1))) {
+    } else if (is_large && (is_complex_rs || isTRUE(use_ar1) || dur_by_tone)) {
+      # The parts of the model that make it slow, as "a, b and c"
+      parts <- c(if (is_complex_rs) "complex random effects",
+                 if (isTRUE(use_ar1)) "AR1 correction",
+                 if (dur_by_tone) "duration \u00d7 tone terms")
+      parts <- if (length(parts) > 1)
+                 paste(paste(parts[-length(parts)], collapse = ", "), "and", parts[length(parts)])
+               else parts
       msg <- paste0(
-        "Large dataset (", format(n_rows, big.mark = ","), " rows) with complex random effects",
-        if (isTRUE(use_ar1)) " and AR1 correction" else "",
+        "Large dataset (", format(n_rows, big.mark = ","), " rows) with ", parts,
         ". Fitting may take several minutes."
       )
     } else if (is_large) {
@@ -618,7 +652,9 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     ok <- !is.na(x)
     if (!length(map) || !any(ok)) return(x)
     pat <- paste0("(?<=^|[:(, ])\\.(", paste(names(map), collapse = "|"), ")")
-    y <- x[ok]
+    # bam(discrete = TRUE) can name a ti() term with its duration margin
+    # first. It is written with time first, as in the Model formula.
+    y <- gsub("ti(.duration,.time_norm)", "ti(.time_norm,.duration)", x[ok], fixed = TRUE)
     m <- gregexpr(pat, y, perl = TRUE)
     regmatches(y, m) <- lapply(regmatches(y, m), function(hit)
       unname(map[substring(hit, 2L)]))
@@ -673,7 +709,8 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         random_intercept_speaker = isTRUE(input$gamm_ri_speaker),
         random_intercept_item    = isTRUE(input$gamm_ri_item),
         random_smooth            = rs_for_pkg,
-        use_ar1                  = isTRUE(input$gamm_ar1)
+        use_ar1                  = isTRUE(input$gamm_ar1),
+        duration_by_tone         = use_dur && isTRUE(input$gamm_dur_by_tone)
       ),
       error = function(e) {
         showNotification(paste("Model fitting error:", e$message),
@@ -1189,6 +1226,17 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     )
   })
 
+  # The x axis title of the GAMM plots: on a sequential landmark axis it
+  # names the tier and the column.
+  gamm_x_label <- function(time_var, seq_axis) {
+    if (!seq_axis) return("Normalised time")
+    tier <- sub("_(tseq|tbound)$", "", time_var)
+    sprintf("Normalised time, %s by %s (%s)", tier, tier, time_var)
+  }
+
+  # Short, median and long duration: one blue from light to dark
+  gamm_dur_pal <- c("#84b9f3", "#2370cd", "#0e3d7e")
+
   # --- Model plot ---
   # Shared by the panel and the PNG download. Column names come from the fit,
   # so the labels match the plotted model even if the pickers changed since.
@@ -1229,8 +1277,7 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
                   alpha = 0.2, colour = NA) +
       geom_line(linewidth = 1.2) +
       labs(
-        x = if (seq_axis) sprintf("Normalised time, %s by %s (%s)", tier, tier, time_var)
-            else "Normalised time",
+        x = gamm_x_label(time_var, seq_axis),
         # Same axis title as the other tabs: f₀ with its scale, not the raw
         # column name (f0_axis_label() in global.R).
         y = paste0("Predicted ", f0_axis_label(f0_var)),
@@ -1253,6 +1300,241 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     gamm_prediction_plot(gamm_plot_data(), gamm_fit_obj())
   }, width = 800, height = 500)
 
+  # Three significant digits, trailing zeros kept (0.250, 12.0, 231)
+  gamm_sig3 <- function(x)
+    sub("[.]$", "", formatC(signif(x, 3), digits = 3, format = "fg", flag = "#"))
+
+  # With duration x tone: the duration each tone's curve is drawn at
+  # (predict_gamm()'s duration_at), in the column's own units. NULL without.
+  gamm_dur_caption_text <- function(pdat, fit) {
+    at <- attr(pdat, "duration_at")
+    if (is.null(pdat) || !length(at) || is.null(fit)) return(NULL)
+    sprintf("Each tone is drawn at its own median duration (%s). %s.",
+            fit$col_names$duration,
+            paste0(names(at), ": ", gamm_sig3(at), collapse = ", "))
+  }
+
+  # Under the plot, the line above
+  output$gamm_dur_caption <- renderUI({
+    txt <- gamm_dur_caption_text(gamm_plot_data(), gamm_fit_obj())
+    if (is.null(txt)) return(NULL)
+    tags$p(style = "font-size: 0.82rem; color: #777; margin: 4px 0 12px; max-width: 800px;", txt)
+  })
+
+  # A saved plot has no line under it, so the PNG gets that line as a
+  # caption, wrapped to the plot's width. A tone and its duration ("2: 0.280")
+  # stay on one line.
+  gamm_png_caption <- function(txt, width = 90) {
+    if (is.null(txt)) return(NULL)
+    lines <- gsub("\001", " ", strwrap(gsub(": ", ":\001", txt), width), fixed = TRUE)
+    labs(caption = paste(lines, collapse = "\n"))
+  }
+
+  # The x axis of a small-panel plot. On a sequential landmark axis: a
+  # dashed line at each boundary (1, 2, ...), and the axis kept on 0 to n.
+  # On a 0-1 axis: ticks at 0, 0.5 and 1, labelled "0" and "1", not "0.00"
+  # and "1.00". With a wider gap between the panels, the last label of one
+  # panel does not run into the first of the next.
+  gamm_seq_layers <- function(pdat) {
+    gap <- list(theme(panel.spacing.x = grid::unit(1.2, "lines")))
+    if (!identical(attr(pdat, "time_axis"), "sequential"))
+      return(c(list(scale_x_continuous(breaks = c(0, 0.5, 1), labels = c("0", "0.5", "1"))), gap))
+    n_seg <- as.integer(attr(pdat, "n_segments"))
+    c(if (n_seg > 1) list(geom_vline(xintercept = seq_len(n_seg - 1), linetype = "dashed",
+                                     colour = "grey70", linewidth = 0.4)),
+      list(scale_x_continuous(limits = c(0, n_seg), breaks = seq(0, n_seg))), gap)
+  }
+
+  # --- How duration changes each tone (duration x tone fits only) ---
+  # Each tone at the 10th, 50th and 90th percentile of its token durations
+  # (predict_gamm_duration(), R/gamm.R), one panel per tone.
+  gamm_dur_effect_data <- reactive({
+    fit <- gamm_fit_obj()
+    if (is.null(fit) || !isTRUE(fit$duration_by_tone)) return(NULL)
+    tryCatch(predict_gamm_duration(fit, n = 200), error = function(e) {
+      showNotification(paste("The duration curves could not be predicted:", conditionMessage(e)),
+                       type = "error", duration = 10)
+      NULL
+    })
+  })
+
+  # Three panels a row, about 230 px each, plus the axes and the legend
+  gamm_dur_effect_height <- function(d) 230 * ceiling(length(unique(d$tone)) / 3) + 140
+
+  gamm_dur_effect_plot <- function(d, fit) {
+    cn <- fit$col_names
+    seq_axis <- identical(attr(d, "time_axis"), "sequential")
+    # The panel title gives the tone's three durations, in the column's units
+    tones <- unique(as.character(d$tone))
+    u     <- d[!duplicated(d[c("tone", "duration_label")]), ]
+    strip <- vapply(tones, function(tn)
+      sprintf("%s (%s)", tn, paste(gamm_sig3(u$duration[u$tone == tn]), collapse = " / ")), "")
+    d$panel <- factor(strip[match(d$tone, tones)], levels = strip)
+    p <- ggplot(d, aes(x = time, y = f0_predicted, colour = duration_label, fill = duration_label)) +
+      gamm_seq_layers(d) +
+      geom_ribbon(aes(ymin = f0_predicted - 1.96 * se, ymax = f0_predicted + 1.96 * se),
+                  alpha = 0.12, colour = NA) +
+      geom_line(linewidth = 1) +
+      facet_wrap(~ panel, ncol = 3) +
+      scale_colour_manual(values = stats::setNames(gamm_dur_pal, levels(d$duration_label)),
+                          aesthetics = c("colour", "fill"),
+                          name = "Duration (10th / 50th / 90th percentile of the tone)") +
+      labs(x = gamm_x_label(cn$time, seq_axis),
+           y = paste0("Predicted ", f0_axis_label(cn$f0)))
+    q <- p + theme(legend.position = "bottom")
+    q + cjk_family_theme(q)
+  }
+
+  output$gamm_dur_effect_ui <- renderUI({
+    d <- gamm_dur_effect_data()
+    if (is.null(d)) return(NULL)
+    dur_var <- gamm_fit_obj()$col_names$duration
+    tagList(
+      tags$h4(style = "margin-top: 18px;", "How duration changes each tone"),
+      tags$div(class = "plot-spinner-wrap",
+        plotOutput("gamm_dur_effect_plot", height = paste0(gamm_dur_effect_height(d), "px"),
+                   width = "800px"),
+        tags$div(class = "plot-spinner")
+      ),
+      tags$p(style = "font-size: 0.82rem; color: #777; margin: 4px 0 12px; max-width: 800px;",
+        sprintf(paste("Each panel shows one tone at the 10th, 50th and 90th percentile of its",
+                      "own token durations (%s). The panel title gives them. Shaded: pointwise",
+                      "95%% confidence interval. Random effects are left out."), dur_var))
+    )
+  })
+
+  output$gamm_dur_effect_plot <- renderPlot({
+    d <- gamm_dur_effect_data()
+    req(d)
+    gamm_dur_effect_plot(d, gamm_fit_obj())
+  }, width = 800, height = function() {
+    d <- gamm_dur_effect_data()
+    if (is.null(d)) 400 else gamm_dur_effect_height(d)
+  })
+
+  # --- Pairwise tone differences (any fit) ---
+  # Later tone minus earlier tone, or each tone against one tone, with a
+  # pointwise 95% confidence interval (gamm_tone_differences(), R/gamm.R).
+  # The tones are those of the curves, in their order.
+  gamm_pair_tones <- reactive({
+    pdat <- gamm_plot_data()
+    if (is.null(pdat) || is.null(gamm_fit_obj())) return(NULL)
+    unique(as.character(pdat$tone))
+  })
+
+  gamm_pairs_data <- reactive({
+    tones <- gamm_pair_tones()
+    if (length(tones) < 2) return(NULL)
+    mode    <- input$gamm_pair_mode
+    against <- if (!is.null(mode) && mode %in% tones) mode
+    tryCatch(gamm_tone_differences(gamm_fit_obj(), against = against, n = 200),
+             error = function(e) {
+               showNotification(paste("The tone differences could not be computed:",
+                                      conditionMessage(e)), type = "error", duration = 10)
+               NULL
+             })
+  })
+
+  # Up to 5 panels a row, about 190 px tall each, plus the axes. Fewer
+  # panels than 3 get a narrower plot, so they are not stretched. It is
+  # still 640 px wide, so a long axis title fits.
+  gamm_pairs_layout <- function(n_pairs) {
+    ncol <- max(1L, min(5L, as.integer(n_pairs)))
+    nrow <- ceiling(n_pairs / ncol)
+    list(ncol = ncol, nrow = nrow, width = min(800, max(640, 200 + 200 * ncol)),
+         height = 190 * nrow + 110)
+  }
+
+  gamm_pairs_plot <- function(d, fit) {
+    cn  <- fit$col_names
+    lay <- gamm_pairs_layout(nlevels(d$pair))
+    seq_axis <- identical(attr(d, "time_axis"), "sequential")
+    # The difference again where the interval excludes 0, NA elsewhere, so
+    # each such stretch is its own red line. A stretch of one time point has
+    # no line, so it gets a red dot.
+    lone   <- d$excludes_zero &
+      !ave(d$excludes_zero, d$pair, FUN = function(x) c(FALSE, x[-length(x)])) &
+      !ave(d$excludes_zero, d$pair, FUN = function(x) c(x[-1], FALSE))
+    d$red  <- ifelse(d$excludes_zero & !lone, d$diff, NA_real_)
+    d$lone <- ifelse(lone, d$diff, NA_real_)
+    p <- ggplot(d, aes(x = time, y = diff)) +
+      gamm_seq_layers(d) +
+      geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40", linewidth = 0.5) +
+      geom_ribbon(aes(ymin = lower, ymax = upper), fill = "grey55", alpha = 0.3, colour = NA) +
+      geom_line(colour = "grey15", linewidth = 0.8) +
+      geom_line(aes(y = red), colour = "#c0392b", linewidth = 1.8, na.rm = TRUE) +
+      geom_point(aes(y = lone), colour = "#c0392b", size = 2.2, na.rm = TRUE) +
+      facet_wrap(~ pair, ncol = lay$ncol) +
+      # One row of panels is short, so the y title takes two lines there
+      labs(x = gamm_x_label(cn$time, seq_axis),
+           y = paste0("Difference in predicted", if (lay$nrow == 1) "\n" else " ",
+                      f0_axis_label(cn$f0)))
+    p + cjk_family_theme(p)
+  }
+
+  output$gamm_pairs_ui <- renderUI({
+    tones <- gamm_pair_tones()
+    if (length(tones) < 2) return(NULL)
+    choices <- c("All pairs" = "__all__",
+                 stats::setNames(tones, paste("Each tone against", tones)))
+    sel <- isolate(input$gamm_pair_mode)
+    if (is.null(sel) || !sel %in% choices) sel <- "__all__"
+    tagList(
+      tags$h4(style = "margin-top: 18px;", "Pairwise tone differences"),
+      selectInput("gamm_pair_mode", "Compare:", choices = choices, selected = sel,
+                  width = "320px"),
+      tags$div(class = "plot-spinner-wrap",
+        plotOutput("gamm_pairs_plot", height = "auto", width = "800px"),
+        tags$div(class = "plot-spinner")
+      ),
+      uiOutput("gamm_pairs_caption"),
+      downloadButton("gamm_pairs_download", "Download pairwise plot")
+    )
+  })
+
+  output$gamm_pairs_caption <- renderUI({
+    d <- gamm_pairs_data()
+    if (is.null(d)) return(NULL)
+    mode  <- input$gamm_pair_mode
+    first <- if (!is.null(mode) && mode %in% gamm_pair_tones())
+               sprintf("Each tone minus %s.", mode)
+             else "Later tone minus earlier tone, in the order of the Tone menu."
+    tags$p(style = "font-size: 0.82rem; color: #777; margin: 4px 0 8px; max-width: 800px;",
+      paste(c(first,
+              "Shaded: pointwise 95% confidence interval. Red: where it excludes 0.",
+              "With many pairs, some stretches will be red by chance.",
+              if (!is.null(attr(d, "duration_at"))) "Each tone at its own median duration."),
+            collapse = " "))
+  })
+
+  output$gamm_pairs_plot <- renderPlot({
+    d <- gamm_pairs_data()
+    req(d)
+    gamm_pairs_plot(d, gamm_fit_obj())
+  }, width = function() {
+    d <- gamm_pairs_data()
+    if (is.null(d)) 800 else gamm_pairs_layout(nlevels(d$pair))$width
+  }, height = function() {
+    d <- gamm_pairs_data()
+    if (is.null(d)) 300 else gamm_pairs_layout(nlevels(d$pair))$height
+  })
+
+  output$gamm_pairs_download <- downloadHandler(
+    filename = function() paste0(input$gamm_filename, "_pairwise.png"),
+    content = function(file) {
+      d <- gamm_pairs_data()
+      req(d)
+      lay <- gamm_pairs_layout(nlevels(d$pair))
+      dur <- if (!is.null(attr(d, "duration_at"))) "Each tone at its own median duration."
+      cap <- gamm_png_caption(dur)
+      ggsave(file, plot = gamm_pairs_plot(d, gamm_fit_obj()) + cap,
+             width = lay$width / 100, height = (lay$height + if (!is.null(cap)) 25 else 0) / 100,
+             dpi = 300)
+      showNotification(paste("Plot saved as", paste0(input$gamm_filename, "_pairwise.png")),
+                       type = "message", duration = 4)
+    }
+  )
+
   # --- Download handler (plot image) ---
   output$gamm_download <- downloadHandler(
     filename = function() {
@@ -1260,9 +1542,11 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     },
     content = function(file) {
       req(gamm_plot_data())
-      p <- gamm_prediction_plot(gamm_plot_data(), gamm_fit_obj())
-
-      ggsave(file, plot = p, width = 8, height = 5, dpi = 300)
+      p   <- gamm_prediction_plot(gamm_plot_data(), gamm_fit_obj())
+      cap <- gamm_png_caption(gamm_dur_caption_text(gamm_plot_data(), gamm_fit_obj()))
+      # Each line of the caption makes the image a little taller
+      extra <- if (is.null(cap)) 0 else 0.25 * length(strsplit(cap$caption, "\n")[[1]])
+      ggsave(file, plot = p + cap, width = 8, height = 5 + extra, dpi = 300)
       showNotification(paste("Plot saved as", paste0(input$gamm_filename, ".png")),
                        type = "message", duration = 4)
     }
@@ -1308,6 +1592,7 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     smooth_type <- input$gamm_smooth_type
     dur_var     <- input$gamm_dur_var
     use_dur     <- !is.null(dur_var) && dur_var != "none"
+    dur_by_tone <- use_dur && isTRUE(input$gamm_dur_by_tone)
 
     # Build formula string for display
     if (smooth_type == "separate") {
@@ -1319,7 +1604,23 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       formula_display <- paste0(f0_var, ' ~ ', tone_var, '.ord + ', ref_smooth, ' + ', diff_smooth)
     }
     if (use_dur) {
-      formula_display <- paste0(formula_display, ' + s(', dur_var, ')')
+      # The duration terms as fit_gamm() builds them (gamm_duration_terms()
+      # in R/gamm.R, which the app cannot call). With duration x tone: the
+      # duration smooths by tone and ti(time, duration) by tone, plus the
+      # reference terms for difference smooths. A ti() term has the time
+      # smooth's basis and k for time, and a cubic regression spline with
+      # k = 5 for duration.
+      dur_terms <- if (!dur_by_tone) {
+        paste0('s(', dur_var, ')')
+      } else {
+        tone_by <- if (smooth_type == "separate") tone_var else paste0(tone_var, '.ord')
+        ti_args <- paste0('k = c(', k_val, ', 5), bs = c("', bs_type, '", "cr")')
+        c(if (smooth_type != "separate") paste0('s(', dur_var, ')'),
+          paste0('s(', dur_var, ', by = ', tone_by, ')'),
+          if (smooth_type != "separate") paste0('ti(time_norm, ', dur_var, ', ', ti_args, ')'),
+          paste0('ti(time_norm, ', dur_var, ', by = ', tone_by, ', ', ti_args, ')'))
+      }
+      formula_display <- paste0(formula_display, ' + ', paste(dur_terms, collapse = ' + '))
     }
     random_parts <- c()
     tone_code_var <- if (smooth_type == "separate") tone_var else paste0(tone_var, ".ord")
@@ -1362,11 +1663,29 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       exclude_parts <- c(exclude_parts, paste0('"s(', speaker_var, ')"'))
     }
     if (ri_item) exclude_parts <- c(exclude_parts, paste0('"s(', item_var, ')"'))
-    if (use_dur) exclude_parts <- c(exclude_parts, paste0('"s(', dur_var, ')"'))
+    # The curves leave out s(duration), drawn at the mean duration. With
+    # duration x tone they keep the duration terms, each tone at its own
+    # median duration.
+    if (use_dur && !dur_by_tone) exclude_parts <- c(exclude_parts, paste0('"s(', dur_var, ')"'))
     exclude_str <- if (length(exclude_parts) > 0) {
       paste0('c(', paste(exclude_parts, collapse = ', '), ')')
     } else {
       'NULL'
+    }
+    # A by-speaker smooth by tone has one term per tone in the model, and
+    # predict() leaves a term out only by its full name, so the code finds
+    # those names once the model is fitted (as gamm_exclude_terms() in
+    # R/gamm.R does).
+    re_code <- ""
+    if (rs_type %in% c("speaker_by_tone", "ref_diff")) {
+      re_code <- paste0(
+        '# Random effects to leave out of the curves. A by-speaker smooth by tone\n',
+        '# has one term per tone, and predict() leaves a term out only by its\n',
+        '# full name, so find each one.\n',
+        'smooth_labels <- sapply(model$smooth, function(s) s$label)\n',
+        're_terms <- smooth_labels[sub(":.*", "", smooth_labels) %in%\n',
+        '                            ', exclude_str, ']\n')
+      exclude_str <- 're_terms'
     }
 
     # Use the actual uploaded filename if known so the snippet visually
@@ -1558,6 +1877,8 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
 
     # Prediction code — use appropriate tone variable
     tone_var_pred <- if (smooth_type == "separate") tone_var else paste0(tone_var, ".ord")
+    # The x axis title of the plots, as in the app
+    x_lab <- gamm_x_label(time_var, seq_axis)
 
     code_text <- paste0(code_text,
       '# View results\n',
@@ -1622,12 +1943,24 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         tone_var, '))\n')
     }
 
-    if (use_dur) {
+    if (dur_by_tone) {
+      # As predict_gamm() does it, one duration per token (the mean over its
+      # rows), then each tone's median over its tokens
+      code_text <- paste0(code_text,
+        '\n# Each tone at its own median duration, as the app draws it. One value\n',
+        '# per token (the mean over its rows), then the median over the tone\'s tokens.\n',
+        'tok_dur  <- tapply(dat$', dur_var, ', dat$', token_var, ', mean)\n',
+        'tok_tone <- tapply(as.character(dat$', tone_var, '), dat$', token_var, ', function(x) x[1])\n',
+        'dur_at   <- tapply(tok_dur, factor(tok_tone, levels = tone_levels), median)\n',
+        'dur_at\n',
+        'newdat$', dur_var, ' <- as.numeric(dur_at[as.character(newdat$', tone_var_pred, ')])\n')
+    } else if (use_dur) {
       code_text <- paste0(code_text,
         'newdat$', dur_var, ' <- mean(dat$', dur_var, ', na.rm = TRUE)\n')
     }
 
     code_text <- paste0(code_text,
+      if (nzchar(re_code)) '\n', re_code,
       '\npreds <- predict(model, newdata = newdat,\n',
       '                 exclude = ', exclude_str, ',\n',
       '                 se.fit = TRUE)\n',
@@ -1645,17 +1978,113 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       '                  ymax = fit + 1.96 * se),\n',
       '             alpha = 0.2, colour = NA) +\n',
       '  geom_line(linewidth = 1.2) +\n',
-      '  labs(x = "', if (seq_axis) sprintf("Normalised time, %s by %s (%s)",
-                                            sub("_(tseq|tbound)$", "", time_var),
-                                            sub("_(tseq|tbound)$", "", time_var), time_var)
-                    else "Normalised time", '",\n',
+      '  labs(x = "', x_lab, '",\n',
       '       y = "Predicted ', f0_axis_label(f0_var), '",\n',
       '       colour = "', tone_var, '", fill = "', tone_var, '") +\n',
       '  theme_bw(base_size = 14) +\n',
-      '  theme(legend.position = "bottom")\n\n',
+      '  theme(legend.position = "bottom")\n\n')
+
+    # The small-panel plots below get a dashed line at each boundary of a
+    # sequential axis too, as in the app
+    seq_vline <- if (seq_axis) paste0(
+      '  geom_vline(xintercept = seq_len(ceiling(max(dat$time_norm, na.rm = TRUE)) - 1),\n',
+      '             linetype = "dashed", colour = "grey70") +\n') else ''
+
+    # How duration changes each tone: the curves again, each tone at the
+    # 10th, 50th and 90th percentile of its token durations
+    # (predict_gamm_duration() in R/gamm.R). quantile() at 0.5 is the median.
+    if (dur_by_tone) {
+      code_text <- paste0(code_text,
+        '# --- How duration changes each tone ---\n',
+        '# Each tone at the 10th, 50th and 90th percentile of its token durations\n',
+        'probs <- c(short = 0.1, median = 0.5, long = 0.9)\n',
+        'dur_curves <- do.call(rbind, lapply(names(probs), function(lab) {\n',
+        '  q  <- tapply(tok_dur, factor(tok_tone, levels = tone_levels), quantile,\n',
+        '               probs = probs[[lab]], names = FALSE)\n',
+        '  nd <- newdat\n',
+        '  nd$', dur_var, ' <- as.numeric(q[as.character(nd$', tone_var_pred, ')])\n',
+        '  p  <- predict(model, newdata = nd, exclude = ', exclude_str, ', se.fit = TRUE)\n',
+        '  nd$fit <- p$fit\n',
+        '  nd$se  <- p$se.fit\n',
+        '  nd$duration_label <- lab\n',
+        '  nd\n',
+        '}))\n',
+        'dur_curves$duration_label <- factor(dur_curves$duration_label, levels = names(probs))\n\n',
+        'ggplot(dur_curves, aes(x = time_norm, y = fit,\n',
+        '                       colour = duration_label, fill = duration_label)) +\n',
+        seq_vline,
+        '  geom_ribbon(aes(ymin = fit - 1.96 * se, ymax = fit + 1.96 * se),\n',
+        '              alpha = 0.12, colour = NA) +\n',
+        '  geom_line(linewidth = 1) +\n',
+        '  facet_wrap(~ ', tone_var_pred, ', ncol = 3) +\n',
+        '  scale_colour_manual(values = c("', paste(gamm_dur_pal, collapse = '", "'), '"),\n',
+        '                      aesthetics = c("colour", "fill")) +\n',
+        '  labs(x = "', x_lab, '",\n',
+        '       y = "Predicted ', f0_axis_label(f0_var), '",\n',
+        '       colour = "Duration", fill = "Duration") +\n',
+        '  theme_bw(base_size = 14) +\n',
+        '  theme(legend.position = "bottom")\n\n')
+    }
+
+    # Pairwise tone differences from the linear predictor matrix, as
+    # gamm_tone_differences() in R/gamm.R computes them, with mgcv alone.
+    # The pairs follow the Compare menu: all pairs, or each tone against one.
+    pair_mode <- input$gamm_pair_mode
+    against   <- if (!is.null(pair_mode) && pair_mode %in% gamm_pair_tones()) pair_mode
+    pairs_code <- if (is.null(against)) paste0(
+      '# Each later tone minus each earlier tone, in the order of tone_levels. The\n',
+      '# differences of the curves above come from the model\'s linear predictor\n',
+      '# matrix, with a pointwise 95% confidence interval. itsadug::plot_diff() draws\n',
+      '# one pair the same way, with rm.ranef = TRUE.\n',
+      'Xp    <- predict(model, newdata = newdat, type = "lpmatrix", exclude = ', exclude_str, ')\n',
+      'pairs <- combn(tone_levels, 2, simplify = FALSE)\n',
+      '# Or each tone against the first one:\n',
+      '# pairs <- lapply(tone_levels[-1], function(b) c(tone_levels[1], b))\n')
+    else paste0(
+      '# Each tone minus ', against, '. The differences of the curves above come from\n',
+      '# the model\'s linear predictor matrix, with a pointwise 95% confidence\n',
+      '# interval. itsadug::plot_diff() draws one pair the same way, with\n',
+      '# rm.ranef = TRUE.\n',
+      'Xp    <- predict(model, newdata = newdat, type = "lpmatrix", exclude = ', exclude_str, ')\n',
+      'against <- ', encodeString(against, quote = '"'), '\n',
+      'pairs <- lapply(setdiff(tone_levels, against), function(b) c(against, b))\n',
+      '# Or every pair, each later tone minus each earlier one:\n',
+      '# pairs <- combn(tone_levels, 2, simplify = FALSE)\n')
+    code_text <- paste0(code_text,
+      '# --- Pairwise tone differences ---\n',
+      pairs_code,
+      'diffs <- do.call(rbind, lapply(pairs, function(p) {\n',
+      '  a <- newdat$', tone_var_pred, ' == p[1]\n',
+      '  b <- newdat$', tone_var_pred, ' == p[2]\n',
+      '  D <- Xp[b, , drop = FALSE] - Xp[a, , drop = FALSE]\n',
+      '  data.frame(pair = paste(p[2], "-", p[1]), time_norm = newdat$time_norm[a],\n',
+      '             diff = drop(D %*% coef(model)),\n',
+      '             se   = sqrt(rowSums((D %*% model$Vp) * D)))\n',
+      '}))\n',
+      'diffs$pair  <- factor(diffs$pair, levels = unique(diffs$pair))\n',
+      'diffs$lower <- diffs$diff - 1.96 * diffs$se\n',
+      'diffs$upper <- diffs$diff + 1.96 * diffs$se\n',
+      '# The stretches where the interval excludes 0, drawn in red. A stretch of\n',
+      '# one time point has no line, so it gets a red dot.\n',
+      'excl <- diffs$lower > 0 | diffs$upper < 0\n',
+      'lone <- ave(excl, diffs$pair,\n',
+      '            FUN = function(x) x & !c(FALSE, x[-length(x)]) & !c(x[-1], FALSE))\n',
+      'diffs$red <- ifelse(excl & !lone, diffs$diff, NA)\n\n',
+      'ggplot(diffs, aes(x = time_norm, y = diff)) +\n',
+      seq_vline,
+      '  geom_hline(yintercept = 0, linetype = "dashed", colour = "grey40") +\n',
+      '  geom_ribbon(aes(ymin = lower, ymax = upper), fill = "grey55", alpha = 0.3) +\n',
+      '  geom_line() +\n',
+      '  geom_line(aes(y = red), colour = "red", linewidth = 1.5, na.rm = TRUE) +\n',
+      '  geom_point(data = diffs[lone, ], colour = "red", size = 2) +\n',
+      '  facet_wrap(~ pair) +\n',
+      '  labs(x = "', x_lab, '",\n',
+      '       y = "Difference in predicted ', f0_axis_label(f0_var), '") +\n',
+      '  theme_bw(base_size = 14)\n\n',
       '# --- Load a saved model (.rds) ---\n',
       '# model <- readRDS("', input$gamm_filename, '_model.rds")\n',
       '# summary(model)\n',
+      if (nzchar(re_code)) '# Run the lines that make re_terms (above) on this model first.\n',
       '# predict(model, newdata = newdat, exclude = ', exclude_str, ', se.fit = TRUE)'
     )
 
