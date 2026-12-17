@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-16T14:29:43Z",
+ "updated": "2026-12-17T09:57:55Z",
  "github": {
   "repo": "chenchenzi/citationtone_hub",
   "stars": 4,
@@ -13,7 +13,7 @@
  "zenodo": {
   "concept_doi": "10.5281/zenodo.22632508",
   "latest_version": "1.0.0",
-  "views": 34,
+  "views": 35,
   "downloads": 2,
   "history": [
    {
@@ -280,13 +280,18 @@
     "date": "2026-12-16",
     "views": 34,
     "downloads": 2
+   },
+   {
+    "date": "2026-12-17",
+    "views": 35,
+    "downloads": 2
    }
   ]
  },
  "visits": {
   "source": "Google Analytics",
   "since": "2026-03-30",
-  "total": 1069,
+  "total": 1070,
   "daily": [
    {
     "date": "2026-03-30",
@@ -1059,6 +1064,10 @@
    {
     "date": "2026-12-15",
     "sessions": 2
+   },
+   {
+    "date": "2026-12-16",
+    "sessions": 1
    }
   ]
  }
