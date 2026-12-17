@@ -17,6 +17,7 @@ fit_gca(
   random_intercept_item = TRUE,
   random_slope_speaker = TRUE,
   random_slope_item = FALSE,
+  random_slope_speaker_tone = TRUE,
   time_normalised = c("auto", "no", "yes")
 )
 }
@@ -42,6 +43,20 @@ by-speaker or by-item random slopes on the orthogonal-polynomial
 terms (\code{ot1} ... \code{otK}). Default \code{TRUE} for speaker, \code{FALSE} for
 item.}
 
+\item{random_slope_speaker_tone}{Logical; include a random intercept and
+random slopes on \code{ot1} ... \code{otK} for each speaker and tone pairing,
+\code{(1 + ot1 + ... + otK | speaker:tone)}, Mirman's (2014)
+Subject:Condition term. Default \code{TRUE}, because tone is the effect
+being tested and each speaker produces each tone a little differently.
+Without this term, differences in tone shape are tested against how
+much single f0 samples vary, and their p-values look stronger than
+they are. The term needs at least 3 speakers in the rows the model
+fits. With 1 speaker it is the same grouping as tone, and with 2 the
+fit is singular. It also needs more rows than its random effects
+(\code{degree + 1} for each speaker and tone pair), or \code{\link[lme4:lmer]{lme4::lmer()}}
+stops. When either is not met it is left out with a message, and
+\code{speaker_tone_note} says why.}
+
 \item{time_normalised}{One of \code{"auto"} (default: detect an
 already-normalised \verb{[0, 1]} time column and use it as-is), \code{"no"}
 (always rescale to \verb{[0, 1]} within each token), or \code{"yes"} (declare
@@ -54,6 +69,9 @@ An S3 object of class \code{"shinytone_gca"}, a list with:
 \item \code{formula_str}: user-readable formula string (with original column
 names).
 \item \code{poly_coefs}: coefs from \code{\link[stats:poly]{stats::poly()}} needed by \code{\link[=predict_gca]{predict_gca()}}.
+\item \code{ot_scale}: the factor, \eqn{\sqrt{N - 1}}{sqrt(N - 1)}, that the
+\code{\link[stats:poly]{stats::poly()}} terms were multiplied by, also needed by
+\code{\link[=predict_gca]{predict_gca()}}.
 \item \code{degree}: polynomial degree.
 \item \code{col_names}: original column names (for back-mapping in summary
 tables).
@@ -66,12 +84,24 @@ column used as it is, such as \code{time_prop} with no f0 at an end point, a
 tone can stop short of 0 or 1, and \code{\link[=predict_gca]{predict_gca()}} then extrapolates
 its curve to the ends.
 \item \code{convergence_warning}: \code{NULL} or the captured warning message.
+\item \code{singular}: logical; is the fit singular (\code{\link[lme4:isSingular]{lme4::isSingular()}})? Some
+random effect then has a variance of 0, or is linearly dependent on the
+others in its term, as with a correlation of -1 or 1.
+\item \code{speaker_tone}: logical; does the model have the speaker-by-tone term?
+\code{FALSE} when \code{random_slope_speaker_tone = FALSE}, or when the rows the
+model fits have fewer than 3 speakers or too few rows for its random
+effects.
+\item \code{speaker_tone_note}: \code{NULL}, or the sentence saying why the
+speaker-by-tone term was left out (also shown as a message).
+\item \code{counts}: the number of observations, speakers, items, tokens and
+tones in the rows the model fits, as a named integer vector.
 }
 }
 \description{
 Fits a Growth Curve Analysis model to f0 contours: a linear mixed-effects
 regression of f0 on orthogonal polynomial terms of time, interacted with
-tone, with conventional by-speaker and by-item random effects. GCA is a
+tone, with conventional by-speaker, by-speaker-and-tone and by-item
+random effects. GCA is a
 standard analysis framework for time-varying dynamic speech data
 (Mirman 2014; Xu & Zhang 2024) and is the recommended approach when
 you want statistical inference about per-tone shape parameters such as
@@ -101,10 +131,14 @@ other syllables fill 0 to 1.
 \item Keep the rows the model fits: a finite normalised time, f0 (a
 finite value, above 0 in a column in Hz that \code{\link[=hz_f0_columns]{hz_f0_columns()}}
 finds) and a tone, and a speaker and item where the model has a term
-for them. Build orthogonal polynomial terms
+for them. With fewer than 3 speakers in these rows, or no more rows
+than the speaker-by-tone term has random effects, leave that term out
+(see \code{random_slope_speaker_tone}). Build orthogonal polynomial terms
 \code{ot1}, \code{ot2}, ..., \code{otK} on the normalised time of these rows using
 \code{\link[stats:poly]{stats::poly()}}, caching the basis coefficients so that
-\code{\link[=predict_gca]{predict_gca()}} can reuse them. Rows without f0 inside a token then
+\code{\link[=predict_gca]{predict_gca()}} can reuse them. Each term is scaled to a standard
+deviation of 1 (see "Scale of the time terms" below). Rows without f0
+inside a token then
 leave the coefficients unchanged, and rows with no time (a landmark
 axis outside its tier, or outside a segment's first-to-last f0) are
 left out.
@@ -112,7 +146,8 @@ left out.
 \verb{f0 ~ (ot1 + ... + otK) * tone + (random effects)} using the
 options below to decide which random effects to include.
 \item Fit the model with REML, capturing any convergence warning so the
-caller can decide whether to act on it.
+caller can decide whether to act on it, and record whether the fit is
+singular (\code{\link[lme4:isSingular]{lme4::isSingular()}}).
 \item Return everything bundled as an S3 object of class
 \code{"shinytone_gca"}, so downstream helpers (\code{\link[=predict_gca]{predict_gca()}},
 \code{summary()}, etc.) have what they need.
@@ -133,13 +168,45 @@ Higher degrees increase model complexity and the risk of
 over-fitting; they also slow the fit and can degrade convergence.
 }
 
+\subsection{Scale of the time terms}{
+
+\code{\link[stats:poly]{stats::poly()}} returns columns of unit length, so on N rows each term
+has a standard deviation of about \eqn{1/\sqrt{N}}{1/sqrt(N)} (0.005 on
+38,000 rows). Random slopes on such small values make \code{\link[lme4:lmer]{lme4::lmer()}}
+converge slowly. \code{fit_gca()} therefore multiplies every term by
+\eqn{\sqrt{N - 1}}{sqrt(N - 1)} (\code{ot_scale} in the result), which gives
+each a standard deviation of 1. This is a linear rescaling. The fitted
+curves, t values and tests are unchanged, up to optimiser tolerance. The
+\code{ot} coefficients, their standard errors and the SDs of the random \code{ot}
+slopes change units. A coefficient on \code{otk} is the change in f0 per
+standard deviation of that term. Versions up to 1.0.0 did not rescale,
+so their \code{ot} coefficients are \code{ot_scale} times larger. lme4's check for
+a singular fit depends on the scale of the slopes, so a fit can now be
+reported as singular where it was not before, or the reverse.
+}
+
 \subsection{Choosing the random-effects structure}{
 
-The defaults follow conventional GCA practice for citation-tone work:
-by-speaker random intercepts and slopes on the polynomial terms,
-plus a by-item random intercept. Add by-item slopes if items vary
+The defaults follow conventional GCA practice for citation-tone work
+(Mirman 2014): by-speaker random intercepts and slopes on the
+polynomial terms, the same for each speaker and tone pairing
+(\code{speaker:tone}), plus a by-item random intercept. The speaker-by-tone
+term lets each speaker produce each tone with their own height and
+shape. Without it, differences in tone shape are tested against how
+much single f0 samples vary, not against how much speakers differ, and
+their standard errors come out too small. On \link{sample_f0} they were 2 to
+5 times smaller for \code{ot1} and \code{ot2}. Add by-item slopes if items vary
 systematically in shape, or drop random slopes when convergence is
 difficult.
+
+With f0 already centred on each speaker (\code{f0_st}, z-scores or log
+z-scores from \code{\link[=normalise_f0]{normalise_f0()}}), the speaker-by-tone intercepts take up
+what the by-speaker intercepts would explain, so the by-speaker
+intercept variance can come out at or near 0 and the fit singular
+(\code{singular} in the result). This is expected, and the fixed effects can
+still be read. With the variance at 0, leaving that intercept out gives
+the same fit. To do so while keeping the by-speaker slopes, fit
+\code{(0 + ot1 + ... + otK | speaker)} with \code{\link[lme4:lmer]{lme4::lmer()}} directly.
 }
 }
 \examples{
@@ -157,8 +224,12 @@ gca <- fit_gca(normed,
                speaker = "speaker",
                item    = "char",
                degree  = 2,
-               random_slope_speaker = FALSE,
-               random_slope_item    = FALSE)
+               random_slope_speaker      = FALSE,
+               random_slope_item         = FALSE,
+               random_slope_speaker_tone = TRUE)   # the default
+gca$formula_str
+# f0_st ~ (ot1 + ot2) * tone + (1 | speaker) +
+#   (1 + ot1 + ot2 | speaker:tone) + (1 | char)
 predict_gca(gca, n = 100)
 }
 }

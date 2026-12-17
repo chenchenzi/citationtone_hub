@@ -557,3 +557,48 @@ test_that("Summarise refuses a GAMM fit across syllables in sequence, with a war
                            fixed = TRUE)))
   })
 })
+
+test_that("Summarise names the shape from the numeral the user chooses", {
+  # One speaker, three tokens a tone; T2 dips to just under an interval
+  # boundary, so it is 22 on the reference lines and 212 on the intervals
+  tt <- seq(0, 1, length.out = 21)
+  v <- list(T1 = rep(1, 21), T2 = stats::approx(c(0, 0.5, 1), c(2.45, 1.75, 2.45), xout = tt)$y,
+            T3 = rep(5, 21))
+  g <- expand.grid(tone = names(v), rep = 1:3, stringsAsFactors = FALSE)
+  d <- do.call(rbind, lapply(seq_len(nrow(g)), function(i)
+    data.frame(rec = paste(g$tone[i], g$rep[i], sep = "_"), speaker = "S1", tone = g$tone[i],
+               time = 0.1 + 0.2 * tt, f0 = 100 * exp(0.1 * v[[g$tone[i]]]),
+               stringsAsFactors = FALSE)))
+  env <- sum_app_env()
+  srv <- sum_bind(env, dataset = shiny::reactiveVal(d),
+                  start_cols = shiny::reactive(list(token = "rec", time = "time", f0 = "f0")))
+  shiny::testServer(srv, {
+    read <- function() utils::read.csv(output$sum_download_csv, check.names = FALSE,
+                                       stringsAsFactors = FALSE)
+    run_shape <- function() {
+      code <- sum_code(output$summarise_r_code)
+      lines <- strsplit(code, "\n", fixed = TRUE)[[1]]
+      tail(lines[nzchar(lines)], 4)
+    }
+    expect_identical(sum_selected(sum_html(output$ui_summarise), "sum_shape_from"), "interval")
+    sum_raw_inputs(session, f0 = "f0")
+    session$setInputs(sum_shape_from = "refline", sum_filename = "chao", sum_button = 1,
+                      sum_show_code = 1)
+    ref <- read()
+    expect_identical(as.character(ref$`Ref Numeral`[2]), "22")
+    expect_identical(as.character(ref$`Int Numeral`[2]), "212")
+    expect_identical(ref$Shape[2], "mid-low level")
+    expect_identical(unique(ref$`Shape based on`), "Ref Numeral")
+    expect_match(sum_html(output$summarise_summary), "from reference-line", fixed = TRUE)
+    expect_match(run_shape()[2], "chao_summary$refline", fixed = TRUE)
+
+    session$setInputs(sum_shape_from = "interval", sum_button = 2)
+    int <- read()
+    expect_identical(int$Shape[2], "dipping")
+    expect_identical(unique(int$`Shape based on`), "Int Numeral")
+    expect_identical(int$`Ref Numeral`, ref$`Ref Numeral`)
+    expect_identical(int$`Int Numeral`, ref$`Int Numeral`)
+    expect_match(sum_html(output$summarise_summary), "from interval", fixed = TRUE)
+    expect_match(run_shape()[2], "chao_summary$interval", fixed = TRUE)
+  })
+})

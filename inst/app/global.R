@@ -1057,6 +1057,21 @@ guide_box <- function(title, ..., open = TRUE) {
 }
 
 # ---------------------------------------------------------------------------
+# tab_link(): a link in running text to another F0 Analysis tab, such as
+# "Inspect" or "Model: GCA". `tab` must be the tab's tabPanel title. It
+# reuses the About cards' about_nav_target observer (server.R), and scrolls
+# to the top first: switching tabs keeps the scroll position, so a link far
+# down a page would land mid-way down the next one. No wrap, so
+# "Model: GAMM" stays on one line.
+# ---------------------------------------------------------------------------
+tab_link <- function(tab, label = tab) {
+  tags$a(href = "#", style = "color: #2c5f4f; font-weight: 600; white-space: nowrap;",
+         onclick = sprintf(paste0("window.scrollTo(0, 0); Shiny.setInputValue('about_nav_target', ",
+                                  "'F0 Analysis|%s', {priority: 'event'}); return false;"), tab),
+         label)
+}
+
+# ---------------------------------------------------------------------------
 # "What each tab does" on the two Start pages: F0 Analysis Start
 # (ui/start_ui.R) and F0 Processing Start (ui/fp_start_ui.R). Both build
 # their list with these two helpers, so the lists cannot drift apart.

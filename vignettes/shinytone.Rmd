@@ -202,7 +202,8 @@ Interpretation:
 
 `fit_gca()` is a convenience wrapper around `lme4::lmer()` with sensible
 defaults for tone-shape modelling: orthogonal polynomials on per-token
-normalised time, plus conventional random effects on speaker and item.
+normalised time, plus conventional random effects on speaker and item,
+and on each speaker's tones (`speaker:tone`, with 3 or more speakers).
 For non-standard model structures, call `lme4::lmer()` directly.
 
 ```{r, eval = FALSE}
@@ -281,8 +282,9 @@ lowest and highest points of the mean contours:
 * **`interval`**: interval-based FOR, ceiling on the `(0, 5]` scale
 
 The `shape` column summarises the contour ("rising", "falling",
-"dipping", etc.) and is derived from the reference-line numeral via
-`classify_contour()`.
+"dipping", etc.) and is derived from the interval numeral via
+`classify_contour()`. Use `shape_from = "refline"` to take it from the
+reference-line numeral instead.
 
 ## Where to go next
 

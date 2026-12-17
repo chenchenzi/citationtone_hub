@@ -18,7 +18,7 @@ authors:
     given-names: Cong
     orcid: "https://orcid.org/0000-0002-2561-2113"
     affiliation: "Newcastle University, United Kingdom"
-doi: 10.5281/zenodo.22632509
+doi: 10.5281/zenodo.22632508
 identifiers:
   - type: doi
     value: 10.5281/zenodo.22632508
@@ -29,8 +29,8 @@ identifiers:
 repository-code: "https://github.com/chenchenzi/citationtone_hub"
 url: "https://chenchenzi.github.io/citationtone_hub/"
 license: GPL-3.0-or-later
-version: 1.0.0
-date-released: 2026-09-07
+version: 1.1.0
+date-released: 2026-12-18
 keywords:
   - citation tone
   - tonal phonetics

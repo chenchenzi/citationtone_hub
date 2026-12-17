@@ -2,6 +2,337 @@
 # Model: Polynomials tab — Legendre polynomial fitting per token
 ###############################################
 
+# -----------------------------------------------------------------------------
+# model_next_code_text(): the code under "Next steps (optional)" in Show R
+# code, for steps 1 to 4 of the "Next steps with the coefficients" box. It
+# runs after the tab's own code, from its `results` and `dat`, and the app
+# runs none of it. A plain function of the tab's picks and of `d`, the fit's
+# table (one row per token), so tests can call it without a session. The
+# rules read the rows of `d` with every value the models use:
+# * Speakers. (1 | speaker) with 2 or more. (1 | speaker:tone) with 3 or
+#   more, the threshold of GCA's speaker-by-tone term: without it, a test of
+#   speaker groups is far too liberal and the tone tests too.
+# * Item. The tone tests need a random intercept for the word, an item in a
+#   tone. With items nested in tones (each word carries one tone) that is
+#   (1 | item). With items that occur in more than one tone (a syllable
+#   read in every tone) it is (1 | item:tone): a syllable's own effect,
+#   which (1 | item) takes, cancels out of the tone contrasts. A term is
+#   left out when it cannot be told apart from tone (one item or one word
+#   per tone) or there is one item.
+# * A term whose every level is one token would be the token itself (lmer
+#   stops: as many levels as tokens), so it is left out. With no random
+#   term left, lm().
+# * Step 4 (LDA) leaves out one speaker and one word at a time, so its
+#   accuracy is for speakers and words it has not seen. One speaker: one
+#   word at a time. No item, or a tone with a single word (leaving out the
+#   word would leave out the tone): one speaker at a time. Neither: one
+#   token at a time. A training set with fewer than two tones cannot train
+#   an LDA: it guesses its one tone, and a token left unlabelled counts as
+#   wrong.
+# * Fewer than two tones: no steps 3 and 4.
+# `time_prenorm`: the time column is used as it is (already on 0 to 1), which
+# changes what 0 and 1 are on step 2's time axis.
+# -----------------------------------------------------------------------------
+model_next_code_text <- function(d, token, f0, time, speaker, tone, item = NULL,
+                                 degree = 2, time_prenorm = FALSE) {
+  degree <- as.integer(degree)
+  cn <- paste0("c", 0:degree)
+  q  <- function(x) encodeString(x, quote = '"')
+  # A column name as R code: in backticks unless it is syntactic
+  b  <- function(x) if (identical(make.names(x), x)) x else paste0("`", x, "`")
+  L  <- function(...) paste0(..., "\n")
+  # A comment, wrapped at 76 characters. nb() keeps a span on one line.
+  nb <- function(x) gsub(" ", "\u00a0", x, fixed = TRUE)
+  cm <- function(...) paste0(gsub("\u00a0", " ", strwrap(paste0(...), width = 74, prefix = "# "),
+                                  fixed = TRUE), "\n", collapse = "")
+  num_word <- c("One", "Two", "Three", "Four")[degree + 1]
+
+  # The rows the models use: a value in every column they read
+  keep <- rep(TRUE, nrow(d))
+  for (v in intersect(c(speaker, tone, item, cn), names(d))) {
+    x <- d[[v]]
+    keep <- keep & (if (is.numeric(x)) is.finite(x) else !is.na(x) & nzchar(trimws(as.character(x))))
+  }
+  d <- d[keep, , drop = FALSE]
+  # One row per token, also when `d` is the data (one row per f0 sample),
+  # so the counts of tokens below hold
+  if (token %in% names(d)) d <- d[!duplicated(d[[token]]), , drop = FALSE]
+  n_spk   <- length(unique(d[[speaker]]))
+  n_tones <- length(unique(d[[tone]]))
+  # Whether a level of these columns has 2 or more tokens. If none has, the
+  # term would be the token itself.
+  multi <- function(...) any(table(do.call(paste, c(list(...), sep = "\r"))) >= 2)
+  sp_term <- n_spk >= 2 && multi(d[[speaker]])
+  st_term <- n_spk >= 3 && multi(d[[speaker]], d[[tone]])
+  has_item <- !is.null(item) && item %in% names(d)
+  it_term <- wt_term <- lda_item <- FALSE
+  if (has_item) {
+    it <- unique(data.frame(i = as.character(d[[item]]), t = as.character(d[[tone]])))
+    n_items  <- length(unique(it$i))
+    nested   <- !anyDuplicated(it$i)     # each item carries one tone
+    per_tone <- table(it$t)              # words (items in a tone) per tone
+    words_ok <- any(per_tone >= 2)       # else word and tone are the same
+    # (1 | item), the word when items are nested in tones. Items that cross
+    # tones get it whatever the words per tone: it is the syllable.
+    it_term  <- n_items >= 2 && (!nested || words_ok) && multi(d[[item]])
+    # (1 | item:tone), the word when items cross tones
+    wt_term  <- !nested && words_ok && multi(d[[item]], d[[tone]])
+    lda_item <- n_items >= 2 && all(per_tone >= 2)
+  }
+  tv <- b(tone); sv <- b(speaker); iv <- if (has_item) b(item)
+
+  tone_line <- if (tone_needs_levels(d[[tone]]))
+    L("results$", tv, " <- factor(results$", tv, ", levels = shinytone::sort_tones(results$", tv, "))")
+  else L("results$", tv, " <- as.factor(results$", tv, ")")
+  head <- paste0(
+    L("# ==== Next steps with the coefficients (optional) ===="),
+    L("# Run this after the code above. It starts from `results` (one row per"),
+    L("# token) and `dat`. The app runs none of these steps."),
+    L(""),
+    L("library(ggplot2)"),
+    L("# Tone as categories, not numbers, in the app's order"),
+    tone_line, L(""))
+
+  # ---- Step 1 ----
+  step1 <- if (has_item) paste0(
+    L("# ---- Step 1. Check each word's mean coefficients ----"),
+    L("# A word that sits among another tone's words may be read with that tone,"),
+    L("# or labelled wrongly. Look at its tokens in Curate, faceted by item."),
+    L("item_means <- results %>%"),
+    L("  group_by(", iv, ", ", tv, ") %>%"),
+    L("  summarise(across(c(c0, c1), ~ mean(.x, na.rm = TRUE)), .groups = \"drop\")"),
+    L("ggplot(item_means, aes(x = c1, y = c0, colour = ", tv, ", label = ", iv, ")) +"),
+    L("  geom_text(size = 5, key_glyph = \"point\") +             # each word at its mean"),
+    L("  labs(x = \"c1 (slope)\", y = \"c0 (mean level)\") +"),
+    L("  theme_bw(base_size = 16)"), L(""))
+  else paste0(
+    L("# ---- Step 1. Check each word's mean coefficients ----"),
+    L("# Step 1 needs an Item column. Choose it in the sidebar and fit again."), L(""))
+
+  # ---- Step 2 ----
+  # What 0 and 1 are on the time axis: each token's first and last f0 (the
+  # fit's rescale, and token_t01 or a <tier>_t01 from Normalise), or the
+  # column's own 0 and 1 when it is used as it is.
+  if (!isTRUE(time_prenorm) || grepl("_t01$", time)) {
+    x_note <- "x from -1 (first f0) to 1 (last f0)"
+    x_lab  <- "Normalised time (0 = first f0, 1 = last f0)"
+  } else if (identical(time, "time_prop")) {
+    x_note <- "x from -1 to 1, the first and last frames of the extracted region"
+    x_lab  <- "Normalised time (0 and 1 = first and last frames of the region)"
+  } else {
+    x_note <- paste0("x from -1 to 1, ", time, " from 0 to 1")
+    x_lab  <- paste0(time, " (0 to 1, used as it is)")
+  }
+  terms <- c("c0", "c1 * x", "c2 * (3 * x^2 - 1) / 2", "c3 * (5 * x^3 - 3 * x) / 2")[seq_len(degree + 1)]
+  step2 <- paste0(
+    L("# ---- Step 2. See the shapes ----"),
+    L("# Solid lines are each tone's mean contour, rebuilt from its mean"),
+    L("# coefficients. Dashed lines are the observed mean contours, as in"),
+    L("# Summarise. Where they part, the degree misses part of that tone's shape."),
+    if (degree == 3) L("# Degree 3 is the highest here; Model: GAMM can follow more complex shapes."),
+    L("means <- results %>%"),
+    L("  group_by(", tv, ") %>%"),
+    L("  summarise(across(c(", paste(cn, collapse = ", "), "), ~ mean(.x, na.rm = TRUE)))"),
+    cm("Each tone's curve at 21 points, ", x_note),
+    L("rebuilt <- merge(means, data.frame(x = seq(-1, 1, length.out = 21))) %>%"),
+    L("  mutate(time = (x + 1) / 2,                     # back to 0-1"),
+    L("         f0   = ", paste(terms, collapse = " + "), ")"),
+    L("observed <- shinytone::compute_mean_contour(dat, token = ", q(token), ", f0 = ", q(f0), ","),
+    L("                                            time = ", q(time), ", tone = ", q(tone), ")"),
+    if (tone != "tone") L("names(observed)[names(observed) == \"tone\"] <- ", q(tone)),
+    L("observed$", tv, " <- factor(observed$", tv, ", levels = levels(results$", tv, "))"),
+    L("ggplot(rebuilt, aes(x = time, y = f0, colour = ", tv, ")) +"),
+    L("  geom_line(data = observed, aes(y = f0_predicted), linetype = \"dashed\") +"),
+    L("  geom_line(linewidth = 1.2) +"),
+    L("  labs(x = ", q(x_lab), ", y = ", q(f0), ") +"),
+    L("  theme_bw(base_size = 16)"), L(""))
+
+  if (n_tones < 2)
+    return(paste0(head, step1, step2, L("# Steps 3 and 4 need at least two tones.")))
+
+  # ---- Step 3 ----
+  s_t <- paste0("(1 | ", sv, ")")
+  st_t <- paste0("(1 | ", sv, ":", tv, ")")
+  i_t <- paste0("(1 | ", iv, ")")
+  w_t <- paste0("(1 | ", iv, ":", tv, ")")
+  use <- c(sp_term, st_term, it_term, wt_term)
+  re  <- c(s_t, st_t, i_t, w_t)[use]
+  re_label <- c("for speaker", "for speaker by tone", "for item", "for item by tone")[use]
+  mixed   <- length(re) > 0
+  rhs     <- paste(c(tv, re), collapse = " + ")
+  fit_fun <- if (mixed) "lmer" else "lm"
+  df_args <- if (mixed) "lmer.df = \"satterthwaite\", lmerTest.limit = Inf" else NULL
+  and_list <- function(x) if (length(x) < 2) x else
+    paste0(paste(x[-length(x)], collapse = ", "), " and ", x[length(x)])
+  # A term left out because each of its levels is one token
+  once <- function(lead, term)
+    cm(lead, ", so ", nb(term), " would be the token itself. The models leave it out.")
+  spk_note <- if (n_spk == 1)
+    cm("There is one speaker, so the models have no speaker terms, and the tests are for ",
+       "this speaker only.")
+  else if (!sp_term) once("Each speaker has one token here", s_t)
+  else if (n_spk == 2)
+    cm("With two speakers the models leave ", nb(st_t), " out, so the tests are for these ",
+       "two speakers only.")
+  else if (!st_term) once("Each speaker says each tone once here", st_t)
+  item_note <- if (!has_item)
+    cm("No Item column is chosen, so the models have no ", nb("(1 | item)"), ". Choose one ",
+       "in the sidebar and fit again. Without it, the standard errors can be much too small.")
+  else if (n_items < 2)
+    cm("Every token here is the same item, so the models leave ", nb(i_t), " out, and the ",
+       "tests compare tones on this item only.")
+  else if (nested && !words_ok)
+    cm("Each tone has one item here, so item and tone cannot be told apart. The models ",
+       "leave ", nb(i_t), " out, and the tests compare these items, not tones in general.")
+  else if (nested && !it_term) once("Each item occurs once here", i_t)
+  else if (nested)
+    cm("Keep ", nb(i_t), ". Without it, the standard errors can be much too small.")
+  else if (!words_ok)
+    cm("Items occur in more than one tone, but each tone has one word (one item in that ",
+       "tone), so word and tone cannot be told apart. The models leave ", nb(w_t), " out, ",
+       "and the tests compare these words, not tones in general.")
+  else if (!wt_term) once("Each word (an item in a tone) occurs once here", w_t)
+  else
+    cm("Items occur in more than one tone, so a word is an item in a tone, and ", nb(w_t),
+       " is the word. Keep it. Without it, the standard errors can be much too small. ",
+       nb(i_t), " takes what an item shares across its tones, which cancels out of the ",
+       "tone contrasts.")
+  # A model formula in a comment, broken before a term that would run past
+  # 76 characters
+  fwrap <- function(x) {
+    parts <- strsplit(x, " + ", fixed = TRUE)[[1]]
+    out <- paste0("#   ", parts[1])
+    for (p in parts[-1]) {
+      n <- length(out)
+      if (nchar(out[n]) + nchar(p) + 5 > 76)
+        out <- c(out[-n], paste0(out[n], " +"), paste0("#     ", p))
+      else out[n] <- paste0(out[n], " + ", p)
+    }
+    paste0(out, "\n", collapse = "")
+  }
+  step3 <- paste0(
+    L("# ---- Step 3. Compare tones with one ", if (mixed) "mixed " else "",
+      "model per coefficient ----"),
+    if (mixed) cm("Tone is the fixed effect, with random intercepts ", and_list(re_label),
+                  " (Xu & Zhang, 2024).",
+                  if (st_term) paste0(" The speaker by tone term lets each speaker say ",
+                                      "each tone a little differently.")),
+    spk_note,
+    item_note,
+    if (!mixed) cm("With no random term left, these are plain linear models."),
+    if (mixed) paste0(
+      cm("lmerTest loads lme4 and gives the Satterthwaite degrees of freedom used below. ",
+         "emmeans does the tests."),
+      if (sp_term)
+        cm("If a model reports a singular fit, a random term is estimated as 0. For c0 ",
+           "that is expected for speaker when f0 is relative to each speaker's mean."),
+      L("library(lmerTest)"))
+    else cm("Needs emmeans."),
+    L("library(emmeans)"),
+    paste0(L("m_", cn, " <- ", fit_fun, "(", cn, " ~ ", rhs, ", data = results)"), collapse = ""),
+    L("models <- list(", paste0(cn, " = m_", cn, collapse = ", "), ")"),
+    L("# Do the tones differ? One F test per coefficient"),
+    if (mixed) L("tests <- lapply(models, joint_tests,\n                ", df_args, ")")
+    else L("tests <- lapply(models, joint_tests)"),
+    L("tests"),
+    L("# ", num_word, " coefficients give ", tolower(num_word), " tests. Adjust for that (Holm)."),
+    L("p.adjust(sapply(tests, function(x) x$p.value[x$`model term` == ", q(tone), "]),"),
+    L("         method = \"holm\")"),
+    cm("Which tones differ? Mean of each coefficient by tone, and every pair of tones ",
+       "(Tukey-adjusted).", if (mixed) " Check that the output names the Satterthwaite method."),
+    if (mixed) L("lapply(models, emmeans, pairwise ~ ", tv, ",\n       ", df_args, ")")
+    else L("lapply(models, emmeans, pairwise ~ ", tv, ")"),
+    if (st_term) paste0(
+      L("# To compare dialects or speaker groups, use this model:"),
+      fwrap(paste0("c1 ~ ", tv, " * group + ", paste(re, collapse = " + "))),
+      cm("Without ", nb(st_t), " the group test is far too liberal. With few speakers per ",
+         "group, treat it with caution.")),
+    L(""))
+
+  # ---- Step 4 ----
+  by <- if (n_spk >= 2 && lda_item) "speaker_word" else if (n_spk >= 2) "speaker"
+        else if (lda_item) "word" else "token"
+  feats <- paste(cn, collapse = " + ")
+  why <- switch(by,
+    speaker_word = paste0("It is trained without one speaker and one word, then labels that ",
+                          "speaker's tokens of that word, for every speaker and word in turn. ",
+                          "So the accuracy is for speakers and words it has not seen."),
+    speaker = if (!has_item)
+                paste0("No Item column is chosen, so it leaves out one speaker at a time, ",
+                       "and the accuracy is for words the model has seen.")
+              else paste0("A tone has only one word here, and leaving out that word would ",
+                          "leave out the tone. So it leaves out one speaker at a time, and ",
+                          "the accuracy is for these words."),
+    word = paste0("There is one speaker, so it leaves out one word at a time. The ",
+                  "accuracy is for words it has not seen, from this speaker."),
+    token = paste0("With one speaker and ", if (has_item) "a tone with only one word"
+                   else "no Item column", ", it leaves out one token at a time. The ",
+                   "accuracy is for this speaker and these words."))
+  loop_fit <- function(indent)
+    paste0(L(indent, "train <- droplevels(d[", if (by == "speaker_word") "d$" else "!test",
+             if (by == "speaker_word") paste0(sv, " != s & d$", iv, " != w") else "", ", ])"),
+           L(indent, "if (nlevels(train$", tv, ") < 2) {   # LDA needs two tones to learn"),
+           L(indent, "  pred[test] <- levels(train$", tv, ")[1]   # its one tone, or none"),
+           L(indent, "  next"),
+           L(indent, "}"),
+           L(indent, "fit   <- MASS::lda(", tv, " ~ ", feats, ", data = train)"),
+           L(indent, "pred[test] <- as.character(predict(fit, d[test, ])$class)"))
+  lda_code <- switch(by,
+    speaker_word = paste0(
+      L("for (s in unique(d$", sv, ")) {"),
+      L("  for (w in unique(d$", iv, ")) {"),
+      L("    test <- d$", sv, " == s & d$", iv, " == w"),
+      L("    if (!any(test)) next"),
+      loop_fit("    "),
+      L("  }"),
+      L("}")),
+    speaker = paste0(
+      L("for (s in unique(d$", sv, ")) {"),
+      L("  test <- d$", sv, " == s"),
+      loop_fit("  "),
+      L("}")),
+    word = paste0(
+      L("for (w in unique(d$", iv, ")) {"),
+      L("  test <- d$", iv, " == w"),
+      loop_fit("  "),
+      L("}")),
+    token = L("pred <- MASS::lda(", tv, " ~ ", feats, ", data = d, CV = TRUE)$class"))
+  step4 <- paste0(
+    L("# ---- Step 4. Classify the tones from their coefficients ----"),
+    cm("Linear discriminant analysis (LDA) labels each token's tone from its ",
+       "coefficients. ", why, " It is the accuracy of this one classifier, not a ",
+       "measure of how far apart the tones are. MASS comes with R."),
+    L("d <- na.omit(results[, c(",
+      paste(q(c(if (by %in% c("speaker_word", "speaker")) speaker, tone,
+                if (by %in% c("speaker_word", "word")) item, cn)), collapse = ", "), ")])"),
+    L("d$", tv, " <- droplevels(d$", tv, ")"),
+    if (by != "token") paste0(
+      cm("Filled in below. A tone missing from a training set is dropped from it, ",
+         "so that set's model never predicts it. A set left with one tone predicts that ",
+         "tone. A token whose set is empty stays unlabelled (NA) and counts as wrong."),
+      L("pred <- factor(rep(NA, nrow(d)), levels = levels(d$", tv, "))")),
+    lda_code,
+    if (by == "token" && any(table(d[[tone]]) == 1))
+      cm("A tone with one token cannot be learned once that token is left out. Its ",
+         "label is then NA, and counts as wrong."),
+    L("acc    <- mean(!is.na(pred) & pred == d$", tv, ")  # share labelled correctly"),
+    L("chance <- max(table(d$", tv, ")) / nrow(d)         # always guessing the commonest tone"),
+    L("c(accuracy = acc, chance = chance)"),
+    L("conf <- table(labelled = d$", tv, ", predicted = pred, useNA = \"ifany\")"),
+    L("conf"),
+    L("ggplot(as.data.frame(conf), aes(x = predicted, y = labelled, fill = Freq)) +"),
+    L("  geom_tile(colour = \"white\") +"),
+    L("  geom_text(aes(label = Freq), size = 5) +"),
+    L("  scale_y_discrete(limits = rev) +"),
+    L("  scale_fill_gradient(low = \"white\", high = \"#78c2ad\", guide = \"none\") +"),
+    L("  labs(x = \"Predicted tone\", y = \"Labelled tone\","),
+    L("       title = sprintf(\"Correct %.0f%%, chance %.0f%%\","),
+    L("                       100 * acc, 100 * chance)) +"),
+    "  theme_bw(base_size = 16)")
+
+  paste0(head, step1, step2, step3, step4)
+}
+
 model_ui <- function(input, output, session, dataset, normalised_data, curated_data = NULL, cluster_data = NULL,
                      curated_norm_data = NULL,
                      start_cols = NULL, data_version = NULL, start_settings = NULL) {
@@ -136,7 +467,8 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
             " from the Normalise tab (0 = each token's first f0, 1 = its last), or ",
             tags$code(style = code_style, "time_prop"),
             " from equal-point extraction (0 and 1 = the first and last frames of the extracted region)."),
-          tags$li(tags$strong("Speaker / Tone category:"), " Meta information to keep in the output.")
+          tags$li(tags$strong("Speaker / Tone category / Item:"), " Kept in the output, one value per token.",
+            " Item (the word or syllable type) is optional. The mixed models in the next steps should include it.")
         ),
         tags$strong("Legendre polynomial basis on [-1, 1]:"),
         tags$ul(style = "margin-bottom: 8px; padding-left: 18px;",
@@ -179,7 +511,26 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
   # picker on its default follows the new default, so a change of column on
   # the Start page reaches it.
   model_pick <- column_picker(input, c("model_token_var", "model_f0_var", "model_time_var",
-                                       "model_speaker_var", "model_tone_var"))
+                                       "model_speaker_var", "model_tone_var", "model_item_var"))
+
+  # The Item menu's default: the first column named like an item (word,
+  # syllable, char; var_patterns$item), with no fallback column, so data
+  # without one starts on "(none)". Landmark and time columns
+  # (syllable_start, syllable_t01, ...) are no item.
+  model_item_guess <- function(vars) {
+    start_role_col(vars[!grepl("_(start|end|i|t01|tseq|tbound|dur|duration)$", vars)], "item")
+  }
+  # The Item pick, or NULL: "(none)", a column the tab already uses as
+  # token, speaker or tone, or one the data does not have. The only reader
+  # of input$model_item_var. Not in any req(), so a fit without it works.
+  model_item <- function() {
+    it <- input$model_item_var
+    if (is.null(it) || identical(it, "__none__") ||
+        it %in% c(input$model_token_var, input$model_speaker_var, input$model_tone_var)) return(NULL)
+    df <- tryCatch(active_data(), error = function(e) NULL)
+    if (!is.null(df) && !it %in% names(df)) return(NULL)
+    it
+  }
 
   # --- Helper: get active dataset based on selector ---
   active_data <- reactive({
@@ -260,6 +611,10 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
                     choices = tone_choices(vars, data_types),
                     selected = model_pick("model_tone_var", vars,
                                           role_var(active, "tone", vars, var_patterns$tone, 5))),
+        selectInput("model_item_var", "Select Item variable (word/syllable type, optional):",
+                    choices = c("(none)" = "__none__", setNames(vars, var_types)),
+                    selected = model_pick("model_item_var", c("__none__", vars),
+                                          model_item_guess(vars) %||% "__none__")),
         tags$hr(),
         radioButtons("model_degree", "Polynomial degree:",
                      choices = list("1 (linear)" = 1,
@@ -290,6 +645,14 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
 
   # --- Result storage ---
   model_result <- reactiveVal(NULL)
+  # The item column the last fit carried (NULL: none), for the "Fit again"
+  # note and the hover text
+  model_fit_item <- reactiveVal(NULL)
+  # Whether there is a fit. A reactiveVal only tells its readers when the
+  # value changes, so a refit does not redraw the Next steps box and reopen
+  # it after the user folded it.
+  model_has_fit <- reactiveVal(FALSE)
+  observe(model_has_fit(!is.null(model_result())))
   # A new file, or new rows from the Start page (data_version): clear the old fit
   observeEvent({ input$uploadfile; if (!is.null(data_version)) data_version() },
                model_result(NULL), ignoreInit = TRUE, ignoreNULL = FALSE)
@@ -304,6 +667,7 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
         input$model_f0_var)
 
     # An error here would end the session, so show it instead.
+    item <- model_item()
     result <- tryCatch(
       fit_polynomial(
         active_data(),
@@ -312,6 +676,7 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
         time    = input$model_time_var,
         speaker = input$model_speaker_var,
         tone    = input$model_tone_var,
+        item    = item,
         degree  = as.integer(input$model_degree)
       ),
       error = function(e) {
@@ -322,6 +687,7 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
     )
     if (is.null(result)) return()
 
+    model_fit_item(item)
     model_result(result)
   })
 
@@ -473,11 +839,17 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
                         else factor(plot_df[[tone_var]], levels = sort_tones(plot_df[[tone_var]]))
     plot_df$.token   <- as.character(plot_df[[token_var]])
     plot_df$.speaker <- as.character(plot_df[[speaker_var]])
+    # The item the fit carried, as "<column>: <value>", so a point far from
+    # its tone shows which word it is
+    item_var <- model_fit_item()
+    item_line <- if (!is.null(item_var) && item_var %in% names(plot_df))
+                   paste0(item_var, ": ", as.character(plot_df[[item_var]]), "<br>") else ""
 
     hover_text <- paste0(
       "<b>", plot_df$.token, "</b><br>",
       tone_var, ": ", as.character(plot_df$.tone), "<br>",
       speaker_var, ": ", plot_df$.speaker, "<br>",
+      item_line,
       x_var, ": ", signif(plot_df[[x_var]], 4), "<br>",
       y_var, ": ", signif(plot_df[[y_var]], 4),
       if (!is.na(z_var)) paste0("<br>", z_var, ": ", signif(plot_df[[z_var]], 4)) else ""
@@ -531,6 +903,117 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
     }
   })
 
+  # --- Next steps with the coefficients ---
+  # Ways to use the table, after a fit, between the scatter and the table.
+  # The box reads no input, so changing a menu never redraws it (and reopens
+  # it after the user folded it); the amber notes, which do follow the
+  # menus, are an output of their own inside it. The code for steps 1 to 4
+  # is in output$model_next_code (Show R code). The app fits no model here.
+  output$model_next <- renderUI({
+    req(model_has_fit())
+    code_style <- "color: #555; background: #e8f5f0; padding: 1px 4px; border-radius: 3px;"
+    # nows(): no stray space before the punctuation after a link. Its text
+    # goes in as HTML, hence &amp;.
+    li <- function(...) tags$li(style = "margin-bottom: 5px;", nows(...))
+    guide_box("Next steps with the coefficients",
+      uiOutput("model_next_notes"),
+      tags$p(style = "margin-bottom: 8px;",
+        nows("Each row of the table holds one token's coefficients. Download it from the ",
+             "sidebar, or analyse it further as outlined below. Code for steps 1 to 4 is in ",
+             actionLink("model_next_show_code", "Show R code",
+                        style = "color: #2c5f4f; font-weight: 600; white-space: nowrap;"),
+             ". The app does not run it.")),
+      tags$ol(style = "margin-bottom: 8px; padding-left: 22px;",
+        li(tags$strong("Screen the tokens."), " A token far from the others of its tone may ",
+           "reflect a tracking error, a labelling error or a word read with another tone. ",
+           "Hover to identify it, check it in ", tab_link("Inspect"), ", and relabel or ",
+           "exclude it in ", tab_link("Curate"), ". Step 1 plots each word's mean c0 against ",
+           "its mean c1. A word among another tone's words may have been read with that tone ",
+           "or mislabelled."),
+        li(tags$strong("Assess the fit."), " Step 2 rebuilds each tone's mean contour from ",
+           "its mean coefficients and overlays the observed mean contour. Where the two ",
+           "diverge, the chosen degree misses part of that tone's shape."),
+        li(tags$strong("Test tone differences."), " Fit one linear mixed model per ",
+           "coefficient (Xu &amp; Zhang, 2024), with tone as the fixed effect. The random ",
+           "intercepts are for speaker, speaker \u00d7 tone and item, and also for ",
+           "item \u00d7 tone when items occur in more than one tone. Without the item term, ",
+           "the standard errors ",
+           "were 2 to 4 times too small on the sample data. Step 3 tests tone on each ",
+           "coefficient (Holm-adjusted) and compares pairs of tones (Tukey-adjusted). ",
+           tab_link("Model: GCA"), " instead fits one model to all the f0 samples."),
+        li(tags$strong("Classify tones."), " Step 4 trains a linear discriminant analysis to ",
+           "predict each token's tone from its coefficients. Where the data allow, it holds ",
+           "out one speaker and one word at a time, so the accuracy is for speakers and words ",
+           "it has not seen. Compare it with chance, the share of the most common tone. The ",
+           "confusion table shows which tones are confused."),
+        li(tags$strong("Explore unlabelled categories."), " ", tab_link("Cluster"),
+           " groups tokens by their contours without tone labels, and gives several ",
+           "estimates of the number of groups.")
+      ),
+      guide_box("Caveats", open = FALSE,
+        tags$ul(style = "margin-bottom: 0; padding-left: 18px;",
+          li("Compare coefficients only across analyses with the same f0 scale, time axis ",
+             "and degree, and report all three. A change of degree can also change the ",
+             "lower coefficients."),
+          # True for every time setting: the fit maps each token's time onto
+          # [-1, 1], by its first and last f0 or from a column already on 0
+          # to 1 (the guide's Time item says where the ends are).
+          li("Time is normalised within each token (see Time in the guide above). The ",
+             "coefficients therefore carry no information about duration. A short and a long ",
+             "rise of the same shape and f0 range get the same c1. ", tab_link("Model: GAMM"),
+             " can include duration, and its Duration \u00d7 tone option lets duration change ",
+             "each tone's contour."),
+          li("The Legendre basis is orthogonal, but the coefficients of real contours are ",
+             "often correlated across tokens, so the tests on separate coefficients are not ",
+             "independent. One difference between tones can show in several coefficients."),
+          li("Coefficients from tokens with few f0 samples are less reliable, yet these ",
+             "tokens carry full weight in the models.")
+        )
+      )
+    )
+  })
+
+  # The amber notes at the top of the box, in the style of
+  # model_multisyl_note. They follow the menus, so they are drawn apart
+  # from the box.
+  output$model_next_notes <- renderUI({
+    req(model_has_fit())
+    amber <- function(...) tags$div(
+      style = paste("background-color:#fff8e1; border-left:4px solid #e0a800;",
+                    "padding:8px 12px; margin:0 0 10px 0; border-radius:4px;",
+                    "color:#7a5d00; font-size:0.86rem;"), ...)
+    df   <- tryCatch(active_data(), error = function(e) NULL)
+    item <- model_item()
+    tone <- input$model_tone_var
+    f0   <- input$model_f0_var
+    # Only when the data has a column that looks like an item: otherwise
+    # the note could not be acted on.
+    cand <- setdiff(model_item_guess(names(df)),
+                    c(input$model_token_var, input$model_speaker_var, tone))
+    tagList(
+      if (is.null(item) && length(cand))
+        amber("No Item column is selected. Step 1 requires one, and steps 3 and 4 should ",
+              "use one. Select it in the sidebar and fit again."),
+      if (!is.null(item) && !identical(item, model_fit_item()))
+        amber(nows("Fit again to add ", tags$code(item), " to the table.")),
+      if (isTRUE(tone %in% c("cluster", "cluster_id")))
+        amber("These tone labels come from Cluster, which derived them from the same ",
+              "contours, so tests and classification will appear strong by construction. ",
+              "Use independently assigned labels for steps 3 and 4."),
+      if (!is.null(df) && isTRUE(f0 %in% names(df)) && f0 %in% hz_f0_columns(df[f0]))
+        amber("f0 is in Hz, so the coefficients reflect each speaker's pitch level as well ",
+              "as tone. Use a speaker-normalised scale such as f0_st for steps 3 and 4.")
+    )
+  })
+
+  # Show R code from the box: show the code (never hide it) and scroll to
+  # the Next steps block once it is drawn
+  observeEvent(input$model_next_show_code, {
+    model_code_visible(TRUE)
+    session$onFlushed(function() session$sendCustomMessage("scroll_to_id", "model_next_code"),
+                      once = TRUE)
+  })
+
   # --- Download handler ---
   output$model_download <- downloadHandler(
     filename = function() {
@@ -551,6 +1034,16 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
     model_code_visible(!model_code_visible())
   })
 
+  # Whether the fit uses the time column as it is (already on 0 to 1), as
+  # fit_polynomial()'s auto-detection decides (resolve_time_norm()). The
+  # name goes in too, so a token_t01 or time_prop column keeps its decision
+  # after rows without f0 are removed.
+  model_prenorm <- function(time_var, token_var) {
+    df_now <- tryCatch(active_data(), error = function(e) NULL)
+    !is.null(df_now) && all(c(time_var, token_var) %in% names(df_now)) &&
+      time_already_normalised(df_now[[time_var]], df_now[[token_var]], name = time_var)
+  }
+
   output$model_r_code <- renderUI({
     req(model_code_visible())
     req(input$model_token_var, input$model_f0_var, input$model_time_var,
@@ -561,6 +1054,7 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
     time_var    <- input$model_time_var
     speaker_var <- input$model_speaker_var
     tone_var    <- input$model_tone_var
+    item_var    <- model_item()
     degree      <- as.integer(input$model_degree)
 
     coef_names <- paste0("c", 0:degree)
@@ -664,9 +1158,7 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
     # f0 to its last. The name goes in too, as in resolve_time_norm(), so a
     # token_t01 or time_prop column keeps its decision after rows without f0
     # are removed.
-    df_now  <- tryCatch(active_data(), error = function(e) NULL)
-    prenorm <- !is.null(df_now) && all(c(time_var, token_var) %in% names(df_now)) &&
-      time_already_normalised(df_now[[time_var]], df_now[[token_var]], name = time_var)
+    prenorm <- model_prenorm(time_var, token_var)
     # The rescale runs from the token's first f0 to its last, as
     # resolve_time_norm(f0 =) does: ok is the rows with a time and f0 (0 Hz
     # is NA after zero_hz_to_na()), so rows without f0 at the token's edges
@@ -684,13 +1176,14 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
       '  t_norm <- 2 * (t_raw - t_min) / (t_max - t_min) - 1\n')
     }
 
-    # Speaker and tone per token as fit_polynomial() reads them
+    # Speaker, tone and item per token as fit_polynomial() reads them
     # (pick_token_values(), R/polynomial.R): the most frequent non-empty value
     # among the token's rows with f0, a tie going to the value that comes
     # first in time. first() would take the first row, which can be a row
     # without f0 or another label from a TextGrid tier. One line per column,
-    # so the same column picked twice is read once.
-    meta_cols  <- unique(c(speaker_var, tone_var))
+    # so the same column picked twice is read once. Without an item the code
+    # is as it was before the Item menu.
+    meta_cols  <- unique(c(speaker_var, tone_var, item_var))
     meta_lines <- paste0('    ', meta_cols, ' = pick_value(', meta_cols, ', ', time_var,
                          ', is.finite(', f0_var, ')),\n', collapse = '')
 
@@ -737,7 +1230,8 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
       '    as.data.frame(as.list(coefs))\n',
       '  }) %>%\n',
       '  ungroup()\n\n',
-      '# Speaker and tone per token, as the app reads them: the most frequent\n',
+      if (is.null(item_var)) '# Speaker and tone per token, as the app reads them: the most frequent\n'
+      else '# Speaker, tone and item per token, as the app reads them: the most frequent\n',
       '# non-empty value among the token\'s rows with f0 (all its rows if it has\n',
       '# none). A tie goes to the value that comes first in time.\n',
       'pick_value <- function(x, time, has_f0) {\n',
@@ -759,7 +1253,8 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
       '  )\n\n',
       'results <- results %>%\n',
       '  left_join(meta, by = "', token_var, '") %>%\n',
-      '  select(', token_var, ', ', speaker_var, ', ', tone_var, ', ', paste(coef_names, collapse = ", "), ')\n\n',
+      '  select(', token_var, ', ', speaker_var, ', ', tone_var, ', ',
+      if (!is.null(item_var)) paste0(item_var, ', '), paste(coef_names, collapse = ", "), ')\n\n',
       'head(results)\n\n',
       plot_section
     )
@@ -773,6 +1268,38 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
           style = "padding: 15px; border-radius: 5px; overflow-x: auto;",
           tags$code(code_text)
         )
+      )
+    )
+  })
+
+  # --- Show R code: Next steps (optional) ---
+  # The code for steps 1 to 4 of the Next steps box, in a block of its own
+  # after the fitting code, from the same picks. The rules it follows read
+  # the fit's table, or the data's rows when the table lacks a column picked
+  # since the fit (model_next_code_text(), top of this file).
+  output$model_next_code <- renderUI({
+    req(model_code_visible(), model_result())
+    req(input$model_token_var, input$model_f0_var, input$model_time_var,
+        input$model_speaker_var, input$model_tone_var, input$model_degree)
+    res  <- model_result()
+    item <- model_item()
+    src  <- if (all(c(input$model_speaker_var, input$model_tone_var, item) %in% names(res))) res
+            else tryCatch(active_data(), error = function(e) NULL)
+    req(src)
+    code_text <- model_next_code_text(
+      src, token = input$model_token_var, f0 = input$model_f0_var,
+      time = input$model_time_var, speaker = input$model_speaker_var,
+      tone = input$model_tone_var, item = item, degree = input$model_degree,
+      time_prenorm = model_prenorm(input$model_time_var, input$model_token_var))
+    tags$div(
+      style = "position: relative;",
+      tags$h5(icon("code"), " Next steps (optional)"),
+      tags$p(style = "color: #777; font-size: 0.85rem; margin-bottom: 6px;",
+             "Code for steps 1 to 4 of the Next steps box. Run it after the code above. ",
+             "The app runs none of it."),
+      tags$pre(
+        style = "padding: 15px; border-radius: 5px; overflow-x: auto;",
+        tags$code(code_text)
       )
     )
   })

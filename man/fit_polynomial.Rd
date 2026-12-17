@@ -11,6 +11,7 @@ fit_polynomial(
   time = "time",
   speaker = "speaker",
   tone = "tone",
+  item = NULL,
   degree = 2,
   time_normalised = c("auto", "no", "yes")
 )
@@ -27,10 +28,15 @@ cross-speaker comparison.}
 \item{time}{Column name of time within each token. Default \code{"time"}.}
 
 \item{speaker}{Column name of speaker ID, carried through to the
-output (see "Speaker and tone" below). Default \code{"speaker"}.}
+output (see "Speaker, tone and item" below). Default \code{"speaker"}.}
 
 \item{tone}{Column name of tone category, carried through to the
-output (see "Speaker and tone" below). Default \code{"tone"}.}
+output (see "Speaker, tone and item" below). Default \code{"tone"}.}
+
+\item{item}{Optional column name of the item (the word or syllable
+type), carried through to the output after \code{tone} (see "Speaker, tone
+and item" below). A mixed model of the coefficients should include
+it. Default \code{NULL}, no item column.}
 
 \item{degree}{Polynomial degree. One of \code{1}, \code{2}, or \code{3}. Default \code{2}.}
 
@@ -42,9 +48,10 @@ already normalised to \verb{[0, 1]}). See \code{\link[=resolve_time_norm]{resolv
 }
 \value{
 A token-level data frame with one row per token, containing
-the \code{token}, \code{speaker}, \code{tone}, and coefficient columns \code{c0},
-\code{c1}, ..., \verb{c\{degree\}}. The attribute \code{time_prenormalised} records
-whether the time column was treated as already normalised.
+the \code{token}, \code{speaker}, \code{tone}, \code{item} (when given) and coefficient
+columns \code{c0}, \code{c1}, ..., \verb{c\{degree\}}. The attribute
+\code{time_prenormalised} records whether the time column was treated as
+already normalised.
 }
 \description{
 For each token, normalises the time axis to \verb{[-1, 1]}, constructs a
@@ -104,14 +111,15 @@ with fewer than \code{degree + 1} samples gets \code{NA} for all coefficients. S
 does a token with no samples.
 }
 
-\subsection{Speaker and tone}{
+\subsection{Speaker, tone and item}{
 
-\code{speaker} and \code{tone} are read once per token. Each token takes the most
-frequent non-empty value among its rows with f0 (a finite f0, and above 0
-in a column in Hz, as in "Edge cases"). A tie goes to the value that comes
-first in time. So a label column that changes within
-a token, such as a tone tier from a TextGrid with \code{""} in the silences,
-gives the same result in any row order, with or without rows without f0.
+\code{speaker}, \code{tone} and \code{item} (when given) are read once per token. Each
+token takes the most frequent non-empty value among its rows with f0 (a
+finite f0, and above 0 in a column in Hz, as in "Edge cases"). A tie goes
+to the value that comes first in time. So a label column that changes
+within a token, such as a tone tier from a TextGrid with \code{""} in the
+silences, gives the same result in any row order, with or without rows
+without f0.
 }
 }
 \examples{

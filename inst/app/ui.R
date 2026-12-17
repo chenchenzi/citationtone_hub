@@ -84,7 +84,7 @@ ui <- fluidPage(
       }
       .tone-letters { font-family: 'Shinytone Tone Letters', 'Charis SIL', 'Doulos SIL', 'Gentium Plus', serif; font-weight: 400; white-space: nowrap; }
       span.tone-letters { font-size: 1.35em; line-height: 0; }
-      #visualise_guide strong, #normalise_guide strong, #view_guide strong, #inspect_guide strong, #model_guide strong, #gca_guide strong, #gamm_guide strong, #summarise_guide strong { font-weight: 900; color: #3a3a3a; }
+      #visualise_guide strong, #normalise_guide strong, #view_guide strong, #inspect_guide strong, #model_guide strong, #model_next strong, #gca_guide strong, #gamm_guide strong, #summarise_guide strong { font-weight: 900; color: #3a3a3a; }
       /* The top menu (About, F0 Analysis, ...) a step larger than the sub-tabs
          below it (14.4 px), and still smaller than the logo. On a full-width
          menu (992 px and up; narrower windows fold it into the toggle), 28 px
@@ -112,6 +112,12 @@ ui <- fluidPage(
       details.guide-box[open] > summary.guide-summary::before { transform: rotate(90deg); }
       details.guide-box > .guide-body { margin-top: 8px; }
       details.guide-box > .guide-body > *:last-child { margin-bottom: 0; }
+      /* A guide box inside a guide box (Model: Polynomials, Before you
+         compare coefficients) sits on white, so it reads as a sub-panel. */
+      #model_next details.guide-box details.guide-box { background-color: #fff; margin: 4px 0 0; }
+      /* The Next steps code block, scrolled to from the box's Show R code
+         link, clears the fixed navbar. */
+      #model_next_code { scroll-margin-top: 80px; }
       /* Small preview tables in a sidebar (Start page and F0 Extraction
          metadata): a wide one scrolls sideways inside the sidebar. The thin
          scrollbar is styled so it stays visible where the system would hide it. */
@@ -364,6 +370,7 @@ ui <- fluidPage(
         }
         watchForCode('r_code_output');
         watchForCode('model_r_code');
+        watchForCode('model_next_code');
         watchForCode('gca_r_code');
         watchForCode('gamm_r_code');
         watchForCode('summarise_r_code');
@@ -1493,7 +1500,7 @@ ui <- fluidPage(
                         tags$div(class = "rpkg-body",
                           tags$h3("shinytone ", tags$span(
                             style = "font-weight: 500; color: #78c2ad; font-size: 0.92rem; vertical-align: middle; margin-left: 6px;",
-                            "v1.0.0"
+                            "v1.1.0"
                           )),
                           tags$p(class = "rpkg-sub",
                             "An R package for citation tone research — ",
@@ -1540,7 +1547,7 @@ ui <- fluidPage(
                               "(", tags$code('citation("shinytone")'), " prints both):",
                               tags$br(),
                               "Xu, C., & Zhang, C. (2026). shinytone: A Citation Tone Research Hub ",
-                              "(Version 1.0.0) [Computer software]. Zenodo. ",
+                              "(Version 1.1.0) [Computer software]. Zenodo. ",
                               tags$a(href = "https://doi.org/10.5281/zenodo.22632508",
                                      target = "_blank", rel = "noopener noreferrer",
                                      "doi:10.5281/zenodo.22632508"),
@@ -1757,7 +1764,7 @@ ui <- fluidPage(
                             tags$blockquote(style = "border-left: 3px solid #78c2ad; padding-left: 12px; color: #555; font-size: 0.88rem;",
                               "Xu, C., & Zhang, C. (2026). ",
                               tags$em("shinytone: A citation tone research hub"),
-                              ". R package version 1.0.0. ",
+                              ". R package version 1.1.0. ",
                               tags$a(href = "https://chenchenzi.github.io/citationtone_hub/",
                                      target = "_blank", "chenchenzi.github.io/citationtone_hub")
                             ),
@@ -1892,8 +1899,10 @@ ui <- fluidPage(
                                                  tags$div(class = "plot-spinner")
                                                ),
                                                uiOutput("model_plot_block"),
+                                               uiOutput("model_next"),
                                                DT::dataTableOutput("model_data"),
-                                               uiOutput("model_r_code")),
+                                               uiOutput("model_r_code"),
+                                               uiOutput("model_next_code")),
                                       tabPanel("Model: GCA",
                                                uiOutput("gca_guide"),
                                                uiOutput("gca_track_edges"),

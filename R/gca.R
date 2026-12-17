@@ -7,7 +7,9 @@
 #     last
 #   * orthogonal polynomials of the requested degree on normalised time
 #   * fixed effects: (ot1 + ... + otK) * tone
-#   * conventional random effects on speaker and item
+#   * conventional random effects on speaker and item, and on each speaker's
+#     tones (speaker:tone, Mirman's Subject:Condition) when there are at
+#     least 3 speakers
 #
 # For non-standard model structures, use lme4::lmer() directly.
 #
@@ -21,7 +23,8 @@
 #' @description
 #' Fits a Growth Curve Analysis model to f0 contours: a linear mixed-effects
 #' regression of f0 on orthogonal polynomial terms of time, interacted with
-#' tone, with conventional by-speaker and by-item random effects. GCA is a
+#' tone, with conventional by-speaker, by-speaker-and-tone and by-item
+#' random effects. GCA is a
 #' standard analysis framework for time-varying dynamic speech data
 #' (Mirman 2014; Xu & Zhang 2024) and is the recommended approach when
 #' you want statistical inference about per-tone shape parameters such as
@@ -51,10 +54,14 @@
 #' 2. Keep the rows the model fits: a finite normalised time, f0 (a
 #'    finite value, above 0 in a column in Hz that [hz_f0_columns()]
 #'    finds) and a tone, and a speaker and item where the model has a term
-#'    for them. Build orthogonal polynomial terms
+#'    for them. With fewer than 3 speakers in these rows, or no more rows
+#'    than the speaker-by-tone term has random effects, leave that term out
+#'    (see `random_slope_speaker_tone`). Build orthogonal polynomial terms
 #'    `ot1`, `ot2`, ..., `otK` on the normalised time of these rows using
 #'    [stats::poly()], caching the basis coefficients so that
-#'    [predict_gca()] can reuse them. Rows without f0 inside a token then
+#'    [predict_gca()] can reuse them. Each term is scaled to a standard
+#'    deviation of 1 (see "Scale of the time terms" below). Rows without f0
+#'    inside a token then
 #'    leave the coefficients unchanged, and rows with no time (a landmark
 #'    axis outside its tier, or outside a segment's first-to-last f0) are
 #'    left out.
@@ -62,7 +69,8 @@
 #'    `f0 ~ (ot1 + ... + otK) * tone + (random effects)` using the
 #'    options below to decide which random effects to include.
 #' 4. Fit the model with REML, capturing any convergence warning so the
-#'    caller can decide whether to act on it.
+#'    caller can decide whether to act on it, and record whether the fit is
+#'    singular ([lme4::isSingular()]).
 #' 5. Return everything bundled as an S3 object of class
 #'    `"shinytone_gca"`, so downstream helpers ([predict_gca()],
 #'    `summary()`, etc.) have what they need.
@@ -79,13 +87,44 @@
 #' Higher degrees increase model complexity and the risk of
 #' over-fitting; they also slow the fit and can degrade convergence.
 #'
+#' ## Scale of the time terms
+#'
+#' [stats::poly()] returns columns of unit length, so on N rows each term
+#' has a standard deviation of about \eqn{1/\sqrt{N}}{1/sqrt(N)} (0.005 on
+#' 38,000 rows). Random slopes on such small values make [lme4::lmer()]
+#' converge slowly. `fit_gca()` therefore multiplies every term by
+#' \eqn{\sqrt{N - 1}}{sqrt(N - 1)} (`ot_scale` in the result), which gives
+#' each a standard deviation of 1. This is a linear rescaling. The fitted
+#' curves, t values and tests are unchanged, up to optimiser tolerance. The
+#' `ot` coefficients, their standard errors and the SDs of the random `ot`
+#' slopes change units. A coefficient on `otk` is the change in f0 per
+#' standard deviation of that term. Versions up to 1.0.0 did not rescale,
+#' so their `ot` coefficients are `ot_scale` times larger. lme4's check for
+#' a singular fit depends on the scale of the slopes, so a fit can now be
+#' reported as singular where it was not before, or the reverse.
+#'
 #' ## Choosing the random-effects structure
 #'
-#' The defaults follow conventional GCA practice for citation-tone work:
-#' by-speaker random intercepts and slopes on the polynomial terms,
-#' plus a by-item random intercept. Add by-item slopes if items vary
+#' The defaults follow conventional GCA practice for citation-tone work
+#' (Mirman 2014): by-speaker random intercepts and slopes on the
+#' polynomial terms, the same for each speaker and tone pairing
+#' (`speaker:tone`), plus a by-item random intercept. The speaker-by-tone
+#' term lets each speaker produce each tone with their own height and
+#' shape. Without it, differences in tone shape are tested against how
+#' much single f0 samples vary, not against how much speakers differ, and
+#' their standard errors come out too small. On [sample_f0] they were 2 to
+#' 5 times smaller for `ot1` and `ot2`. Add by-item slopes if items vary
 #' systematically in shape, or drop random slopes when convergence is
 #' difficult.
+#'
+#' With f0 already centred on each speaker (`f0_st`, z-scores or log
+#' z-scores from [normalise_f0()]), the speaker-by-tone intercepts take up
+#' what the by-speaker intercepts would explain, so the by-speaker
+#' intercept variance can come out at or near 0 and the fit singular
+#' (`singular` in the result). This is expected, and the fixed effects can
+#' still be read. With the variance at 0, leaving that intercept out gives
+#' the same fit. To do so while keeping the by-speaker slopes, fit
+#' `(0 + ot1 + ... + otK | speaker)` with [lme4::lmer()] directly.
 #'
 #' @param data A long-format data frame with one row per f0 sample.
 #' @param f0,time,token,tone,speaker,item Column names for f0, time
@@ -103,6 +142,19 @@
 #'   by-speaker or by-item random slopes on the orthogonal-polynomial
 #'   terms (`ot1` ... `otK`). Default `TRUE` for speaker, `FALSE` for
 #'   item.
+#' @param random_slope_speaker_tone Logical; include a random intercept and
+#'   random slopes on `ot1` ... `otK` for each speaker and tone pairing,
+#'   `(1 + ot1 + ... + otK | speaker:tone)`, Mirman's (2014)
+#'   Subject:Condition term. Default `TRUE`, because tone is the effect
+#'   being tested and each speaker produces each tone a little differently.
+#'   Without this term, differences in tone shape are tested against how
+#'   much single f0 samples vary, and their p-values look stronger than
+#'   they are. The term needs at least 3 speakers in the rows the model
+#'   fits. With 1 speaker it is the same grouping as tone, and with 2 the
+#'   fit is singular. It also needs more rows than its random effects
+#'   (`degree + 1` for each speaker and tone pair), or [lme4::lmer()]
+#'   stops. When either is not met it is left out with a message, and
+#'   `speaker_tone_note` says why.
 #' @param time_normalised One of `"auto"` (default: detect an
 #'   already-normalised `[0, 1]` time column and use it as-is), `"no"`
 #'   (always rescale to `[0, 1]` within each token), or `"yes"` (declare
@@ -113,6 +165,9 @@
 #' * `formula_str`: user-readable formula string (with original column
 #'   names).
 #' * `poly_coefs`: coefs from [stats::poly()] needed by [predict_gca()].
+#' * `ot_scale`: the factor, \eqn{\sqrt{N - 1}}{sqrt(N - 1)}, that the
+#'   [stats::poly()] terms were multiplied by, also needed by
+#'   [predict_gca()].
 #' * `degree`: polynomial degree.
 #' * `col_names`: original column names (for back-mapping in summary
 #'   tables).
@@ -125,6 +180,17 @@
 #'   tone can stop short of 0 or 1, and [predict_gca()] then extrapolates
 #'   its curve to the ends.
 #' * `convergence_warning`: `NULL` or the captured warning message.
+#' * `singular`: logical; is the fit singular ([lme4::isSingular()])? Some
+#'   random effect then has a variance of 0, or is linearly dependent on the
+#'   others in its term, as with a correlation of -1 or 1.
+#' * `speaker_tone`: logical; does the model have the speaker-by-tone term?
+#'   `FALSE` when `random_slope_speaker_tone = FALSE`, or when the rows the
+#'   model fits have fewer than 3 speakers or too few rows for its random
+#'   effects.
+#' * `speaker_tone_note`: `NULL`, or the sentence saying why the
+#'   speaker-by-tone term was left out (also shown as a message).
+#' * `counts`: the number of observations, speakers, items, tokens and
+#'   tones in the rows the model fits, as a named integer vector.
 #'
 #' @seealso
 #' * [predict_gca()] for prediction on a time grid.
@@ -160,8 +226,12 @@
 #'                speaker = "speaker",
 #'                item    = "char",
 #'                degree  = 2,
-#'                random_slope_speaker = FALSE,
-#'                random_slope_item    = FALSE)
+#'                random_slope_speaker      = FALSE,
+#'                random_slope_item         = FALSE,
+#'                random_slope_speaker_tone = TRUE)   # the default
+#' gca$formula_str
+#' # f0_st ~ (ot1 + ot2) * tone + (1 | speaker) +
+#' #   (1 + ot1 + ot2 | speaker:tone) + (1 | char)
 #' predict_gca(gca, n = 100)
 #' }
 #' @export
@@ -180,6 +250,7 @@ fit_gca <- function(data,
                     random_intercept_item     = TRUE,
                     random_slope_speaker      = TRUE,
                     random_slope_item         = FALSE,
+                    random_slope_speaker_tone = TRUE,
                     time_normalised           = c("auto", "no", "yes")) {
 
   time_normalised <- match.arg(time_normalised)
@@ -215,14 +286,57 @@ fit_gca <- function(data,
   # column (the random effects below; with none chosen, the model gets
   # (1 | item)). A missing value in a column the model does not use keeps
   # the row, as before.
-  uses_speaker <- random_slope_speaker || random_intercept_speaker
-  uses_item    <- random_slope_item || random_intercept_item || !uses_speaker
-  fit_rows <- is.finite(dat$.time_norm) &
+  base_rows <- is.finite(dat$.time_norm) &
     is.finite(suppressWarnings(as.numeric(dat[[f0]]))) &
     f0_rows(dat, f0) &                 # 0 in a column in Hz is no f0
     !is.na(dat[[tone]])
-  if (uses_speaker) fit_rows <- fit_rows & !is.na(dat[[speaker]])
-  if (uses_item)    fit_rows <- fit_rows & !is.na(dat[[item]])
+  model_rows <- function(speaker_tone) {
+    uses_speaker <- random_slope_speaker || random_intercept_speaker || speaker_tone
+    uses_item    <- random_slope_item || random_intercept_item || !uses_speaker
+    rows <- base_rows
+    if (uses_speaker) rows <- rows & !is.na(dat[[speaker]])
+    if (uses_item)    rows <- rows & !is.na(dat[[item]])
+    rows
+  }
+
+  # Speaker x tone needs 3 or more speakers in the rows it would fit. With 1
+  # speaker, speaker:tone has the same levels as tone, so it soaks up the
+  # tone effect it should test (lmerTest then gives a denominator df near
+  # 0, with no warning); with 2 the fit is singular. lme4 also stops when
+  # the rows are no more than the term's random effects (degree + 1 for
+  # each speaker and tone pair), which sparse data can reach where the
+  # model without the term still fits. Leave it out and say so, rather
+  # than fail: the rest of the model is still worth fitting. The app's
+  # Show R code makes the same check (gca_st_check(), gca_ui.R).
+  speaker_tone      <- isTRUE(random_slope_speaker_tone)
+  speaker_tone_note <- NULL
+  fit_rows <- model_rows(speaker_tone)
+  if (speaker_tone) {
+    spk     <- dat[[speaker]][fit_rows]
+    n_spk   <- length(unique(spk))
+    n_rows  <- sum(fit_rows)
+    n_pairs <- nrow(unique(data.frame(spk, dat[[tone]][fit_rows])))
+    n_re    <- n_pairs * (degree + 1)
+    why <- if (n_spk < 3) {
+      paste0("the rows the model fits have ",
+             if (n_spk == 0) "no speakers" else
+               paste0("only ", n_spk, if (n_spk == 1) " speaker" else " speakers"),
+             ", and it needs at least 3")
+    } else if (n_rows <= n_re) {
+      paste0("the rows the model fits have only ", n_rows, " f0 samples, and ",
+             "it needs more than ", n_re, " (", degree + 1, " for each of the ",
+             n_pairs, " speaker and tone pairs)")
+    }
+    if (!is.null(why)) {
+      speaker_tone <- FALSE
+      speaker_tone_note <- paste0(
+        "Speaker \u00d7 tone was left out because ", why, ". Differences in ",
+        "tone shape are then tested against how much single f0 samples vary, ",
+        "so p-values will look stronger than they are.")
+      message(speaker_tone_note)
+      fit_rows <- model_rows(FALSE)   # NA speaker rows may now stay
+    }
+  }
   if (!all(fit_rows)) dat <- dat[fit_rows, , drop = FALSE]
   if (length(unique(dat$.time_norm)) <= degree) {
     stop("Too few rows to fit: a degree ", degree, " curve needs at least ",
@@ -231,10 +345,17 @@ fit_gca <- function(data,
   }
 
   # Orthogonal polynomials; cache coefs so predict_gca() can reuse the basis.
+  # poly() gives columns of unit length, so each has an SD of about
+  # 1 / sqrt(N): random slopes on values that small make lmer() take many
+  # times longer (181 s in place of about 25 s on sample_f0, f0_st, with
+  # speaker x tone).
+  # Scaled to SD 1, the model is the same up to optimiser tolerance; only the
+  # ot coefficients change units.
   poly_matrix <- stats::poly(dat$.time_norm, degree)
   poly_coefs  <- attr(poly_matrix, "coefs")
+  ot_scale    <- sqrt(nrow(dat) - 1)
   ot_names    <- paste0("ot", seq_len(degree))
-  for (i in seq_len(degree)) dat[[ot_names[i]]] <- poly_matrix[, i]
+  for (i in seq_len(degree)) dat[[ot_names[i]]] <- poly_matrix[, i] * ot_scale
 
   # Internal short names for formula building. Original columns are retained
   # so users can still locate them after the fit.
@@ -255,6 +376,10 @@ fit_gca <- function(data,
   } else if (random_intercept_speaker) {
     random_parts <- c(random_parts, "(1 | .speaker)")
   }
+  if (speaker_tone) {
+    random_parts <- c(random_parts,
+                      paste0("(1 + ", ot_terms, " | .speaker:.tone)"))
+  }
   if (random_slope_item) {
     random_parts <- c(random_parts,
                       paste0("(1 + ", ot_terms, " | .item)"))
@@ -273,6 +398,10 @@ fit_gca <- function(data,
                         paste0("(1 + ", ot_terms, " | ", speaker, ")"))
   } else if (random_intercept_speaker) {
     display_random <- c(display_random, paste0("(1 | ", speaker, ")"))
+  }
+  if (speaker_tone) {
+    display_random <- c(display_random,
+                        paste0("(1 + ", ot_terms, " | ", speaker, ":", tone, ")"))
   }
   if (random_slope_item) {
     display_random <- c(display_random,
@@ -294,17 +423,29 @@ fit_gca <- function(data,
     }
   )
 
+  # The groups in the rows the model fits, for a summary that matches the
+  # fit (a speaker with no f0 does not count). NA is not a group.
+  n_groups <- function(x) length(unique(x[!is.na(x)]))
+  counts <- c(observations = nrow(dat), speakers = n_groups(dat[[speaker]]),
+              items = n_groups(dat[[item]]), tokens = n_groups(dat[[token]]),
+              tones = n_groups(dat$.tone))
+
   structure(
     list(
       model               = model,
       formula_str         = display_formula,
       poly_coefs          = poly_coefs,
+      ot_scale            = ot_scale,
       degree              = degree,
       col_names           = list(f0 = f0, time = time, token = token,
                                  tone = tone, speaker = speaker, item = item),
       time_prenormalised  = ts$prenormalised,
       time_coverage       = time_coverage,
-      convergence_warning = warn_msg
+      convergence_warning = warn_msg,
+      singular            = lme4::isSingular(model),
+      speaker_tone        = speaker_tone,
+      speaker_tone_note   = speaker_tone_note,
+      counts              = counts
     ),
     class = "shinytone_gca"
   )
@@ -325,8 +466,8 @@ fit_gca <- function(data,
 #' 1. Build a `(time, tone)` grid with `n` evenly-spaced points across
 #'    `[0, 1]` for every tone level the model knows about.
 #' 2. Re-compute the orthogonal polynomial basis on that grid using the
-#'    cached coefficients from [fit_gca()] (this ensures the basis
-#'    matches what the model was fit with, not a fresh one).
+#'    cached coefficients and scale from [fit_gca()] (this ensures the
+#'    basis matches what the model was fit with, not a fresh one).
 #' 3. Call [stats::predict()] on the lme4 model with `re.form = NA`, so
 #'    only fixed effects contribute (random effects are integrated out
 #'    to the population mean).
@@ -375,9 +516,11 @@ predict_gca <- function(gca_obj, n = 100) {
                           stringsAsFactors = FALSE)
   newdata$.tone <- factor(newdata$.tone, levels = tone_levels)
 
+  # The scale fit_gca() gave the terms (1 for a fit made before it did)
+  ot_scale  <- if (is.null(gca_obj$ot_scale)) 1 else gca_obj$ot_scale
   poly_pred <- stats::poly(newdata$.time_norm, degree, coefs = poly_coefs)
   for (k in seq_len(degree)) {
-    newdata[[paste0("ot", k)]] <- poly_pred[, k]
+    newdata[[paste0("ot", k)]] <- poly_pred[, k] * ot_scale
   }
 
   # lme4 needs the grouping factors present even with re.form = NA;

@@ -314,6 +314,13 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         tags$div(style = "font-size: 0.75rem; color: #888; margin: -8px 0 10px 0;",
                  "A dip or peak beyond both endpoints larger than this can add a middle digit (reference-line scale)."),
 
+        # --- Which method's numeral the shape name describes ---
+        selectInput("sum_shape_from", "Shape name based on:",
+                    choices = c("Interval numeral" = "interval",
+                                "Reference-line numeral" = "refline"),
+                    selected = if (identical(isolate(input$sum_shape_from), "refline")) "refline"
+                               else "interval"),
+
         # --- Action buttons ---
         actionButton("sum_button", "Convert to Chao Digits"),
         div(style = "margin-top: 4px;",
@@ -541,10 +548,11 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     turn_th <- input$sum_turn_threshold
     if (!is.numeric(turn_th) || length(turn_th) != 1 || is.na(turn_th) || turn_th < 0)
       turn_th <- 0.5
+    shape_from <- if (identical(input$sum_shape_from, "refline")) "refline" else "interval"
     chao <- shown(contour_to_chao(
       contour_data,
       tone_col  = "tone", time_col = "time", f0_col = "f0_predicted",
-      threshold = turn_th
+      threshold = turn_th, shape_from = shape_from
     ), "Chao conversion failed")
     if (is.null(chao)) return()
     f0_min <- attr(chao, "f0_min")
@@ -683,6 +691,7 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       cols         = mean_cols,
       boundary_tol = boundary_tol,
       turn_threshold = turn_th,
+      shape_from   = shape_from,
       f0_min       = f0_min,
       f0_max       = f0_max
     ))
@@ -739,7 +748,10 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     )
 
     header_row1_cells <- c(header_row1_cells, list(
-      tags$th(style = th_style, rowspan = 2, "Shape"),
+      tags$th(style = th_style, rowspan = 2,
+              HTML(paste0("Shape<br><span style='font-weight:normal; font-size:0.72rem; color:#888;'>",
+                          if (params$shape_from == "interval") "from interval" else "from reference-line",
+                          "</span>"))),
       tags$th(style = th_style, rowspan = 2,
               HTML(paste0("Dip / peak<br><span style='font-weight:normal; font-size:0.72rem; color:#888;'>sampled above ",
                           params$turn_threshold, "</span>"))),
@@ -975,6 +987,7 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         check.names = FALSE, stringsAsFactors = FALSE
       )
       export$Shape <- result$contour_shape
+      export$`Shape based on` <- if (sum_params()$shape_from == "interval") "Int Numeral" else "Ref Numeral"
       export$`Dip/peak` <- result$turn_kind
       export$`Dip/peak size (Chao units)` <- round(result$turn_size, 3)
       export$`Movement (Chao units)` <- round(result$move, 3)
@@ -1082,6 +1095,7 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         if (fit_fun == "gamm") 200 else 100, ')\n\n')
     }
 
+    shape_col <- if (identical(params$shape_from, "refline")) "refline" else "interval"
     code_text <- paste0(
       if (!is.null(lz) || !is.null(mc)) 'library(shinytone)\n' else "",
       'library(ggplot2)\n\n',
@@ -1153,7 +1167,10 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       'chao_summary <- do.call(rbind, results)\n\n',
       '# Step 4: IPA tone letters, one per digit (1 = \u02e9 ... 5 = \u02e5)\n',
       'chao_summary$refline_letters <- chartr("12345", "\u02e9\u02e8\u02e7\u02e6\u02e5", chao_summary$refline)\n',
-      'chao_summary$interval_letters <- chartr("12345", "\u02e9\u02e8\u02e7\u02e6\u02e5", chao_summary$interval)\n',
+      'chao_summary$interval_letters <- chartr("12345", "\u02e9\u02e8\u02e7\u02e6\u02e5", chao_summary$interval)\n\n',
+      '# Step 5: Shape names, from the ', if (shape_col == "interval") 'interval' else 'reference-line', ' numerals\n',
+      'chao_summary$shape <- vapply(chao_summary$', shape_col, ', shinytone::classify_contour,\n',
+      '                             character(1), USE.NAMES = FALSE)\n',
       'print(chao_summary)\n'
     )
 

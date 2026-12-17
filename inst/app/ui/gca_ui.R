@@ -155,15 +155,39 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
           tags$li(tags$strong("ot3"), " (cubic) captures the asymmetry of curvature.")
         ),
         tags$p(style = "margin-bottom: 8px;",
+          "Each term is scaled to a standard deviation of 1, so its coefficient is the change",
+          " in f0 per standard deviation of the term. The scaling speeds up the fit and leaves",
+          " the curves and tests unchanged."
+        ),
+        tags$strong("Random effects:"),
+        tags$p(style = "margin-bottom: 8px;",
+          "By default each speaker gets their own intercept and polynomial slopes,",
+          " and each item its own intercept. ",
+          tags$strong("Speaker \u00d7 tone"), " (on by default) adds ",
+          tags$code(style = code_style, "(1 + ot1 + ot2 | speaker:tone)"),
+          ", so each speaker also gets their own height and shape for each tone.",
+          " Without it, differences in tone shape are tested against how much single",
+          " f0 samples vary, not against how much speakers differ, and the p-values",
+          " look stronger than they are. It needs 3 or more speakers. With fewer,",
+          " the fit leaves it out and says so above the results.",
+          " With f0 already centred on each speaker (",
+          tags$code(style = code_style, "f0_st"), ", z-scores), Speaker \u00d7 tone absorbs",
+          " the variation in speaker intercepts. Their variance can then be estimated at or",
+          " near 0, and lme4 may call the fit singular. This is expected, and the fixed",
+          " effects can still be read. When that is the only problem, a grey note above the",
+          " results says so."
+        ),
+        tags$p(style = "margin-bottom: 8px;",
           tags$strong("Contrast coding:"), " Treatment (Dummy) Coding is used here."
         ),
         tags$p(style = "margin-bottom: 0;",
           tags$strong("Beyond the built-in options:"),
           " The checkboxes cover the common random-effect structures",
-          " (intercepts and polynomial slopes by speaker and by item), but",
-          " lme4 supports many more, e.g. by-speaker tone slopes, ",
+          " (intercepts and polynomial slopes by speaker, by item, and by speaker",
+          " and tone). Speaker \u00d7 tone is a lighter version of by-speaker tone slopes, ",
           tags$code(style = code_style, "(1 + (ot1 + ot2) * tone | speaker)"),
-          ", or uncorrelated terms via ",
+          ", with far fewer parameters (6 in place of 171 for 6 tones at degree 2).",
+          " lme4 supports many more structures, e.g. uncorrelated terms via ",
           tags$code(style = code_style, "||"), ".",
           " Click ", tags$strong("Show R code"), " to get a runnable script that",
           " reproduces the current fit, then edit its model formula to fit any",
@@ -292,6 +316,9 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
         tags$strong("Random slopes:"),
         checkboxInput("gca_rs_speaker", "Speaker", value = TRUE),
         checkboxInput("gca_rs_item", "Item", value = FALSE),
+        checkboxInput("gca_rs_speaker_tone", "Speaker \u00d7 tone", value = TRUE),
+        tags$p(style = "font-size: 0.78rem; color: #777; margin: -4px 0 0 0;",
+               "Each speaker's own height and shape for each tone. Needs 3 or more speakers."),
         tags$hr(),
         actionButton("gca_button", "Fit GCA Model"),
         div(style = "margin-top: 4px;",
@@ -335,10 +362,19 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
   gca_formula_str <- reactiveVal(NULL)
   gca_tone_estimates <- reactiveVal(NULL)
   gca_pairwise <- reactiveVal(NULL)
+  # The fit's speaker x tone decision (fit_gca(): speaker_tone, and the note
+  # when it was left out), with the data and sidebar settings it was made
+  # with, so the summary and the R code follow the fit, not only the checkbox.
+  gca_speaker_tone <- reactiveVal(NULL)
+  # What else the summary and the pairwise tables need from the fit: its
+  # counts (fit_gca(): counts, on the rows it fits), the singular-fit note,
+  # its degree and the user's columns it was fitted with.
+  gca_fit_info <- reactiveVal(NULL)
   # A new file, or new rows from the Start page (data_version): clear the old fit
   observeEvent({ input$uploadfile; if (!is.null(data_version)) data_version() }, {
     for (rv in list(gca_model, gca_fixef_table, gca_convergence_warning, gca_plot_data,
-                    gca_obs_data, gca_formula_str, gca_tone_estimates, gca_pairwise)) rv(NULL)
+                    gca_obs_data, gca_formula_str, gca_tone_estimates, gca_pairwise,
+                    gca_speaker_tone, gca_fit_info)) rv(NULL)
   }, ignoreInit = TRUE, ignoreNULL = FALSE)
   gca_pairwise_visible <- reactiveVal(FALSE)
 
@@ -351,6 +387,12 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
       return()
     }
     gca_pairwise_visible(!gca_pairwise_visible())
+    # Made the first time they are shown after a fit, not with every fit:
+    # below 3000 rows emmeans uses Kenward-Roger df, which can take minutes.
+    if (gca_pairwise_visible() && is.null(gca_pairwise())) {
+      info <- gca_fit_info()
+      gca_pairwise(gca_pairwise_tables(gca_model(), info$degree, info$cols))
+    }
   })
 
   # The fit's own names (fit_gca(): .tone, .speaker, .item, .f0) shown as the
@@ -369,6 +411,218 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     x
   }
 
+  # What decides whether fit_gca() keeps the speaker x tone term: the data
+  # `df` itself, its columns, the degree and the random-effect boxes. A fit
+  # made with the same ones tells the R code what it did. The data is in so
+  # that new rows under the same settings (a Curate re-run, say) do not
+  # reuse an old decision; identical() on the same data object is a
+  # pointer check, so this costs nothing while the data stays.
+  gca_st_key <- function(df) {
+    list(df, input$gca_dataset, input$gca_f0_var, input$gca_time_var, input$gca_token_var,
+         input$gca_tone_var, input$gca_speaker_var, input$gca_item_var,
+         as.integer(input$gca_degree),
+         isTRUE(input$gca_ri_speaker), isTRUE(input$gca_ri_item),
+         isTRUE(input$gca_rs_speaker), isTRUE(input$gca_rs_item),
+         isTRUE(input$gca_rs_speaker_tone))
+  }
+
+  # fit_gca()'s check for the speaker x tone term (R/gca.R), for the R code
+  # before a fit. In the rows the model fits with the term in (a time on
+  # fit_gca()'s axis, f0, a tone and a speaker, and an item when the model
+  # has an item term) it needs 3 or more speakers, and more rows than its
+  # random effects (degree + 1 for each speaker and tone pair). "" when it
+  # stays, "speakers" or "rows" when it is left out, and NA when the data
+  # cannot be read this way (the fit will then say what is wrong).
+  gca_st_check <- function(df, f0, time, token, tone, speaker, item, uses_item, degree) {
+    if (is.null(df) || !all(c(f0, time, token, tone, speaker, item) %in% names(df)))
+      return(NA_character_)
+    tn <- tryCatch(resolve_time_norm(df, time, token, quiet = TRUE, f0 = f0)$time_norm,
+                   error = function(e) NULL)
+    if (is.null(tn)) return(NA_character_)
+    x <- df[[f0]]
+    if (is.factor(x)) x <- as.character(x)
+    x  <- suppressWarnings(as.numeric(x))
+    ok <- is.finite(tn) & is.finite(x) & !is.na(df[[tone]]) & !is.na(df[[speaker]])
+    if (f0 %in% hz_f0_columns(df[f0])) ok <- ok & x > 0   # 0 Hz is no f0
+    if (uses_item) ok <- ok & !is.na(df[[item]])
+    spk <- df[[speaker]][ok]
+    if (length(unique(spk)) < 3) return("speakers")
+    if (sum(ok) <= nrow(unique(data.frame(spk, df[[tone]][ok]))) * (degree + 1))
+      return("rows")
+    ""
+  }
+
+  # "a", "a and b", "a, b and c"
+  gca_and <- function(x) {
+    if (length(x) < 2) return(x)
+    paste(paste(x[-length(x)], collapse = ", "), "and", x[length(x)])
+  }
+
+  # lme4 reports a singular fit only as a console message. Say so above the
+  # results, and name what has no variation, in the user's columns. With f0
+  # already centred on each speaker (f0_st, z-scores), speaker:tone takes up
+  # the by-speaker intercepts, so their variance goes to 0, or near 0 with
+  # the intercepts an exact combination of the speaker slopes (a correlation
+  # of -1 or 1 with one of them, say). When that is the only singularity
+  # and the speaker slopes are not linearly dependent on their own, it is
+  # expected and the fixed effects can be read, so the note is a grey line
+  # (calm = TRUE). Otherwise it is amber. With the intercepts at 0, the model
+  # without them, (0 + ot1 + ot2 | speaker), has the same optimum, so the
+  # line says it gives practically the same estimates. Near 0 that model is
+  # a different one, and its refit can stay singular (1 of 25 subsets of 3
+  # to 6 speakers of sample_f0), so the line says only how to fit it. The
+  # boxes cannot drop the intercept alone, as the slopes box brings its own.
+  # A list(text, calm), or NULL when the fit is not singular.
+  gca_singular_note <- function(model, cols) {
+    if (!isTRUE(tryCatch(lme4::isSingular(model), error = function(e) FALSE))) return(NULL)
+    vc <- lme4::VarCorr(model)
+    # How many dimensions each term's random effects lack: the eigenvalues
+    # of its relative covariance under 1e-8, the square of the tolerance on
+    # the diagonals of the factor that isSingular() uses. Not the number of
+    # zero diagonals: once the intercept's diagonal is 0, a slope's can be
+    # too while the slopes still vary freely.
+    n0 <- vapply(lme4::getME(model, "Tlist"), gca_lacking, 0)
+    gca_singular_text(lapply(vc, attr, "stddev"), lapply(vc, attr, "correlation"),
+                      stats::sigma(model), n0, cols)
+  }
+  gca_lacking <- function(m)
+    sum(eigen(tcrossprod(m), symmetric = TRUE, only.values = TRUE)$values < 1e-8)
+  # The note from the fit's numbers: per term (named by its grouping, as
+  # .speaker:.tone), the SDs and correlations of VarCorr(), the residual SD,
+  # and the dimensions it lacks (n0). A function of numbers only, so tests
+  # can give it each case.
+  gca_singular_text <- function(sds, cors, sig, n0, cols) {
+    zero <- character(0)
+    for (g in names(sds)) {
+      for (nm in names(sds[[g]])[sds[[g]] < 1e-4 * sig])
+        zero <- c(zero, paste(gca_user_names(g, cols),
+                              if (nm == "(Intercept)") "intercepts" else paste(nm, "slopes")))
+    }
+    sing <- names(n0)[n0 > 0]
+    dep  <- " random effects are linearly dependent, so one is perfectly predicted by the others."
+    what <- if (length(zero)) {
+      paste0("The model finds no variation in the ", gca_and(zero), ".")
+    } else if (length(sing)) {
+      paste0("Some of the ", gca_and(gca_user_names(sing, cols)), dep)
+    } else {
+      paste0("Some", dep)
+    }
+    spk        <- cols[[".speaker"]]
+    st_in      <- ".speaker:.tone" %in% names(sds)
+    spk_zero   <- paste(spk, "intercepts")
+    spk_icept  <- spk_zero %in% zero && st_in
+    sd_s       <- sds[[".speaker"]]
+    spk_slopes <- setdiff(names(sd_s), "(Intercept)")
+    # The speaker slopes on their own: one with no variation (slope_zero;
+    # its correlations are then NaN), the pairs perfectly correlated, and
+    # whether they are linearly dependent (r_dep: the smallest eigenvalue of
+    # their correlation matrix near 0; with two slopes, a correlation near
+    # -1 or 1)
+    slope_zero <- any(paste(spk, spk_slopes, "slopes") %in% zero)
+    slopes_r1  <- character(0)
+    r_dep      <- FALSE
+    if (length(spk_slopes) > 1) {
+      r_s <- cors[[".speaker"]][spk_slopes, spk_slopes, drop = FALSE]
+      if (anyNA(r_s)) {
+        slope_zero <- TRUE
+      } else {
+        pair <- which(upper.tri(r_s) & abs(r_s) > 0.999, arr.ind = TRUE)
+        slopes_r1 <- spk_slopes[sort(unique(c(pair)))]
+        r_dep <- min(eigen(r_s, symmetric = TRUE, only.values = TRUE)$values) < 1e-3
+      }
+    }
+    # One dimension lacking in the speaker term, and none elsewhere, with
+    # the slopes independent: then the intercept is at 0, or an exact
+    # combination of the slopes. Expected when the intercepts are at 0, or
+    # near 0 (an SD under a tenth of the residual SD).
+    sd_i <- if ("(Intercept)" %in% names(sd_s)) sd_s[["(Intercept)"]] else NA_real_
+    if (st_in && identical(sing, ".speaker") && n0[[".speaker"]] == 1 && !slope_zero && !r_dep &&
+        isTRUE(sd_i < 0.1 * sig) && (identical(zero, spk_zero) || !length(zero))) {
+      near <- character(0)
+      if (length(spk_slopes)) {
+        r <- cors[[".speaker"]]["(Intercept)", spk_slopes]
+        near <- spk_slopes[!is.na(r) & abs(r) > 0.999]
+      }
+      state <- if (length(zero)) "are estimated at 0"
+        else if (length(near)) paste0("are estimated near 0 and are perfectly correlated with",
+                                      " the ", gca_and(near), " slopes")
+        else paste0("are estimated near 0 and are linearly dependent on the ", spk, " slopes")
+      sl <- paste(spk_slopes, collapse = " + ")
+      tail <- if (length(zero)) {
+        paste0(if (length(spk_slopes))
+                 paste0("Replacing (1 + ", sl, " | ", spk, ") with (0 + ", sl, " | ", spk,
+                        ") in Show R code")
+               else "Unticking Random intercepts \u203a Speaker",
+               " gives practically the same estimates.")
+      } else {
+        paste0("The fixed effects can still be read. To fit without those intercepts, ",
+               "replace (1 + ", sl, " | ", spk, ") with (0 + ", sl, " | ", spk,
+               ") in Show R code.")
+      }
+      return(list(calm = TRUE, text = paste0(
+        "The fit is singular because the ", spk, " intercepts ", state, ". This is expected",
+        " when f0 is centred on each speaker (f0_st, z-scores), as Speaker \u00d7 tone",
+        " absorbs the variation in speaker intercepts. ", tail)))
+    }
+    advice <- if (spk_icept) {
+      how <- if (length(spk_slopes)) {
+        paste0("use (0 + ", paste(spk_slopes, collapse = " + "), " | ", spk,
+               ") in the formula from Show R code.")
+      } else {
+        "untick Random intercepts \u203a Speaker."
+      }
+      slopes_txt <- if (length(slopes_r1)) {
+        paste0(" The ", spk, " ", gca_and(slopes_r1), " slopes are also perfectly correlated,",
+               " so the fit may stay singular without the intercepts.")
+      } else if (r_dep) {
+        paste0(" The ", spk, " slopes are also linearly dependent, so the fit may stay",
+               " singular without the intercepts.")
+      }
+      rest <- length(setdiff(sing, ".speaker")) || length(setdiff(zero, spk_zero)) ||
+        isTRUE(n0[".speaker"] > 1)
+      paste0(" The ", spk, " intercepts at 0 are expected when f0 is centred on each",
+             " speaker (f0_st, z-scores), as Speaker \u00d7 tone absorbs the variation in",
+             " speaker intercepts. To leave them out, ", how, slopes_txt,
+             if (is.null(slopes_txt) && rest)
+               " The remaining random effects may call for a simpler structure.")
+    } else {
+      paste0(" The fixed effects can still be read, but a simpler structure for these",
+             " random effects may fit the data equally well.")
+    }
+    list(calm = FALSE, text = paste0("The fit is singular. ", what, advice))
+  }
+
+  # Pairwise tone comparisons (intercept-level + per polynomial slope).
+  # emmeans names the levels .tone1, .tone2 when they look like numbers;
+  # the contrasts then read tone1 - tone2, as in the fixed-effects table.
+  gca_pairwise_tables <- function(model, degree, user_cols) {
+    progress_id <- showNotification(
+      tagList(icon("spinner", class = "fa-spin"),
+              " Comparing tones... This may take a while."),
+      duration = NULL, closeButton = FALSE, type = "message"
+    )
+    on.exit(removeNotification(progress_id), add = TRUE)
+    ot_names <- paste0("ot", seq_len(degree))
+    pw_frame <- function(pw) {
+      df <- as.data.frame(pw)
+      if ("contrast" %in% names(df)) df$contrast <- gca_user_names(df$contrast, user_cols)
+      df
+    }
+    pw_tables <- list()
+    pw_tables$Intercept <- tryCatch({
+      at_list <- setNames(as.list(rep(0, degree)), ot_names)
+      emm <- emmeans::emmeans(model, ~ .tone, at = at_list)
+      pw_frame(pairs(emm, adjust = "tukey"))
+    }, error = function(e) NULL)
+    for (otn in ot_names) {
+      pw_tables[[otn]] <- tryCatch({
+        emt <- emmeans::emtrends(model, ~ .tone, var = otn)
+        pw_frame(pairs(emt, adjust = "tukey"))
+      }, error = function(e) NULL)
+    }
+    pw_tables
+  }
+
   # --- Core computation ---
   observeEvent(input$gca_button, {
     req(active_data())
@@ -376,10 +630,13 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
         input$gca_speaker_var, input$gca_tone_var,
         input$gca_f0_var)
 
-    # Progress notification — GCA can be slow on large datasets.
+    # Progress notification. GCA can be slow on large datasets, and Speaker
+    # x tone can make the fit several times slower.
     progress_id <- showNotification(
       tagList(icon("spinner", class = "fa-spin"),
-              " Fitting GCA model... This may take a while."),
+              " Fitting GCA model... This may take a while",
+              if (isTRUE(input$gca_rs_speaker_tone)) " (longer with Speaker \u00d7 tone)",
+              "."),
       duration = NULL, closeButton = FALSE, type = "message"
     )
     on.exit(removeNotification(progress_id), add = TRUE)
@@ -393,9 +650,10 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     # for the fixed-effects table, per-tone estimates, and pairwise tests.
     user_cols <- c(.tone = input$gca_tone_var, .speaker = input$gca_speaker_var,
                    .item = input$gca_item_var, .f0 = input$gca_f0_var)
+    df <- active_data()
     fit <- tryCatch(
       fit_gca(
-        active_data(),
+        df,
         f0      = input$gca_f0_var,
         time    = input$gca_time_var,
         token   = input$gca_token_var,
@@ -406,7 +664,8 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
         random_intercept_speaker  = isTRUE(input$gca_ri_speaker),
         random_intercept_item     = isTRUE(input$gca_ri_item),
         random_slope_speaker      = isTRUE(input$gca_rs_speaker),
-        random_slope_item         = isTRUE(input$gca_rs_item)
+        random_slope_item         = isTRUE(input$gca_rs_item),
+        random_slope_speaker_tone = isTRUE(input$gca_rs_speaker_tone)
       ),
       error = function(e) {
         showNotification(paste("Model fitting error:", gca_user_names(e$message, user_cols)),
@@ -425,6 +684,10 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     }
     gca_model(model)
     gca_formula_str(fit$formula_str)
+    gca_speaker_tone(list(key = gca_st_key(df), on = isTRUE(fit$speaker_tone),
+                          note = fit$speaker_tone_note))
+    gca_fit_info(list(counts = fit$counts, degree = degree, cols = user_cols,
+                      singular_note = gca_singular_note(model, user_cols)))
 
     # Fixed-effects table with the internal .tone renamed back to the user's
     # tone column, in main effects and interactions (gca_user_names()).
@@ -466,7 +729,7 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     # for the optional overlay. Same columns and dataset as the fit, so its
     # tone / time / f0_predicted schema lines up with predict_gca()'s output.
     obs_df <- tryCatch(
-      compute_mean_contour(active_data(),
+      compute_mean_contour(df,
                            token = input$gca_token_var,
                            f0    = input$gca_f0_var,
                            time  = input$gca_time_var,
@@ -474,28 +737,9 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
       error = function(e) NULL)
     gca_obs_data(obs_df)
 
-    # Pairwise tone comparisons (intercept-level + per polynomial slope).
-    # emmeans names the levels .tone1, .tone2 when they look like numbers;
-    # the contrasts then read tone1 - tone2, as in the fixed-effects table.
-    pw_frame <- function(pw) {
-      df <- as.data.frame(pw)
-      if ("contrast" %in% names(df)) df$contrast <- gca_user_names(df$contrast, user_cols)
-      df
-    }
-    pw_tables <- list()
-    pw_tables$Intercept <- tryCatch({
-      at_list <- setNames(as.list(rep(0, degree)), ot_names)
-      emm <- emmeans::emmeans(model, ~ .tone, at = at_list)
-      pw_frame(pairs(emm, adjust = "tukey"))
-    }, error = function(e) NULL)
-    for (k in seq_len(degree)) {
-      otn <- paste0("ot", k)
-      pw_tables[[otn]] <- tryCatch({
-        emt <- emmeans::emtrends(model, ~ .tone, var = otn)
-        pw_frame(pairs(emt, adjust = "tukey"))
-      }, error = function(e) NULL)
-    }
-    gca_pairwise(pw_tables)
+    # Pairwise tone comparisons: now if they are open, else when first shown.
+    gca_pairwise(if (isTRUE(gca_pairwise_visible()))
+                   gca_pairwise_tables(model, degree, user_cols))
   })
 
   # --- Summary box ---
@@ -505,18 +749,19 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     model <- gca_model()
     warn_msg <- gca_convergence_warning()
 
-    data <- active_data()
-    token_var <- input$gca_token_var
-    speaker_var <- input$gca_speaker_var
     tone_var <- input$gca_tone_var
-    item_var <- input$gca_item_var
     formula_display <- gca_formula_str()
+    info <- gca_fit_info()
 
+    # Counted on the rows the model fits (fit_gca(): counts), so a speaker
+    # with no f0 does not count, as in the speaker x tone note.
+    counts <- info$counts
+    if (is.null(counts)) counts <- c(speakers = NA, items = NA, tokens = NA, tones = NA)
     n_obs <- nrow(model@frame)
-    n_speakers <- length(unique(data[[speaker_var]]))
-    n_tokens <- length(unique(data[[token_var]]))
-    n_items <- length(unique(data[[item_var]]))
-    n_tones <- length(unique(data[[tone_var]]))
+    n_speakers <- counts[["speakers"]]
+    n_tokens <- counts[["tokens"]]
+    n_items <- counts[["items"]]
+    n_tones <- counts[["tones"]]
 
     # Build fixed effects HTML table
     th_style <- "padding: 4px 10px; border-bottom: 2px solid #ddd; text-align: center;"
@@ -544,7 +789,32 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
       tags$tr(cells)
     })
 
+    # fit_gca() left speaker x tone out (fewer than 3 speakers, or too few
+    # rows), or the fit is singular in a way that is not expected: say so
+    # first, since the p-values below are then too strong, or the model has
+    # a random effect the data does not support.
+    amber_note <- function(note) {
+      if (is.null(note)) return(NULL)
+      tags$div(
+        style = paste("background-color:#fff8e1; border-left:4px solid #e0a800;",
+                      "padding:10px 14px; margin:0 0 12px 0; border-radius:4px;",
+                      "color:#7a5d00; font-size:0.9rem;"),
+        tags$span(style = "color:#e0a800;", icon("exclamation-triangle")),
+        " ", note)
+    }
+
+    # A singular fit that is expected (gca_singular_note(): calm) gets a grey
+    # line, not an amber note
+    sing <- info$singular_note
+    grey_note <- function(note) tags$p(
+      style = "color:#666; font-size:0.85rem; margin:0 0 10px 0;",
+      icon("circle-info"), " ", note)
+
     tagList(
+      amber_note(gca_speaker_tone()$note),
+      if (!is.null(sing)) {
+        if (isTRUE(sing$calm)) grey_note(sing$text) else amber_note(sing$text)
+      },
       tags$div(
         style = "background-color: #fff8e1; border-left: 4px solid #ffc107; padding: 10px 14px; margin-bottom: 12px; border-radius: 4px; font-size: 0.88rem;",
         tags$strong("Model formula:"),
@@ -744,13 +1014,39 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     tone_var    <- input$gca_tone_var
     degree      <- as.integer(input$gca_degree)
     item_var    <- input$gca_item_var
-    ri_speaker  <- input$gca_ri_speaker
-    ri_item     <- input$gca_ri_item
-    rs_speaker  <- input$gca_rs_speaker
-    rs_item     <- input$gca_rs_item
+    ri_speaker  <- isTRUE(input$gca_ri_speaker)
+    ri_item     <- isTRUE(input$gca_ri_item)
+    rs_speaker  <- isTRUE(input$gca_rs_speaker)
+    rs_item     <- isTRUE(input$gca_rs_item)
+    df_now      <- tryCatch(active_data(), error = function(e) NULL)
 
     ot_names <- paste0("ot", 1:degree)
     ot_terms <- paste(ot_names, collapse = " + ")
+
+    # Speaker x tone as the fitted model has it: fit_gca() leaves it out when
+    # the rows the model fits have fewer than 3 speakers, or too few rows for
+    # its random effects. A fit made on this data with the settings now in
+    # the sidebar says what it did; before one, or after a change, the same
+    # check on the data decides. The check also gives the reason for the
+    # comment in the code ("" when it cannot tell).
+    st_asked <- isTRUE(input$gca_rs_speaker_tone)
+    st_fit   <- gca_speaker_tone()
+    st_fitted <- st_asked && !is.null(st_fit) && identical(st_fit$key, gca_st_key(df_now))
+    st_why   <- if (st_asked && !(st_fitted && isTRUE(st_fit$on)))
+                  gca_st_check(df_now, f0_var, time_var, token_var, tone_var, speaker_var,
+                               item_var, rs_item || ri_item, degree)
+    st_in    <- st_asked && (if (st_fitted) isTRUE(st_fit$on)
+                             else !st_why %in% c("speakers", "rows"))
+    st_term  <- paste0("(1 + ", ot_terms, " | ", speaker_var, ":", tone_var, ")")
+    st_left_out <- if (st_asked && !st_in) {
+      why <- switch(if (is.na(st_why)) "" else st_why,
+        speakers = " It needs 3 or more speakers.",
+        rows     = paste0(" It needs more f0 samples than its random effects, ",
+                          degree + 1, " for each speaker and tone pair."),
+        "")
+      paste0(paste(strwrap(paste0(st_term, " is left out, as in the app.", why),
+                           width = 76, prefix = "# "), collapse = "\n"), "\n")
+    }
 
     # Build random effects string
     random_parts <- c()
@@ -759,6 +1055,7 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     } else if (ri_speaker) {
       random_parts <- c(random_parts, paste0("(1 | ", speaker_var, ")"))
     }
+    if (st_in) random_parts <- c(random_parts, st_term)
     if (rs_item) {
       random_parts <- c(random_parts, paste0("(1 + ", ot_terms, " | ", item_var, ")"))
     } else if (ri_item) {
@@ -814,7 +1111,6 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     # else is rescaled per token from its first f0 to its last. The name goes
     # in too, as in resolve_time_norm(), so a token_t01 or time_prop column
     # keeps its decision after rows without f0 are removed.
-    df_now  <- tryCatch(active_data(), error = function(e) NULL)
     prenorm <- !is.null(df_now) && all(c(time_var, token_var) %in% names(df_now)) &&
       time_already_normalised(df_now[[time_var]], df_now[[token_var]], name = time_var)
     # The rescale is resolve_time_norm(f0 =)'s: from each token's first f0 to
@@ -851,11 +1147,12 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
 
     # The rows fit_gca() keeps before poly() (Part A5): a finite time and f0,
     # a tone, and a speaker and item only where the model has a term for
-    # them (with no random effect chosen, the model gets (1 | item)). poly()
-    # then builds its basis on the rows lmer() fits, so rows without f0 do
-    # not shift it and NA time never reaches it.
-    uses_speaker <- isTRUE(rs_speaker) || isTRUE(ri_speaker)
-    uses_item    <- isTRUE(rs_item) || isTRUE(ri_item) || !uses_speaker
+    # them (speaker x tone counts for speaker; with no random effect chosen,
+    # the model gets (1 | item)). poly() then builds its basis on the rows
+    # lmer() fits, so rows without f0 do not shift it and NA time never
+    # reaches it.
+    uses_speaker <- rs_speaker || ri_speaker || st_in
+    uses_item    <- rs_item || ri_item || !uses_speaker
     keep_conds <- unique(c("is.finite(time_norm)",
                            paste0("is.finite(", f0_var, ")"),
                            paste0("!is.na(", tone_var, ")"),
@@ -881,8 +1178,11 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
             collapse = "\n"), '\n\n',
       norm_block,
       keep_block,
-      '# Generate orthogonal polynomial time terms\n',
-      'poly_matrix <- poly(dat$time_norm, ', degree, ')\n',
+      '# Orthogonal polynomial time terms, each scaled to SD 1 as in the app.\n',
+      '# The scaling makes lmer() converge much faster and leaves the curves and\n',
+      '# tests as they would be without it. Each ot coefficient, its SE and the\n',
+      '# SD of its random slope are in f0 per SD of that term.\n',
+      'poly_matrix <- poly(dat$time_norm, ', degree, ') * sqrt(nrow(dat) - 1)\n',
       paste0(sapply(1:degree, function(k) {
         paste0('dat$ot', k, ' <- poly_matrix[, ', k, ']')
       }), collapse = "\n"), '\n\n',
@@ -891,6 +1191,7 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
       'dat$', speaker_var, ' <- as.factor(dat$', speaker_var, ')\n',
       'dat$', item_var, ' <- as.factor(dat$', item_var, ')\n\n',
       '# Fit GCA model\n',
+      st_left_out,
       'model <- lmer(\n',
       '  ', formula_display, ',\n',
       '  data = dat,\n',

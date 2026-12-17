@@ -31,8 +31,8 @@ Internally:
 \item Build a \verb{(time, tone)} grid with \code{n} evenly-spaced points across
 \verb{[0, 1]} for every tone level the model knows about.
 \item Re-compute the orthogonal polynomial basis on that grid using the
-cached coefficients from \code{\link[=fit_gca]{fit_gca()}} (this ensures the basis
-matches what the model was fit with, not a fresh one).
+cached coefficients and scale from \code{\link[=fit_gca]{fit_gca()}} (this ensures the
+basis matches what the model was fit with, not a fresh one).
 \item Call \code{\link[stats:predict]{stats::predict()}} on the lme4 model with \code{re.form = NA}, so
 only fixed effects contribute (random effects are integrated out
 to the population mean).

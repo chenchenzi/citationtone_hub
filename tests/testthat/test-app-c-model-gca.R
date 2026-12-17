@@ -92,11 +92,14 @@ mg_set_model <- function(session, f0 = "f0_corrected", ...) {
                     model_time_var = "time", model_speaker_var = "speaker",
                     model_tone_var = "tone", model_degree = "2", ...)
 }
-mg_set_gca <- function(session, f0 = "f0_corrected", ...) {
+# A small GCA model: a by-speaker intercept, and Speaker x tone only with
+# `st = TRUE` (the sidebar ticks it by default).
+mg_set_gca <- function(session, f0 = "f0_corrected", st = FALSE, ...) {
   session$setInputs(gca_dataset = "uploaded", gca_token_var = "token", gca_f0_var = f0,
                     gca_time_var = "time", gca_speaker_var = "speaker", gca_tone_var = "tone",
                     gca_item_var = "item", gca_degree = "2", gca_ri_speaker = TRUE,
-                    gca_ri_item = FALSE, gca_rs_speaker = FALSE, gca_rs_item = FALSE, ...)
+                    gca_ri_item = FALSE, gca_rs_speaker = FALSE, gca_rs_item = FALSE,
+                    gca_rs_speaker_tone = st, ...)
 }
 
 test_that("Model and GCA default to the Start page's token and f0 columns", {
@@ -255,10 +258,14 @@ test_that("a data_version bump clears the GCA fit, table, plot and comparisons",
   dv <- shiny::reactiveVal(0L)
   pred <- shiny::reactiveVal(NULL)
   shiny::testServer(mg_gca(env, d, data_version = dv, gca_pred_data = pred), {
-    mg_set_gca(session)
+    mg_set_gca(session, st = TRUE)
     suppressWarnings(suppressMessages(session$setInputs(gca_button = 1)))
+    # The comparisons are made when first shown
+    expect_null(gca_pairwise())
+    session$setInputs(gca_show_pairwise = 1)
     fit_state <- function() list(gca_model(), gca_fixef_table(), gca_plot_data(), gca_obs_data(),
-                                 gca_formula_str(), gca_tone_estimates(), gca_pairwise())
+                                 gca_formula_str(), gca_tone_estimates(), gca_pairwise(),
+                                 gca_speaker_tone(), gca_fit_info())
     expect_false(any(vapply(fit_state(), is.null, logical(1))))
     expect_false(is.null(pred()))
     dv(1L)
@@ -706,13 +713,14 @@ test_that("GCA tables name the tone column, not the fit's .tone, in terms and co
       t2 <- paste0(cs$name, cs$lv[2])
       expect_identical(gca_fixef_table()$Term,
                        c("(Intercept)", "ot1", "ot2", t2, paste0("ot", 1:2, ":", t2)), info = info)
+      # The summary box with the comparisons shown: they are made then
+      session$setInputs(gca_show_pairwise = 1)
       pw <- gca_pairwise()
       expect_identical(names(pw), c("Intercept", "ot1", "ot2"))
       for (nm in names(pw))
         expect_identical(as.character(pw[[nm]]$contrast),
                          paste0(pre, cs$lv[1], " - ", pre, cs$lv[2]), info = paste(info, nm))
-      # The summary box with the comparisons shown: no internal name at all
-      session$setInputs(gca_show_pairwise = 1)
+      # ... and in the summary no internal name at all
       html <- mg_html(output$gca_summary)
       expect_match(html, paste0(">ot1:", t2, "<"), fixed = TRUE, info = info)
       expect_match(html, paste0(">", pre, cs$lv[1], " - ", pre, cs$lv[2], "<"), fixed = TRUE,
@@ -751,9 +759,387 @@ test_that("a GCA fitting error names the user's columns, not the fit's own", {
     # space or a comma, with each name put in as it is
     cols <- c(.tone = ".item", .speaker = "spk\\1", .item = "w$", .f0 = "f0")
     expect_identical(gca_user_names(c(".toneT2", "ot1:.toneT2", "(.tone1) - (.tone2)",
-                                      "problems: .speaker, .item", "x.tone", ".f0"), cols),
+                                      "problems: .speaker, .item", "x.tone", ".f0",
+                                      "(problems: .speaker:.tone)"), cols),
                      c(".itemT2", "ot1:.itemT2", "(.item1) - (.item2)",
-                       "problems: spk\\1, w$", "x.tone", "f0"))
+                       "problems: spk\\1, w$", "x.tone", "f0", "(problems: spk\\1:.item)"))
+  })
+})
+
+# A CSV of these rows, and the data the app reads from it, so the R code
+# reads the same rows the module fits.
+mg_csv <- function(d) {
+  f <- tempfile(fileext = ".csv")
+  utils::write.csv(d, f, row.names = FALSE, na = "")
+  data <- shinytone::zero_hz_to_na(shinytone::read_csv_utf8(f, stringsAsFactors = FALSE,
+                                                            na.strings = c("NA", "--undefined--")))
+  list(name = sub("\\.csv$", "", f), data = data)
+}
+mg_run_code <- function(code) {
+  run <- new.env(parent = globalenv())
+  suppressWarnings(suppressMessages(eval(parse(text = code, encoding = "UTF-8"), run)))
+  run$model
+}
+
+test_that("GCA's Speaker x tone box: ticked by default, in the fit and in the R code", {
+  skip_if_not_installed("lme4")
+  skip_if_not_installed("emmeans")
+  env <- mg_env()
+  p <- mg_csv(mg_data())     # 3 speakers
+  term <- "(1 + ot1 + ot2 | speaker:tone)"
+  shiny::testServer(mg_gca(env, p$data), {
+    ui <- mg_html(output$ui_gca)
+    expect_match(ui, paste0('<input id="gca_rs_speaker_tone" type="checkbox" ',
+                            'class="shiny-input-checkbox" checked="checked"/>'), fixed = TRUE)
+    expect_match(ui, "<span>Speaker \u00d7 tone</span>", fixed = TRUE)
+    expect_match(ui, "Needs 3 or more speakers.", fixed = TRUE)
+
+    session$setInputs(dataset_name = p$name)
+    mg_set_gca(session, st = TRUE, gca_show_code = 1)
+    # Before a fit the R code counts the speakers itself
+    expect_match(mg_code(output$gca_r_code), paste0("tone + (1 | speaker) + ", term), fixed = TRUE)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 1)))
+    expect_identical(gca_formula_str(),
+                     paste("f0_corrected ~ (ot1 + ot2) * tone + (1 | speaker) +", term))
+    expect_true(".speaker:.tone" %in% names(lme4::getME(gca_model(), "flist")))
+    html <- mg_html(output$gca_summary)
+    expect_match(html, term, fixed = TRUE)
+    expect_no_match(html, "left out", fixed = TRUE)
+    expect_no_match(html, "\\.(tone|speaker|item|f0)\\b", perl = TRUE)
+    code <- mg_code(output$gca_r_code)
+    expect_match(code, paste0("tone + (1 | speaker) + ", term, ",\n"), fixed = TRUE)
+    expect_no_match(code, "is left out", fixed = TRUE)
+    expect_equal(unname(lme4::fixef(mg_run_code(code))), unname(lme4::fixef(gca_model())),
+                 tolerance = 1e-6)
+
+    # The R code reads the fit made on this data with these settings, not
+    # only the box. With 3 speakers the check cannot say why it was left
+    # out, so the comment gives no reason.
+    gca_speaker_tone(list(key = gca_st_key(active_data()), on = FALSE, note = "left out"))
+    session$flushReact()
+    code <- mg_code(output$gca_r_code)
+    expect_match(code, paste0("# ", term, " is left out, as in the app.\nmodel <- lmer("),
+                 fixed = TRUE)
+    expect_match(code, "  f0_corrected ~ (ot1 + ot2) * tone + (1 | speaker),\n", fixed = TRUE)
+    # After a change of settings the check on the data decides again: the
+    # degree, and a random-effect box
+    session$setInputs(gca_degree = "1")
+    code <- mg_code(output$gca_r_code)
+    expect_match(code, "tone + (1 | speaker) + (1 + ot1 | speaker:tone),\n", fixed = TRUE)
+    expect_no_match(code, "is left out", fixed = TRUE)
+    session$setInputs(gca_degree = "2")
+    expect_match(mg_code(output$gca_r_code), "is left out", fixed = TRUE)
+    session$setInputs(gca_ri_item = TRUE)
+    code <- mg_code(output$gca_r_code)
+    expect_match(code, paste0("tone + (1 | speaker) + ", term, " + (1 | item),\n"), fixed = TRUE)
+    expect_no_match(code, "is left out", fixed = TRUE)
+    session$setInputs(gca_ri_item = FALSE)
+
+    # Speaker x tone alone: the code still keeps only rows with a speaker
+    session$setInputs(gca_degree = "2", gca_ri_speaker = FALSE)
+    code <- mg_code(output$gca_r_code)
+    expect_match(code, paste0("tone + ", term, ",\n"), fixed = TRUE)
+    expect_match(code, "!is.na(speaker)", fixed = TRUE)
+    # Unticked: neither the term nor the speaker filter
+    session$setInputs(gca_rs_speaker_tone = FALSE)
+    code <- mg_code(output$gca_r_code)
+    expect_no_match(code, "speaker:tone", fixed = TRUE)
+    expect_no_match(code, "!is.na(speaker)", fixed = TRUE)
+  })
+})
+
+test_that("GCA with 2 speakers leaves Speaker x tone out, says so, and the R code matches", {
+  skip_if_not_installed("lme4")
+  skip_if_not_installed("emmeans")
+  env <- mg_env()
+  d <- mg_data()
+  p <- mg_csv(d[d$speaker != "S3", ])
+  left_out <- paste0("# (1 + ot1 + ot2 | speaker:tone) is left out, as in the app. ",
+                     "It needs 3 or\n# more speakers.\nmodel <- lmer(")
+  shiny::testServer(mg_gca(env, p$data), {
+    session$setInputs(dataset_name = p$name)
+    mg_set_gca(session, st = TRUE, gca_show_code = 1)
+    # Before a fit, from the count on the data
+    expect_match(mg_code(output$gca_r_code), left_out, fixed = TRUE)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 1)))
+    expect_identical(gca_formula_str(), "f0_corrected ~ (ot1 + ot2) * tone + (1 | speaker)")
+    expect_identical(gca_speaker_tone()$on, FALSE)
+    # The amber note, above the summary box
+    html <- mg_html(output$gca_summary)
+    note <- paste("Speaker \u00d7 tone was left out because the rows the model fits have",
+                  "only 2 speakers, and it needs at least 3.")
+    at <- regexpr(note, html, fixed = TRUE)
+    expect_true(at > 0)
+    expect_true(at < regexpr("Model formula:", html, fixed = TRUE))
+    expect_match(html, "background-color:#fff8e1; border-left:4px solid #e0a800;", fixed = TRUE)
+    expect_match(html, "color:#7a5d00;", fixed = TRUE)
+    code <- mg_code(output$gca_r_code)
+    expect_match(code, left_out, fixed = TRUE)
+    expect_match(code, "  f0_corrected ~ (ot1 + ot2) * tone + (1 | speaker),\n", fixed = TRUE)
+    expect_equal(unname(lme4::fixef(mg_run_code(code))), unname(lme4::fixef(gca_model())),
+                 tolerance = 1e-6)
+    # Unticked: no note in the code, and a refit has no note either
+    session$setInputs(gca_rs_speaker_tone = FALSE)
+    expect_no_match(mg_code(output$gca_r_code), "is left out", fixed = TRUE)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 2)))
+    expect_null(gca_speaker_tone()$note)
+    expect_no_match(mg_html(output$gca_summary), "left out", fixed = TRUE)
+  })
+
+  # A third speaker with no f0: the note and the Data summary both count
+  # the speakers in the rows the model fits
+  d3 <- mg_data()
+  d3$f0_corrected[d3$speaker == "S3"] <- NA
+  shiny::testServer(mg_gca(env, d3), {
+    mg_set_gca(session, st = TRUE)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 1)))
+    html <- mg_html(output$gca_summary)
+    expect_match(html, "the rows the model fits have only 2 speakers", fixed = TRUE)
+    expect_match(html, "Speakers: 2<", fixed = TRUE)
+    expect_match(html, "Tokens: 16<", fixed = TRUE)
+    expect_match(html, paste0("Observations: ", nrow(gca_model()@frame), "<"), fixed = TRUE)
+  })
+})
+
+test_that("GCA's R code decides Speaker x tone again on new data with the same settings", {
+  skip_if_not_installed("lme4")
+  skip_if_not_installed("emmeans")
+  env <- mg_env()
+  d <- mg_data()
+  rv <- shiny::reactiveVal(d)
+  term <- "(1 + ot1 + ot2 | speaker:tone)"
+  shiny::testServer(mg_gca(env, rv), {
+    mg_set_gca(session, st = TRUE, gca_show_code = 1)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 1)))
+    expect_match(mg_code(output$gca_r_code), paste0("+ ", term, ",\n"), fixed = TRUE)
+    # New rows under the same settings, with no data_version bump (a Curate
+    # re-run that drops a speaker, say): the old fit no longer decides
+    rv(d[d$speaker != "S3", ])
+    session$flushReact()
+    code <- mg_code(output$gca_r_code)
+    expect_match(code, "  f0_corrected ~ (ot1 + ot2) * tone + (1 | speaker),\n", fixed = TRUE)
+    expect_match(code, "It needs 3 or\n# more speakers.\nmodel <- lmer(", fixed = TRUE)
+    # The same rows again: the fit decides once more
+    rv(d)
+    session$flushReact()
+    expect_match(mg_code(output$gca_r_code), paste0("+ ", term, ",\n"), fixed = TRUE)
+  })
+})
+
+# 5 speakers x 3 tones x 2 items x 3 repetitions, with variation in the
+# speaker intercepts and in the intercepts, slopes and curvature of each
+# speaker x tone pair, so the default model with Speaker x tone fits
+# without a singularity.
+mg_varied <- function(seed = 3) {
+  set.seed(seed)
+  g <- expand.grid(speaker = paste0("S", 1:5), tone = c("T1", "T2", "T3"),
+                   item = c("w1", "w2"), rep = 1:3, stringsAsFactors = FALSE)
+  spk <- stats::setNames(stats::rnorm(5, sd = 15), paste0("S", 1:5))
+  pr  <- unique(paste(g$speaker, g$tone))
+  sti <- stats::setNames(stats::rnorm(length(pr), sd = 8), pr)
+  sts <- stats::setNames(stats::rnorm(length(pr), sd = 200), pr)
+  stc <- stats::setNames(stats::rnorm(length(pr), sd = 5000), pr)
+  do.call(rbind, lapply(seq_len(nrow(g)), function(i) {
+    t <- seq(0.005, 0.095, by = 0.01)
+    k <- paste(g$speaker[i], g$tone[i])
+    shape <- c(T1 = 400, T2 = -400, T3 = 0)[[g$tone[i]]]
+    f0 <- 150 + 20 * (g$tone[i] == "T2") + spk[[g$speaker[i]]] + sti[[k]] +
+      (shape + sts[[k]]) * (t - 0.05) + stc[[k]] * ((t - 0.05)^2 - 0.00083) +
+      stats::rnorm(10, sd = 2)
+    tok <- paste(g$speaker[i], g$tone[i], g$item[i], g$rep[i], sep = "_")
+    data.frame(token = tok, speaker = g$speaker[i], tone = g$tone[i], item = g$item[i],
+               time = t, f0 = f0, f0_corrected = f0, stringsAsFactors = FALSE)
+  }))
+}
+
+test_that("the singular-fit note is grey when only the speaker intercepts are at or near 0", {
+  env  <- mg_env()
+  cols <- c(.tone = "tone", .speaker = "talker", .item = "item", .f0 = "f0")
+  nm   <- c("(Intercept)", "ot1", "ot2")
+  st   <- c("(Intercept)" = 4, ot1 = 4, ot2 = 0.2)
+  # A correlation matrix of intercept, ot1 and ot2 from its three
+  # correlations
+  cr <- function(i1 = 0, i2 = 0, s12 = 0)
+    matrix(c(1, i1, i2, i1, 1, s12, i2, s12, 1), 3, dimnames = list(nm, nm))
+  st_r <- cr(0.2, -0.7, 0.4)
+  r1   <- function(n) matrix(1, 1, 1, dimnames = list(n, n))
+  calm_mid <- paste("This is expected when f0 is centred on each speaker (f0_st, z-scores), as",
+                    "Speaker \u00d7 tone absorbs the variation in speaker intercepts.")
+  generic  <- paste("The fixed effects can still be read, but a simpler structure for these",
+                    "random effects may fit the data equally well.")
+  shiny::testServer(mg_gca(env, mg_data()), {
+    txt <- function(spk, spk_r, n0, sig = 2, extra = list(), extra_r = list(), st_in = TRUE) {
+      sds  <- c(if (st_in) list(".speaker:.tone" = st), list(.speaker = spk), extra)
+      cors <- c(if (st_in) list(".speaker:.tone" = st_r), list(.speaker = spk_r), extra_r)
+      gca_singular_text(sds, cors, sig, n0, cols)
+    }
+    n0_1 <- c(".speaker:.tone" = 0, .speaker = 1)
+    # Grey. Speaker intercepts at 0, with speaker slopes
+    n <- txt(c("(Intercept)" = 0, ot1 = 3, ot2 = 1), cr(NaN, NaN, 0.3), n0_1)
+    expect_true(n$calm)
+    expect_identical(n$text, paste(
+      "The fit is singular because the talker intercepts are estimated at 0.", calm_mid,
+      "Replacing (1 + ot1 + ot2 | talker) with (0 + ot1 + ot2 | talker) in Show R code",
+      "gives practically the same estimates."))
+    # ... with a by-speaker intercept only
+    n <- txt(c("(Intercept)" = 0), r1("(Intercept)"), n0_1)
+    expect_true(n$calm)
+    expect_identical(n$text, paste(
+      "The fit is singular because the talker intercepts are estimated at 0.", calm_mid,
+      "Unticking Random intercepts \u203a Speaker gives practically the same estimates."))
+    # Near 0 (under a tenth of the residual SD) and perfectly correlated with
+    # the ot1 slopes, as on a curated set of f0_st
+    n <- txt(c("(Intercept)" = 0.03, ot1 = 0.14, ot2 = 0.12), cr(-1, 0.012, -0.012), n0_1,
+             sig = 0.97)
+    expect_true(n$calm)
+    expect_match(n$text, paste("The fit is singular because the talker intercepts are estimated",
+                               "near 0 and are perfectly correlated with the ot1 slopes."),
+                 fixed = TRUE)
+    # Near 0, the model without them is a different one, whose refit can stay
+    # singular: the line says how to fit it, not that it gives the same
+    expect_match(n$text, paste("The fixed effects can still be read. To fit without those",
+                               "intercepts, replace (1 + ot1 + ot2 | talker) with (0 + ot1 +",
+                               "ot2 | talker) in Show R code."), fixed = TRUE)
+    expect_no_match(n$text, "same estimates", fixed = TRUE)
+    # Near 0 and an exact combination of the two slopes, with no correlation
+    # at -1 or 1 (the correlation matrix has determinant 0)
+    n <- txt(c("(Intercept)" = 0.03, ot1 = 0.14, ot2 = 0.12), cr(-0.6, 0.8, 0), n0_1,
+             sig = 0.97)
+    expect_true(n$calm)
+    expect_match(n$text, "near 0 and are linearly dependent on the talker slopes.", fixed = TRUE)
+
+    # Amber. The intercepts are not near 0
+    n <- txt(c("(Intercept)" = 0.5, ot1 = 0.14, ot2 = 0.12), cr(-1, 0, 0), n0_1, sig = 0.97)
+    expect_false(n$calm)
+    expect_identical(n$text, paste("The fit is singular. Some of the talker random effects are",
+                                   "linearly dependent, so one is perfectly predicted by the",
+                                   "others.", generic))
+    # ... near 0, but with no speaker x tone term
+    n <- txt(c("(Intercept)" = 0.03, ot1 = 0.14, ot2 = 0.12), cr(-1, 0, 0), c(.speaker = 1),
+             sig = 0.97, st_in = FALSE)
+    expect_false(n$calm)
+    expect_match(n$text, generic, fixed = TRUE)
+    # ... at 0, with no speaker x tone term
+    n <- gca_singular_text(list(.speaker = c("(Intercept)" = 0)),
+                           list(.speaker = r1("(Intercept)")), 2, c(.speaker = 1), cols)
+    expect_false(n$calm)
+    expect_match(n$text, generic, fixed = TRUE)
+    # ... the speaker slopes are perfectly correlated too (a slope pair at -1
+    # or 1, or 0.99997), so the fit may stay singular without the intercepts
+    for (r12 in c(-1, 0.99997)) {
+      n <- txt(c("(Intercept)" = 0, ot1 = 3, ot2 = 1), cr(NaN, NaN, r12),
+               c(".speaker:.tone" = 0, .speaker = if (r12 == -1) 2 else 1))
+      expect_false(n$calm)
+      expect_identical(n$text, paste(
+        "The fit is singular. The model finds no variation in the talker intercepts. The",
+        "talker intercepts at 0 are expected when f0 is centred on each speaker (f0_st,",
+        "z-scores), as Speaker \u00d7 tone absorbs the variation in speaker intercepts. To",
+        "leave them out, use (0 + ot1 + ot2 | talker) in the formula from Show R code. The",
+        "talker ot1 and ot2 slopes are also perfectly correlated, so the fit may stay",
+        "singular without the intercepts."))
+    }
+    # ... a small intercept tied to both slopes, which are tied to each other
+    n <- txt(c("(Intercept)" = 0.0529, ot1 = 0.2021, ot2 = 0.039), cr(-1, 1, -1), n0_1, sig = 1)
+    expect_false(n$calm)
+    # ... a speaker slope with no variation
+    n <- txt(c("(Intercept)" = 0, ot1 = 3, ot2 = 0), cr(NaN, NaN, NaN),
+             c(".speaker:.tone" = 0, .speaker = 2))
+    expect_false(n$calm)
+    expect_match(n$text, "no variation in the talker intercepts and talker ot2 slopes.",
+                 fixed = TRUE)
+    expect_match(n$text, "The remaining random effects may call for a simpler structure.",
+                 fixed = TRUE)
+    expect_no_match(n$text, "slopes are also", fixed = TRUE)
+    # ... three slopes linearly dependent with no pair at -1 or 1 (degree 3:
+    # their correlation matrix has determinant 0)
+    nm4 <- c("(Intercept)", "ot1", "ot2", "ot3")
+    r4  <- matrix(c(1, NaN, NaN, NaN,  NaN, 1, -0.6, 0.8,  NaN, -0.6, 1, 0,  NaN, 0.8, 0, 1), 4,
+                  dimnames = list(nm4, nm4))
+    n <- txt(c("(Intercept)" = 0, ot1 = 3, ot2 = 1, ot3 = 1), r4,
+             c(".speaker:.tone" = 0, .speaker = 1))
+    expect_false(n$calm)
+    expect_match(n$text, paste("use (0 + ot1 + ot2 + ot3 | talker) in the formula from Show R",
+                               "code. The talker slopes are also linearly dependent, so the fit",
+                               "may stay singular without the intercepts."), fixed = TRUE)
+    # ... the same three slopes independent: grey
+    r4[2:4, 2:4] <- diag(3)
+    expect_true(txt(c("(Intercept)" = 0, ot1 = 3, ot2 = 1, ot3 = 1), r4,
+                    c(".speaker:.tone" = 0, .speaker = 1))$calm)
+    # ... speaker x tone is singular too
+    n <- txt(c("(Intercept)" = 0, ot1 = 3, ot2 = 1), cr(NaN, NaN, 0.3),
+             c(".speaker:.tone" = 1, .speaker = 1))
+    expect_false(n$calm)
+    expect_identical(n$text, paste(
+      "The fit is singular. The model finds no variation in the talker intercepts. The",
+      "talker intercepts at 0 are expected when f0 is centred on each speaker (f0_st,",
+      "z-scores), as Speaker \u00d7 tone absorbs the variation in speaker intercepts. To",
+      "leave them out, use (0 + ot1 + ot2 | talker) in the formula from Show R code. The",
+      "remaining random effects may call for a simpler structure."))
+    # ... the item intercepts at 0 as well
+    n <- txt(c("(Intercept)" = 0, ot1 = 3, ot2 = 1), cr(NaN, NaN, 0.3),
+             c(".speaker:.tone" = 0, .speaker = 1, .item = 1),
+             extra = list(.item = c("(Intercept)" = 0)),
+             extra_r = list(.item = r1("(Intercept)")))
+    expect_false(n$calm)
+    expect_match(n$text, "no variation in the talker intercepts and item intercepts.",
+                 fixed = TRUE)
+    expect_match(n$text, "The remaining random effects may call for a simpler structure.",
+                 fixed = TRUE)
+
+    # The dimensions a term lacks come from its covariance, not from the
+    # zero diagonals of its factor: with the intercept's diagonal at 0, the
+    # ot2 diagonal can be near 0 while the two slopes still vary freely
+    L <- matrix(c(0, 0.15, 0.05,  0, 0.088, 0.1,  0, 0, 6e-5), 3)
+    expect_identical(sum(abs(diag(L)) < 1e-4), 2L)
+    expect_identical(gca_lacking(L), 1L)
+    expect_identical(gca_lacking(diag(3)), 0L)
+    expect_identical(gca_lacking(matrix(0, 1, 1)), 1L)
+  })
+})
+
+test_that("GCA shows the singular-fit note above the results, grey or amber", {
+  skip_if_not_installed("lme4")
+  skip_if_not_installed("emmeans")
+  env <- mg_env()
+  amber <- "background-color:#fff8e1; border-left:4px solid #e0a800;"
+  grey  <- "color:#666; font-size:0.85rem;"
+  # Every speaker says the same tokens, so there is no speaker variation and
+  # the fit is singular
+  d <- mg_data()
+  d <- d[d$speaker == "S1", ]
+  d <- do.call(rbind, lapply(c("S1", "S2", "S3"), function(s)
+    transform(d, speaker = s, token = sub("^S1", s, token))))
+  shiny::testServer(mg_gca(env, d), {
+    mg_set_gca(session, st = TRUE)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 1)))
+    expect_true(lme4::isSingular(gca_model()))
+    # The note reads the Tlist of each term by the names VarCorr() gives it
+    expect_setequal(names(lme4::getME(gca_model(), "Tlist")), names(lme4::VarCorr(gca_model())))
+    sn <- gca_fit_info()$singular_note
+    expect_false(sn$calm)
+    expect_match(sn$text, "^The fit is singular\\. ")
+    html <- mg_html(output$gca_summary)
+    at <- regexpr(sn$text, html, fixed = TRUE)
+    expect_true(at > 0)
+    expect_true(at < regexpr("Model formula:", html, fixed = TRUE))
+    expect_match(html, paste0(amber, ".*", "The fit is singular"))
+    expect_no_match(html, grey, fixed = TRUE)
+    expect_no_match(html, "\\.(tone|speaker|item|f0)\\b", perl = TRUE)
+    # An expected singularity: a grey line in the same place, not amber
+    gca_fit_info(utils::modifyList(gca_fit_info(),
+                                   list(singular_note = list(calm = TRUE, text = "Grey line."))))
+    session$flushReact()
+    html <- mg_html(output$gca_summary)
+    expect_match(html, paste0(grey, ".*Grey line\\..*Model formula:"))
+    expect_no_match(html, amber, fixed = TRUE)
+  })
+  # A fit that is not singular has no such note
+  shiny::testServer(mg_gca(env, mg_varied()), {
+    mg_set_gca(session, st = TRUE)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 1)))
+    expect_false(lme4::isSingular(gca_model()))
+    expect_null(gca_fit_info()$singular_note)
+    expect_no_match(mg_html(output$gca_summary), "singular", fixed = TRUE)
   })
 })
 

@@ -468,6 +468,9 @@ chao_to_letters <- function(x) {
 #'   token extremes, squeezed averaged contours towards the middle digits
 #'   and moved more with pitch-tracking errors than the range of the
 #'   contours themselves.
+#' @param shape_from Which numeral the `shape` name describes: `"interval"`
+#'   (the default) or `"refline"`. The two can differ, so a tone can be
+#'   `"rising"` by one and `"dipping"` by the other.
 #'
 #' @return A data frame with one row per tone, containing:
 #' * `tone`: tone label. The rows are in the order of the levels of a
@@ -479,7 +482,8 @@ chao_to_letters <- function(x) {
 #'   reference-line and interval-based numerals.
 #' * `refline`: reference-line method numeral, e.g. `"55"`.
 #' * `interval`: interval-based numeral, e.g. `"45"`.
-#' * `shape`: shape name from [classify_contour()] applied to `refline`.
+#' * `shape`: shape name from [classify_contour()] applied to the numeral
+#'   chosen in `shape_from`.
 #' * `dip`, `peak`: how far the lowest (highest) point between 10% and
 #'   90% of the time axis lies below (above) both endpoints, in Chao units
 #'   on the reference-line scale; zero or negative when the contour has no
@@ -502,9 +506,9 @@ chao_to_letters <- function(x) {
 #'   for plotting or further analysis. When a turning point is sampled
 #'   these have three values even if a numeral keeps only two digits.
 #'
-#' Three attributes are attached to the returned data frame: `f0_min` and
+#' Four attributes are attached to the returned data frame: `f0_min` and
 #' `f0_max`, the lowest and highest points of `contour_data`, which set
-#' the range, and `threshold`.
+#' the range, `threshold` and `shape_from`.
 #'
 #' @seealso
 #' * [compute_mean_contour()] for one common upstream step.
@@ -555,8 +559,10 @@ contour_to_chao <- function(contour_data,
                             raw_data  = NULL,
                             raw_token = "token",
                             raw_f0    = "f0",
-                            raw_tone  = "tone") {
+                            raw_tone  = "tone",
+                            shape_from = c("interval", "refline")) {
 
+  shape_from <- match.arg(shape_from)
   required <- c(tone_col, time_col, f0_col)
   missing_cols <- setdiff(required, names(contour_data))
   if (length(missing_cols) > 0) {
@@ -711,7 +717,8 @@ contour_to_chao <- function(contour_data,
       n_digits_int = length(int_dig),
       refline  = refline_str,
       interval = interval_str,
-      shape    = classify_contour(refline_str),
+      shape    = classify_contour(if (shape_from == "interval") interval_str
+                                  else refline_str),
       dip      = dip,
       peak     = peak,
       move     = move,
@@ -751,5 +758,6 @@ contour_to_chao <- function(contour_data,
   attr(out, "f0_min") <- f0_min
   attr(out, "f0_max") <- f0_max
   attr(out, "threshold") <- threshold
+  attr(out, "shape_from") <- shape_from
   out
 }

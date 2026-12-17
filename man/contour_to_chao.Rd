@@ -13,7 +13,8 @@ contour_to_chao(
   raw_data = NULL,
   raw_token = "token",
   raw_f0 = "f0",
-  raw_tone = "tone"
+  raw_tone = "tone",
+  shape_from = c("interval", "refline")
 )
 }
 \arguments{
@@ -33,6 +34,10 @@ method, which has been removed: its range, one SD beyond the mean
 token extremes, squeezed averaged contours towards the middle digits
 and moved more with pitch-tracking errors than the range of the
 contours themselves.}
+
+\item{shape_from}{Which numeral the \code{shape} name describes: \code{"interval"}
+(the default) or \code{"refline"}. The two can differ, so a tone can be
+\code{"rising"} by one and \code{"dipping"} by the other.}
 }
 \value{
 A data frame with one row per tone, containing:
@@ -46,7 +51,8 @@ levels).
 reference-line and interval-based numerals.
 \item \code{refline}: reference-line method numeral, e.g. \code{"55"}.
 \item \code{interval}: interval-based numeral, e.g. \code{"45"}.
-\item \code{shape}: shape name from \code{\link[=classify_contour]{classify_contour()}} applied to \code{refline}.
+\item \code{shape}: shape name from \code{\link[=classify_contour]{classify_contour()}} applied to the numeral
+chosen in \code{shape_from}.
 \item \code{dip}, \code{peak}: how far the lowest (highest) point between 10\% and
 90\% of the time axis lies below (above) both endpoints, in Chao units
 on the reference-line scale; zero or negative when the contour has no
@@ -70,9 +76,9 @@ for plotting or further analysis. When a turning point is sampled
 these have three values even if a numeral keeps only two digits.
 }
 
-Three attributes are attached to the returned data frame: \code{f0_min} and
+Four attributes are attached to the returned data frame: \code{f0_min} and
 \code{f0_max}, the lowest and highest points of \code{contour_data}, which set
-the range, and \code{threshold}.
+the range, \code{threshold} and \code{shape_from}.
 }
 \description{
 Summarises per-tone contours as Chao tone numerals (Chao 1930): 5-level

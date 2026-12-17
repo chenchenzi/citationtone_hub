@@ -57,14 +57,15 @@
 #' with fewer than `degree + 1` samples gets `NA` for all coefficients. So
 #' does a token with no samples.
 #'
-#' ## Speaker and tone
+#' ## Speaker, tone and item
 #'
-#' `speaker` and `tone` are read once per token. Each token takes the most
-#' frequent non-empty value among its rows with f0 (a finite f0, and above 0
-#' in a column in Hz, as in "Edge cases"). A tie goes to the value that comes
-#' first in time. So a label column that changes within
-#' a token, such as a tone tier from a TextGrid with `""` in the silences,
-#' gives the same result in any row order, with or without rows without f0.
+#' `speaker`, `tone` and `item` (when given) are read once per token. Each
+#' token takes the most frequent non-empty value among its rows with f0 (a
+#' finite f0, and above 0 in a column in Hz, as in "Edge cases"). A tie goes
+#' to the value that comes first in time. So a label column that changes
+#' within a token, such as a tone tier from a TextGrid with `""` in the
+#' silences, gives the same result in any row order, with or without rows
+#' without f0.
 #'
 #' @param data A long-format data frame with one row per f0 sample.
 #' @param f0 Column name of f0 values. Default `"f0"`. Using normalised
@@ -73,9 +74,13 @@
 #' @param token Column name of token ID. Default `"token"`.
 #' @param time Column name of time within each token. Default `"time"`.
 #' @param speaker Column name of speaker ID, carried through to the
-#'   output (see "Speaker and tone" below). Default `"speaker"`.
+#'   output (see "Speaker, tone and item" below). Default `"speaker"`.
 #' @param tone Column name of tone category, carried through to the
-#'   output (see "Speaker and tone" below). Default `"tone"`.
+#'   output (see "Speaker, tone and item" below). Default `"tone"`.
+#' @param item Optional column name of the item (the word or syllable
+#'   type), carried through to the output after `tone` (see "Speaker, tone
+#'   and item" below). A mixed model of the coefficients should include
+#'   it. Default `NULL`, no item column.
 #' @param degree Polynomial degree. One of `1`, `2`, or `3`. Default `2`.
 #' @param time_normalised One of `"auto"` (default: detect an
 #'   already-normalised `[0, 1]` time column and map it to `[-1, 1]`
@@ -84,9 +89,10 @@
 #'   already normalised to `[0, 1]`). See [resolve_time_norm()].
 #'
 #' @return A token-level data frame with one row per token, containing
-#'   the `token`, `speaker`, `tone`, and coefficient columns `c0`,
-#'   `c1`, ..., `c{degree}`. The attribute `time_prenormalised` records
-#'   whether the time column was treated as already normalised.
+#'   the `token`, `speaker`, `tone`, `item` (when given) and coefficient
+#'   columns `c0`, `c1`, ..., `c{degree}`. The attribute
+#'   `time_prenormalised` records whether the time column was treated as
+#'   already normalised.
 #'
 #' @seealso
 #' * [normalise_f0()] for the upstream normalisation step.
@@ -127,6 +133,7 @@ fit_polynomial <- function(data,
                            time    = "time",
                            speaker = "speaker",
                            tone    = "tone",
+                           item    = NULL,
                            degree  = 2,
                            time_normalised = c("auto", "no", "yes")) {
 
@@ -135,7 +142,7 @@ fit_polynomial <- function(data,
     stop("`degree` must be 1, 2, or 3.", call. = FALSE)
   }
 
-  required <- c(f0, token, time, speaker, tone)
+  required <- c(f0, token, time, speaker, tone, item)
   missing_cols <- setdiff(required, names(data))
   if (length(missing_cols) > 0) {
     stop("Column(s) not found in data: ",
@@ -165,10 +172,10 @@ fit_polynomial <- function(data,
   # one-time token 0.5 on every row.
   data$.t01[!is.finite(data[[time]])] <- NA_real_
 
-  # Per-token metadata: the most frequent non-empty speaker and tone among
-  # the token's rows with f0, so neither row order nor rows without f0
+  # Per-token metadata: the most frequent non-empty speaker, tone and item
+  # among the token's rows with f0, so neither row order nor rows without f0
   # change them.
-  token_meta <- pick_token_values(data, unique(c(speaker, tone)), token,
+  token_meta <- pick_token_values(data, unique(c(speaker, tone, item)), token,
                                   use = is.finite(data$.f0_fit),
                                   time = data[[time]])
 
@@ -185,7 +192,7 @@ fit_polynomial <- function(data,
   coef_names <- paste0("c", 0:degree)
   out <- coef_df |>
     dplyr::left_join(token_meta, by = token) |>
-    dplyr::select(dplyr::all_of(c(token, speaker, tone, coef_names)))
+    dplyr::select(dplyr::all_of(unique(c(token, speaker, tone, item, coef_names))))
   attr(out, "time_prenormalised") <- ts$prenormalised
   out
 }

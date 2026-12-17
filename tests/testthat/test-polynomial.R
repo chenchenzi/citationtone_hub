@@ -310,3 +310,43 @@ test_that("fit_polynomial on raw time: rows without f0 at the edges change nothi
   # The same as rescaling from the first row to the last on the rows with f0
   expect_equal(a, fit_polynomial(df, degree = 3))
 })
+
+test_that("item is carried into the output, one value per token, after tone", {
+  df <- make_tier_data()
+  df$word <- rep(c("ma", "ba", "da"), length.out = nrow(df))
+  df$word[df$token == "a"] <- "ma"
+  out <- fit_polynomial(df, tone = "tone_tier", item = "word", degree = 2,
+                        time_normalised = "no")
+  expect_identical(names(out), c("token", "speaker", "tone_tier", "word", "c0", "c1", "c2"))
+  expect_equal(out$word[out$token == "a"], "ma")
+  # The item column is required like the others
+  expect_error(fit_polynomial(df, tone = "tone_tier", item = "nope"), "nope")
+})
+
+test_that("item = NULL gives the same output as before the argument", {
+  df <- make_tier_data()
+  df$word <- "ma"
+  for (deg in 1:3) {
+    a <- fit_polynomial(df, tone = "tone_tier", degree = deg, time_normalised = "no")
+    b <- fit_polynomial(df, tone = "tone_tier", item = NULL, degree = deg,
+                        time_normalised = "no")
+    expect_identical(a, b)
+    expect_identical(names(a), c("token", "speaker", "tone_tier", paste0("c", 0:deg)))
+    # Carrying the item changes no coefficient
+    c_ <- fit_polynomial(df, tone = "tone_tier", item = "word", degree = deg,
+                         time_normalised = "no")
+    expect_identical(c_[names(a)], a)
+  }
+})
+
+test_that("an item that varies within a token takes the most frequent value among rows with f0", {
+  df <- data.frame(token = "t1", time = (0:5) / 100,
+                   f0 = c(NA, 200, 201, 202, 203, NA),
+                   speaker = "S1", tone = "T1",
+                   word = c("x", "ma", "ba", "ma", "", "x"),
+                   stringsAsFactors = FALSE)
+  out <- fit_polynomial(df, item = "word", degree = 1, time_normalised = "no")
+  expect_equal(out$word, "ma")
+  expect_equal(fit_polynomial(df[6:1, ], item = "word", degree = 1,
+                              time_normalised = "no")$word, "ma")
+})

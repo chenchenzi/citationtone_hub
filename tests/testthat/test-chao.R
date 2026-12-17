@@ -341,6 +341,26 @@ test_that("contour_to_chao keeps a middle digit only where it shows the turn", {
   expect_length(row("lo")$sample_times[[1]], 2)
 })
 
+test_that("contour_to_chao names the shape from the numeral in shape_from", {
+  tt <- seq(0, 1, length.out = 21)
+  contour <- rbind(
+    data.frame(tone = "split", time = tt,      # 22 (refline), 212 (interval)
+               f0_predicted = stats::approx(c(0, 0.5, 1), c(2.45, 1.75, 2.45), xout = tt)$y),
+    data.frame(tone = "lo", time = tt, f0_predicted = 1),
+    data.frame(tone = "hi", time = tt, f0_predicted = 5)
+  )
+  int <- contour_to_chao(contour)   # the default
+  ref <- contour_to_chao(contour, shape_from = "refline")
+  expect_equal(ref$shape, c("mid-low level", "low level", "high level"))
+  expect_equal(int$shape, c("dipping", "low level", "high level"))
+  expect_identical(attr(ref, "shape_from"), "refline")
+  expect_identical(attr(int, "shape_from"), "interval")
+  # Only the shape name changes
+  same <- setdiff(names(ref), "shape")
+  expect_equal(ref[same], int[same], ignore_attr = TRUE)
+  expect_error(contour_to_chao(contour, shape_from = "both"))
+})
+
 test_that("contour_to_chao samples the larger of a dip and a peak", {
   tt <- seq(0, 1, length.out = 21)
   shape4 <- function(name, v)
