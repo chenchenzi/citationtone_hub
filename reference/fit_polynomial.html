@@ -17,7 +17,7 @@ classifiers and regression models (Mirman 2014; Xu &amp;amp; Zhang 2024)."><meta
 
     <a class="navbar-brand me-2" href="../index.html">shinytone</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.0.0.9000</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.1.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -68,6 +68,7 @@ classifiers and regression models (Mirman 2014; Xu &amp; Zhang 2024).</p>
 <span>  time <span class="op">=</span> <span class="st">"time"</span>,</span>
 <span>  speaker <span class="op">=</span> <span class="st">"speaker"</span>,</span>
 <span>  tone <span class="op">=</span> <span class="st">"tone"</span>,</span>
+<span>  item <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  degree <span class="op">=</span> <span class="fl">2</span>,</span>
 <span>  time_normalised <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"auto"</span>, <span class="st">"no"</span>, <span class="st">"yes"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div>
@@ -97,12 +98,19 @@ cross-speaker comparison.</p></dd>
 
 <dt id="arg-speaker">speaker<a class="anchor" aria-label="anchor" href="#arg-speaker"></a></dt>
 <dd><p>Column name of speaker ID, carried through to the
-output (see "Speaker and tone" below). Default <code>"speaker"</code>.</p></dd>
+output (see "Speaker, tone and item" below). Default <code>"speaker"</code>.</p></dd>
 
 
 <dt id="arg-tone">tone<a class="anchor" aria-label="anchor" href="#arg-tone"></a></dt>
 <dd><p>Column name of tone category, carried through to the
-output (see "Speaker and tone" below). Default <code>"tone"</code>.</p></dd>
+output (see "Speaker, tone and item" below). Default <code>"tone"</code>.</p></dd>
+
+
+<dt id="arg-item">item<a class="anchor" aria-label="anchor" href="#arg-item"></a></dt>
+<dd><p>Optional column name of the item (the word or syllable
+type), carried through to the output after <code>tone</code> (see "Speaker, tone
+and item" below). A mixed model of the coefficients should include
+it. Default <code>NULL</code>, no item column.</p></dd>
 
 
 <dt id="arg-degree">degree<a class="anchor" aria-label="anchor" href="#arg-degree"></a></dt>
@@ -120,9 +128,10 @@ already normalised to <code>[0, 1]</code>). See <code><a href="resolve_time_norm
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
     <p>A token-level data frame with one row per token, containing
-the <code>token</code>, <code>speaker</code>, <code>tone</code>, and coefficient columns <code>c0</code>,
-<code>c1</code>, ..., <code>c{degree}</code>. The attribute <code>time_prenormalised</code> records
-whether the time column was treated as already normalised.</p>
+the <code>token</code>, <code>speaker</code>, <code>tone</code>, <code>item</code> (when given) and coefficient
+columns <code>c0</code>, <code>c1</code>, ..., <code>c{degree}</code>. The attribute
+<code>time_prenormalised</code> records whether the time column was treated as
+already normalised.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
@@ -177,15 +186,16 @@ does a token with no samples.</p>
 </div>
 
 <div class="section">
-<h3 id="speaker-and-tone">Speaker and tone<a class="anchor" aria-label="anchor" href="#speaker-and-tone"></a></h3>
+<h3 id="speaker-tone-and-item">Speaker, tone and item<a class="anchor" aria-label="anchor" href="#speaker-tone-and-item"></a></h3>
 
 
-<p><code>speaker</code> and <code>tone</code> are read once per token. Each token takes the most
-frequent non-empty value among its rows with f0 (a finite f0, and above 0
-in a column in Hz, as in "Edge cases"). A tie goes to the value that comes
-first in time. So a label column that changes within
-a token, such as a tone tier from a TextGrid with <code>""</code> in the silences,
-gives the same result in any row order, with or without rows without f0.</p>
+<p><code>speaker</code>, <code>tone</code> and <code>item</code> (when given) are read once per token. Each
+token takes the most frequent non-empty value among its rows with f0 (a
+finite f0, and above 0 in a column in Hz, as in "Edge cases"). A tie goes
+to the value that comes first in time. So a label column that changes
+within a token, such as a tone tier from a TextGrid with <code>""</code> in the
+silences, gives the same result in any row order, with or without rows
+without f0.</p>
 </div>
 
     </div>

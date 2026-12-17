@@ -25,7 +25,7 @@
 
     <a class="navbar-brand me-2" href="../index.html">shinytone</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.0.0.9000</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.1.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -311,8 +311,10 @@ inverted-U)</li>
 <p><code><a href="../reference/fit_gca.html">fit_gca()</a></code> is a convenience wrapper around
 <code><a href="https://rdrr.io/pkg/lme4/man/lmer.html" class="external-link">lme4::lmer()</a></code> with sensible defaults for tone-shape
 modelling: orthogonal polynomials on per-token normalised time, plus
-conventional random effects on speaker and item. For non-standard model
-structures, call <code><a href="https://rdrr.io/pkg/lme4/man/lmer.html" class="external-link">lme4::lmer()</a></code> directly.</p>
+conventional random effects on speaker and item, and on each speaker’s
+tones (<code>speaker:tone</code>, with 3 or more speakers). For
+non-standard model structures, call <code><a href="https://rdrr.io/pkg/lme4/man/lmer.html" class="external-link">lme4::lmer()</a></code>
+directly.</p>
 <div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># (Skipped on package build for speed; uncomment to run locally.)</span></span>
 <span><span class="va">gca</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/fit_gca.html">fit_gca</a></span><span class="op">(</span><span class="va">normed</span>,</span>
@@ -382,9 +384,9 @@ Chao tab converts raw f0 to LZ by speaker before converting.)</p>
 <span><span class="va">chao</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"tone"</span>, <span class="st">"refline"</span>, <span class="st">"interval"</span>, <span class="st">"shape"</span><span class="op">)</span><span class="op">]</span></span>
 <span><span class="co">#&gt;   tone refline interval         shape</span></span>
 <span><span class="co">#&gt; 1    1      22       22 mid-low level</span></span>
-<span><span class="co">#&gt; 2    2     212       12       dipping</span></span>
-<span><span class="co">#&gt; 3    3      33       32     mid level</span></span>
-<span><span class="co">#&gt; 4    4      45       55        rising</span></span>
+<span><span class="co">#&gt; 2    2     212       12        rising</span></span>
+<span><span class="co">#&gt; 3    3      33       32       falling</span></span>
+<span><span class="co">#&gt; 4    4      45       55    high level</span></span>
 <span><span class="co">#&gt; 5    5      31       21       falling</span></span>
 <span><span class="co">#&gt; 6    6      23       23        rising</span></span></code></pre></div>
 <p>Two conversion methods in one pass, both on the range between the
@@ -398,8 +400,9 @@ on the <code>[1, 5]</code> scale</li>
 on the <code>(0, 5]</code> scale</li>
 </ul>
 <p>The <code>shape</code> column summarises the contour (“rising”,
-“falling”, “dipping”, etc.) and is derived from the reference-line
-numeral via <code><a href="../reference/classify_contour.html">classify_contour()</a></code>.</p>
+“falling”, “dipping”, etc.) and is derived from the interval numeral via
+<code><a href="../reference/classify_contour.html">classify_contour()</a></code>. Use <code>shape_from = "refline"</code>
+to take it from the reference-line numeral instead.</p>
 </div>
 <div class="section level2">
 <h2 id="where-to-go-next">Where to go next<a class="anchor" aria-label="anchor" href="#where-to-go-next"></a>

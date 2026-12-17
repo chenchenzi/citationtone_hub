@@ -17,6 +17,7 @@ fit_polynomial(
   time = "time",
   speaker = "speaker",
   tone = "tone",
+  item = NULL,
   degree = 2,
   time_normalised = c("auto", "no", "yes")
 )
@@ -45,13 +46,20 @@ fit_polynomial(
 
 - speaker:
 
-  Column name of speaker ID, carried through to the output (see "Speaker
-  and tone" below). Default `"speaker"`.
+  Column name of speaker ID, carried through to the output (see
+  "Speaker, tone and item" below). Default `"speaker"`.
 
 - tone:
 
   Column name of tone category, carried through to the output (see
-  "Speaker and tone" below). Default `"tone"`.
+  "Speaker, tone and item" below). Default `"tone"`.
+
+- item:
+
+  Optional column name of the item (the word or syllable type), carried
+  through to the output after `tone` (see "Speaker, tone and item"
+  below). A mixed model of the coefficients should include it. Default
+  `NULL`, no item column.
 
 - degree:
 
@@ -68,9 +76,9 @@ fit_polynomial(
 ## Value
 
 A token-level data frame with one row per token, containing the `token`,
-`speaker`, `tone`, and coefficient columns `c0`, `c1`, ..., `c{degree}`.
-The attribute `time_prenormalised` records whether the time column was
-treated as already normalised.
+`speaker`, `tone`, `item` (when given) and coefficient columns `c0`,
+`c1`, ..., `c{degree}`. The attribute `time_prenormalised` records
+whether the time column was treated as already normalised.
 
 ## Details
 
@@ -126,14 +134,15 @@ higher-order coefficients to `NA`. Any other token with fewer than
 `degree + 1` samples gets `NA` for all coefficients. So does a token
 with no samples.
 
-### Speaker and tone
+### Speaker, tone and item
 
-`speaker` and `tone` are read once per token. Each token takes the most
-frequent non-empty value among its rows with f0 (a finite f0, and above
-0 in a column in Hz, as in "Edge cases"). A tie goes to the value that
-comes first in time. So a label column that changes within a token, such
-as a tone tier from a TextGrid with `""` in the silences, gives the same
-result in any row order, with or without rows without f0.
+`speaker`, `tone` and `item` (when given) are read once per token. Each
+token takes the most frequent non-empty value among its rows with f0 (a
+finite f0, and above 0 in a column in Hz, as in "Edge cases"). A tie
+goes to the value that comes first in time. So a label column that
+changes within a token, such as a tone tier from a TextGrid with `""` in
+the silences, gives the same result in any row order, with or without
+rows without f0.
 
 ## References
 

@@ -15,7 +15,7 @@ them (Xu &amp;amp; Zhang 2024)."><meta property="og:image" content="https://chen
 
     <a class="navbar-brand me-2" href="../index.html">shinytone</a>
 
-    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.0.0.9000</small>
+    <small class="nav-text text-muted me-auto" data-bs-toggle="tooltip" data-bs-placement="bottom" title="">1.1.0</small>
 
 
     <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbar" aria-controls="navbar" aria-expanded="false" aria-label="Toggle navigation">
@@ -67,7 +67,8 @@ them (Xu &amp; Zhang 2024).</p>
 <span>  raw_data <span class="op">=</span> <span class="cn">NULL</span>,</span>
 <span>  raw_token <span class="op">=</span> <span class="st">"token"</span>,</span>
 <span>  raw_f0 <span class="op">=</span> <span class="st">"f0"</span>,</span>
-<span>  raw_tone <span class="op">=</span> <span class="st">"tone"</span></span>
+<span>  raw_tone <span class="op">=</span> <span class="st">"tone"</span>,</span>
+<span>  shape_from <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"interval"</span>, <span class="st">"refline"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -99,6 +100,12 @@ token extremes, squeezed averaged contours towards the middle digits
 and moved more with pitch-tracking errors than the range of the
 contours themselves.</p></dd>
 
+
+<dt id="arg-shape-from">shape_from<a class="anchor" aria-label="anchor" href="#arg-shape-from"></a></dt>
+<dd><p>Which numeral the <code>shape</code> name describes: <code>"interval"</code>
+(the default) or <code>"refline"</code>. The two can differ, so a tone can be
+<code>"rising"</code> by one and <code>"dipping"</code> by the other.</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
@@ -111,7 +118,8 @@ levels).</p></li>
 reference-line and interval-based numerals.</p></li>
 <li><p><code>refline</code>: reference-line method numeral, e.g. <code>"55"</code>.</p></li>
 <li><p><code>interval</code>: interval-based numeral, e.g. <code>"45"</code>.</p></li>
-<li><p><code>shape</code>: shape name from <code><a href="classify_contour.html">classify_contour()</a></code> applied to <code>refline</code>.</p></li>
+<li><p><code>shape</code>: shape name from <code><a href="classify_contour.html">classify_contour()</a></code> applied to the numeral
+chosen in <code>shape_from</code>.</p></li>
 <li><p><code>dip</code>, <code>peak</code>: how far the lowest (highest) point between 10% and
 90% of the time axis lies below (above) both endpoints, in Chao units
 on the reference-line scale; zero or negative when the contour has no
@@ -133,9 +141,9 @@ read from the nearest measured point, held flat, and so are <code>move</code>,
 the per-sample numeric values underlying the digit strings, useful
 for plotting or further analysis. When a turning point is sampled
 these have three values even if a numeral keeps only two digits.</p></li>
-</ul><p>Three attributes are attached to the returned data frame: <code>f0_min</code> and
+</ul><p>Four attributes are attached to the returned data frame: <code>f0_min</code> and
 <code>f0_max</code>, the lowest and highest points of <code>contour_data</code>, which set
-the range, and <code>threshold</code>.</p>
+the range, <code>threshold</code> and <code>shape_from</code>.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
@@ -287,13 +295,13 @@ sources.</p></li>
 <span class="r-in"><span>                           time <span class="op">=</span> <span class="st">"time"</span>, tone <span class="op">=</span> <span class="st">"tone"</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">chao</span> <span class="op">&lt;-</span> <span class="fu">contour_to_chao</span><span class="op">(</span><span class="va">mc</span><span class="op">)</span></span></span>
 <span class="r-in"><span><span class="va">chao</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"tone"</span>, <span class="st">"refline"</span>, <span class="st">"interval"</span>, <span class="st">"shape"</span><span class="op">)</span><span class="op">]</span></span></span>
-<span class="r-out co"><span class="r-pr">#&gt;</span>   tone refline interval   shape</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 1    1      32       22 falling</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 2    2     212       12 dipping</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 3    3      32       32 falling</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 4    4      45       55  rising</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 5    5      31       21 falling</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 6    6      23       23  rising</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   tone refline interval         shape</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 1    1      32       22 mid-low level</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 2    2     212       12        rising</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 3    3      32       32       falling</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 4    4      45       55    high level</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 5    5      31       21       falling</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 6    6      23       23        rising</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># Semitones also give numerals on a log-frequency scale, but keep each</span></span></span>
 <span class="r-in"><span><span class="co"># speaker's own pitch range.</span></span></span>
@@ -305,9 +313,9 @@ sources.</p></li>
 <span class="r-in"><span><span class="va">chao_st</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"tone"</span>, <span class="st">"refline"</span>, <span class="st">"interval"</span>, <span class="st">"shape"</span><span class="op">)</span><span class="op">]</span></span></span>
 <span class="r-out co"><span class="r-pr">#&gt;</span>   tone refline interval         shape</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 1    1      22       22 mid-low level</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 2    2     212       12       dipping</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 3    3      33       32     mid level</span>
-<span class="r-out co"><span class="r-pr">#&gt;</span> 4    4      45       55        rising</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 2    2     212       12        rising</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 3    3      33       32       falling</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 4    4      45       55    high level</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 5    5      31       21       falling</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 6    6      23       23        rising</span>
 <span class="r-in"><span></span></span>

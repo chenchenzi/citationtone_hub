@@ -2,11 +2,11 @@
 
 Fits a Growth Curve Analysis model to f0 contours: a linear
 mixed-effects regression of f0 on orthogonal polynomial terms of time,
-interacted with tone, with conventional by-speaker and by-item random
-effects. GCA is a standard analysis framework for time-varying dynamic
-speech data (Mirman 2014; Xu & Zhang 2024) and is the recommended
-approach when you want statistical inference about per-tone shape
-parameters such as intercept, slope, and curvature.
+interacted with tone, with conventional by-speaker, by-speaker-and-tone
+and by-item random effects. GCA is a standard analysis framework for
+time-varying dynamic speech data (Mirman 2014; Xu & Zhang 2024) and is
+the recommended approach when you want statistical inference about
+per-tone shape parameters such as intercept, slope, and curvature.
 
 This is a convenience wrapper around
 [`lme4::lmer()`](https://rdrr.io/pkg/lme4/man/lmer.html) that prepares
@@ -31,6 +31,7 @@ fit_gca(
   random_intercept_item = TRUE,
   random_slope_speaker = TRUE,
   random_slope_item = FALSE,
+  random_slope_speaker_tone = TRUE,
   time_normalised = c("auto", "no", "yes")
 )
 ```
@@ -67,6 +68,23 @@ fit_gca(
   orthogonal-polynomial terms (`ot1` ... `otK`). Default `TRUE` for
   speaker, `FALSE` for item.
 
+- random_slope_speaker_tone:
+
+  Logical; include a random intercept and random slopes on `ot1` ...
+  `otK` for each speaker and tone pairing,
+  `(1 + ot1 + ... + otK | speaker:tone)`, Mirman's (2014)
+  Subject:Condition term. Default `TRUE`, because tone is the effect
+  being tested and each speaker produces each tone a little differently.
+  Without this term, differences in tone shape are tested against how
+  much single f0 samples vary, and their p-values look stronger than
+  they are. The term needs at least 3 speakers in the rows the model
+  fits. With 1 speaker it is the same grouping as tone, and with 2 the
+  fit is singular. It also needs more rows than its random effects
+  (`degree + 1` for each speaker and tone pair), or
+  [`lme4::lmer()`](https://rdrr.io/pkg/lme4/man/lmer.html) stops. When
+  either is not met it is left out with a message, and
+  `speaker_tone_note` says why.
+
 - time_normalised:
 
   One of `"auto"` (default: detect an already-normalised `[0, 1]` time
@@ -89,6 +107,11 @@ An S3 object of class `"shinytone_gca"`, a list with:
   [`stats::poly()`](https://rdrr.io/r/stats/poly.html) needed by
   [`predict_gca()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gca.md).
 
+- `ot_scale`: the factor, \\\sqrt{N - 1}\\, that the
+  [`stats::poly()`](https://rdrr.io/r/stats/poly.html) terms were
+  multiplied by, also needed by
+  [`predict_gca()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gca.md).
+
 - `degree`: polynomial degree.
 
 - `col_names`: original column names (for back-mapping in summary
@@ -106,6 +129,22 @@ An S3 object of class `"shinytone_gca"`, a list with:
   then extrapolates its curve to the ends.
 
 - `convergence_warning`: `NULL` or the captured warning message.
+
+- `singular`: logical; is the fit singular
+  ([`lme4::isSingular()`](https://rdrr.io/pkg/lme4/man/isSingular.html))?
+  Some random effect then has a variance of 0, or is linearly dependent
+  on the others in its term, as with a correlation of -1 or 1.
+
+- `speaker_tone`: logical; does the model have the speaker-by-tone term?
+  `FALSE` when `random_slope_speaker_tone = FALSE`, or when the rows the
+  model fits have fewer than 3 speakers or too few rows for its random
+  effects.
+
+- `speaker_tone_note`: `NULL`, or the sentence saying why the
+  speaker-by-tone term was left out (also shown as a message).
+
+- `counts`: the number of observations, speakers, items, tokens and
+  tones in the rows the model fits, as a named integer vector.
 
 ## Details
 
@@ -129,22 +168,27 @@ An S3 object of class `"shinytone_gca"`, a list with:
     value, above 0 in a column in Hz that
     [`hz_f0_columns()`](https://chenchenzi.github.io/citationtone_hub/reference/hz_f0_columns.md)
     finds) and a tone, and a speaker and item where the model has a term
-    for them. Build orthogonal polynomial terms `ot1`, `ot2`, ..., `otK`
-    on the normalised time of these rows using
-    [`stats::poly()`](https://rdrr.io/r/stats/poly.html), caching the
-    basis coefficients so that
+    for them. With fewer than 3 speakers in these rows, or no more rows
+    than the speaker-by-tone term has random effects, leave that term
+    out (see `random_slope_speaker_tone`). Build orthogonal polynomial
+    terms `ot1`, `ot2`, ..., `otK` on the normalised time of these rows
+    using [`stats::poly()`](https://rdrr.io/r/stats/poly.html), caching
+    the basis coefficients so that
     [`predict_gca()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gca.md)
-    can reuse them. Rows without f0 inside a token then leave the
-    coefficients unchanged, and rows with no time (a landmark axis
-    outside its tier, or outside a segment's first-to-last f0) are left
-    out.
+    can reuse them. Each term is scaled to a standard deviation of 1
+    (see "Scale of the time terms" below). Rows without f0 inside a
+    token then leave the coefficients unchanged, and rows with no time
+    (a landmark axis outside its tier, or outside a segment's
+    first-to-last f0) are left out.
 
 3.  Construct an `lmer` formula of the form
     `f0 ~ (ot1 + ... + otK) * tone + (random effects)` using the options
     below to decide which random effects to include.
 
 4.  Fit the model with REML, capturing any convergence warning so the
-    caller can decide whether to act on it.
+    caller can decide whether to act on it, and record whether the fit
+    is singular
+    ([`lme4::isSingular()`](https://rdrr.io/pkg/lme4/man/isSingular.html)).
 
 5.  Return everything bundled as an S3 object of class
     `"shinytone_gca"`, so downstream helpers
@@ -166,13 +210,48 @@ An S3 object of class `"shinytone_gca"`, a list with:
 Higher degrees increase model complexity and the risk of over-fitting;
 they also slow the fit and can degrade convergence.
 
+### Scale of the time terms
+
+[`stats::poly()`](https://rdrr.io/r/stats/poly.html) returns columns of
+unit length, so on N rows each term has a standard deviation of about
+\\1/\sqrt{N}\\ (0.005 on 38,000 rows). Random slopes on such small
+values make [`lme4::lmer()`](https://rdrr.io/pkg/lme4/man/lmer.html)
+converge slowly. `fit_gca()` therefore multiplies every term by
+\\\sqrt{N - 1}\\ (`ot_scale` in the result), which gives each a standard
+deviation of 1. This is a linear rescaling. The fitted curves, t values
+and tests are unchanged, up to optimiser tolerance. The `ot`
+coefficients, their standard errors and the SDs of the random `ot`
+slopes change units. A coefficient on `otk` is the change in f0 per
+standard deviation of that term. Versions up to 1.0.0 did not rescale,
+so their `ot` coefficients are `ot_scale` times larger. lme4's check for
+a singular fit depends on the scale of the slopes, so a fit can now be
+reported as singular where it was not before, or the reverse.
+
 ### Choosing the random-effects structure
 
-The defaults follow conventional GCA practice for citation-tone work:
-by-speaker random intercepts and slopes on the polynomial terms, plus a
-by-item random intercept. Add by-item slopes if items vary
-systematically in shape, or drop random slopes when convergence is
-difficult.
+The defaults follow conventional GCA practice for citation-tone work
+(Mirman 2014): by-speaker random intercepts and slopes on the polynomial
+terms, the same for each speaker and tone pairing (`speaker:tone`), plus
+a by-item random intercept. The speaker-by-tone term lets each speaker
+produce each tone with their own height and shape. Without it,
+differences in tone shape are tested against how much single f0 samples
+vary, not against how much speakers differ, and their standard errors
+come out too small. On
+[sample_f0](https://chenchenzi.github.io/citationtone_hub/reference/sample_f0.md)
+they were 2 to 5 times smaller for `ot1` and `ot2`. Add by-item slopes
+if items vary systematically in shape, or drop random slopes when
+convergence is difficult.
+
+With f0 already centred on each speaker (`f0_st`, z-scores or log
+z-scores from
+[`normalise_f0()`](https://chenchenzi.github.io/citationtone_hub/reference/normalise_f0.md)),
+the speaker-by-tone intercepts take up what the by-speaker intercepts
+would explain, so the by-speaker intercept variance can come out at or
+near 0 and the fit singular (`singular` in the result). This is
+expected, and the fixed effects can still be read. With the variance at
+0, leaving that intercept out gives the same fit. To do so while keeping
+the by-speaker slopes, fit `(0 + ot1 + ... + otK | speaker)` with
+[`lme4::lmer()`](https://rdrr.io/pkg/lme4/man/lmer.html) directly.
 
 ## References
 
@@ -218,8 +297,12 @@ gca <- fit_gca(normed,
                speaker = "speaker",
                item    = "char",
                degree  = 2,
-               random_slope_speaker = FALSE,
-               random_slope_item    = FALSE)
+               random_slope_speaker      = FALSE,
+               random_slope_item         = FALSE,
+               random_slope_speaker_tone = TRUE)   # the default
+gca$formula_str
+# f0_st ~ (ot1 + ot2) * tone + (1 | speaker) +
+#   (1 + ot1 + ot2 | speaker:tone) + (1 | char)
 predict_gca(gca, n = 100)
 } # }
 ```

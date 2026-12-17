@@ -38,7 +38,7 @@ Internally:
     `[0, 1]` for every tone level the model knows about.
 
 2.  Re-compute the orthogonal polynomial basis on that grid using the
-    cached coefficients from
+    cached coefficients and scale from
     [`fit_gca()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gca.md)
     (this ensures the basis matches what the model was fit with, not a
     fresh one).

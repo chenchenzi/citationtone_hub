@@ -1,7 +1,164 @@
 # Changelog
 
-## shinytone (development version)
+## shinytone 1.1.0
 
+This release adds a speaker × tone term to GCA, and duration × tone
+terms and pairwise tone comparisons to GAMM. It also adds log z-score
+(LZ) normalisation, data screening on the Start page, and a guide to
+analysing polynomial coefficients. Several changes alter results, so the
+same data and settings can give different numbers from those in 1.0.0.
+The first list below summarises the main ones. The second describes
+every change in full, including those that matter only for some data,
+settings or workflows. To reproduce an analysis made with 1.0.0, install
+that version with
+`remotes::install_github("chenchenzi/citationtone_hub@v1.0.0")`.
+
+- **Rows and time.** The model fits and mean contours rescale each
+  token’s time from its first f0 to its last. In 1.0.0 they rescaled it
+  from the first row to the last, so rows without f0 at a token’s edges
+  shifted the estimates. The axes `token_t01`, `<tier>_t01` and
+  `<tier>_tseq` change in the same way, and the tier axes no longer run
+  from boundary to boundary. The app reads 0 Hz in f0 columns as
+  missing. In 1.0.0 these zeros counted as pitch values and pulled
+  contours and fits towards 0. By default the app also removes rows
+  without f0 when a file is uploaded.
+- **Tone order.** Tone labels are ordered naturally throughout, so T2
+  comes before T10 and Chinese tone names follow their traditional
+  order. The first tone is the reference tone in GCA and GAMM. It
+  changes where the first tone in natural order is not the first in
+  alphabetical order, as with Chinese tone names, or Chao codes such as
+  35 and 214 stored as text. The coefficients are then expressed
+  relative to another tone. With difference smooths, the app default,
+  the GAMM curves also change slightly. A tone column that is a factor
+  keeps its levels.
+- **Defaults in the app.** The analysis tabs start on the Start page’s
+  f0 variable, which is `f0_corrected` for F0 Correction output. In
+  1.0.0 they analysed the uncorrected `f0`. A normalised column still
+  comes first where a tab prefers one. With a `char` column and no item,
+  word or syllable column, as in the sample data, the Item menus of GCA
+  and GAMM start on `char`. In 1.0.0 they started on the sixth column,
+  `speaker` in the sample data, so the default fits had no random
+  intercept for words. A new upload now clears the previous file’s
+  results. In 1.0.0, Model, GCA and GAMM started on the previous file’s
+  normalised data if there was any, so trying the sample data first
+  could model the sample.
+- **Inspection.** The jump check compares each sample with the next
+  sample that has f0. A jump across a stretch without f0 is therefore
+  checked, and gets the same flags whether or not those rows are
+  present. In 1.0.0 it was not checked while those rows were there. The
+  Inspect tab also reads the time unit from the data. In 1.0.0 the unit
+  defaulted to seconds, so on millisecond data the rates came out 1,000
+  times too small, which in effect turned off the test on the rate of f0
+  change.
+- **Normalisation.**
+  [`normalise_f0()`](https://chenchenzi.github.io/citationtone_hub/reference/normalise_f0.md)
+  leaves 0 Hz and negative values out of the speaker means and standard
+  deviations, and returns `NA` for them. By default, z-scores give each
+  tone equal weight in the speaker mean. The standard deviation now does
+  so too.
+- **GCA.** With 3 or more speakers, the default model adds a speaker ×
+  tone term. On the sample data in semitones (`f0_st`), it makes the
+  standard errors of the tone × `ot1` and tone × `ot2` terms 4.7 and 2.3
+  times larger. The time terms are scaled to a standard deviation of 1,
+  so the `ot` coefficients, their standard errors and the standard
+  deviations of the random `ot` slopes change units. The scaling alone
+  leaves the t values, p-values and fitted curves unchanged, up to
+  optimiser tolerance. Rows the model does not fit, such as rows without
+  f0, no longer change the time terms.
+- **GAMM.** The predicted curves leave out every by-speaker smooth. In
+  1.0.0 they kept the by-speaker smooth of each tone, so under the app’s
+  default random structure every tone but the reference carried the
+  first speaker’s smooth. The AR1 correction, on by default in the app,
+  now restarts at every token. In 1.0.0 it ran on from the previous
+  token where a token’s first row had no f0.
+- **Mean contours and Chao numerals.**
+  [`compute_mean_contour()`](https://chenchenzi.github.io/citationtone_hub/reference/compute_mean_contour.md)
+  interpolates each token at 21 equally spaced points and averages
+  across tokens, instead of averaging samples in 50 time bins. Summarise
+  converts raw and curated f0 to log z-scores by speaker before the Chao
+  conversion, instead of averaging Hz across speakers. A numeral keeps
+  its middle digit only where it differs from both endpoint digits, so
+  223 becomes 23. The shape name now describes the interval numeral, not
+  the reference-line one. The robust Chao method is removed.
+
+All changes in 1.1.0:
+
+- **GCA: a speaker × tone term, on by default.** A new box under *Random
+  slopes*, *Speaker × tone*, adds `(1 + ot1 + ot2 | speaker:tone)`, so
+  each speaker gets their own height and shape for each tone (Mirman’s
+  Subject:Condition term). Without it, differences in tone shape were
+  tested against how much single f0 samples vary, and their p-values
+  were too small. On the sample data in semitones (`f0_st`), the term
+  makes the standard errors of the tone × ot1 and tone × ot2 terms 4.7
+  and 2.3 times larger than without it. The term needs 3 or more
+  speakers, and more f0 samples than its random effects. Otherwise the
+  fit leaves it out, and an amber note above the results says why. *Show
+  R code* has the term exactly when the fitted model does, and a comment
+  when it was left out. With the time terms scaled (next item), the
+  default fit takes about 25 seconds on the sample data, as long as the
+  old default did. Untick the box, or pass
+  `random_slope_speaker_tone = FALSE`, to fit the model as before.
+  [`fit_gca()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gca.md)
+  gains `random_slope_speaker_tone = TRUE`, and its result gains
+  `speaker_tone`, `speaker_tone_note`, `singular` and `counts`.
+- **GCA: the time terms are scaled to a standard deviation of 1.**
+  [`poly()`](https://rdrr.io/r/stats/poly.html) gives columns of unit
+  length, so on N rows each `ot` term had an SD of about 1/sqrt(N).
+  Random slopes on values that small made lme4 converge slowly. The new
+  default took 181 seconds on the sample data, and about 25 once scaled.
+  [`fit_gca()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gca.md)
+  now multiplies the terms by sqrt(N - 1), and returns this factor as
+  `ot_scale`.
+  [`predict_gca()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gca.md)
+  and *Show R code* use it. The model is the same. The fitted curves, t
+  values and tests do not change, up to optimiser tolerance. The `ot`
+  coefficients, their standard errors and the SDs of the random `ot`
+  slopes change units, to the change in f0 per SD of the term. The
+  coefficients are `ot_scale` times smaller than before, about 197 times
+  on the sample data. lme4’s singular-fit check depends on this scale,
+  so a fit can now be reported as singular where it was not, or the
+  reverse.
+- **GCA says when the fit is singular.** lme4 said so only in the R
+  console. An amber note above the results now names the random effects
+  that make the fit singular, and says what to do about it. On f0
+  centred on each speaker (`f0_st`, z-scores), Speaker × tone can leave
+  the speaker intercepts at or near 0. This is expected, and the fixed
+  effects can still be read, so this case gets a grey line instead. The
+  *Data summary* now counts speakers, items, tokens and tones in the
+  rows the model fits. The pairwise tone comparisons are made when first
+  shown, not with every fit, since they can take minutes on data under
+  3000 rows.
+- **Polynomials: next steps with the coefficients, and an optional Item
+  menu.** After a fit, a new box, *Next steps with the coefficients*,
+  sits between the coefficient scatter and the table. It gives five ways
+  to use the table, with links to Inspect, Curate, Model: GCA, Cluster
+  and Model: GAMM, and a folded panel of caveats. Amber lines say when
+  no Item column is chosen, when the tone labels come from Cluster, and
+  when f0 is in Hz. The app fits no model here. With *Show R code* on, a
+  new block, *Next steps (optional)*, gives the code for four steps. It
+  plots each word’s mean c0 against its mean c1, and each tone’s contour
+  rebuilt from its mean coefficients against the observed mean contour.
+  It fits one linear mixed model per coefficient, with random intercepts
+  for speaker, speaker by tone (with 3 or more speakers) and item, and
+  tests tone with lmerTest and emmeans. When items occur in more than
+  one tone, such as a syllable read in every tone, the models also get
+  item by tone. A term the data cannot support is left out, with a
+  comment that says why. Last, it trains a linear discriminant analysis
+  that leaves out one speaker and one word at a time. The new *Item*
+  menu carries the word or syllable type into the table, the CSV, the
+  hover text and *Show R code*. It starts on a word column when the data
+  has one (`char` on the sample data).
+  [`fit_polynomial()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_polynomial.md)
+  gains `item`. Without an item, the table and the code are as before.
+- **GCA and GAMM: the Item menus find `char`.** A column named `char`
+  now counts as an item column in the Item menus of GCA and GAMM when no
+  column is named `item` or starts with `word` or `syl`. On the sample
+  data the menus start on `char`. In 1.0.0 they fell back to the sixth
+  column, which is `speaker` on the sample data. The default random
+  intercept for items was then a random intercept for speakers, so those
+  fits had none for words. On the sample data in semitones, `char` makes
+  the standard errors of the GCA tone terms, which compare mean f0,
+  about 4 times larger. The tone × `ot` terms barely change.
 - **GAMM: duration can change each tone’s contour, and tones are
   compared in pairs.** With a Duration variable chosen, a new box,
   *Duration × tone*, adds `s(duration, by = tone)` and
@@ -619,15 +776,6 @@
   and `<tier>_tseq`, and its *Show R code* prints that call. Which rows
   have f0 comes from the Start page’s f0 variable, even when Y is
   another variable. Alignment now needs a token variable.
-- **F0 Extraction: *Drop rows without f0* marks the gaps.** The export
-  option now uses
-  [`drop_rows_without_f0()`](https://chenchenzi.github.io/citationtone_hub/reference/drop_rows_without_f0.md),
-  so the file carries a `voiced_run` column. With equidistant points or
-  a TextGrid interval region, only the dropped rows mark gaps. The help
-  says that Curate and Visualise break the line at each gap either way,
-  and that other plotting tools join the line across the removed rows
-  unless they group by `voiced_run`. A re-uploaded file’s `voiced_run`
-  is not carried over: the export makes it again.
 - **Changed arguments.** New arguments come last, so positional calls
   still work.
   [`contour_duration()`](https://chenchenzi.github.io/citationtone_hub/reference/contour_duration.md),
@@ -682,9 +830,8 @@
   read files the same way in R.
 - **Landmark columns keep non-ASCII tier names.** Tiers named 声调 and
   音节 now give `声调_start` and `音节_start`, not `tier_start` and
-  `tier_1_start`, and F0 Extraction no longer leaves the second one out
-  of the download. A clash (two tiers with the same name once cleaned,
-  or a tier named `time`) gets `_2`, `_3` in a fixed order, and the
+  `tier_1_start`. A clash (two tiers with the same name once cleaned, or
+  a tier named `time`) gets `_2`, `_3` in a fixed order, and the
   notification says so. ASCII tier names keep their old columns unless
   two differ only in case. New
   [`landmark_prefixes()`](https://chenchenzi.github.io/citationtone_hub/reference/landmark_prefixes.md);
@@ -720,6 +867,15 @@
 - **Small fixes.** The Start-tab preview says when a file could not be
   read and shows the real row count for files under 10 rows. Faceted
   Visualise plots have more room between panels.
+- **Chao numerals: choose which numeral names the shape.**
+  [`contour_to_chao()`](https://chenchenzi.github.io/citationtone_hub/reference/contour_to_chao.md)
+  gains `shape_from`, `"interval"` (the default) or `"refline"`, and the
+  Summarise tab a *Shape name based on* menu. The shape used to come
+  from the reference-line numeral, so the default can give a tone
+  another name: on the sample data, tone 2 (212 and 12) was dipping and
+  is now rising. Choose the reference-line numeral for the earlier
+  names. The numerals are unchanged. The results table, the CSV and the
+  R code say which numeral was used.
 - **Chao numerals: timing of rises and falls.** The numerals give pitch
   levels, not when a tone moves, so an early and a late rise between the
   same levels get the same digits.
@@ -733,13 +889,6 @@
   column, in red when the value at 0.5 is within the fuzzy margin of a
   cut-off, and the CSV and the R code carry it. On the sample data,
   tones 3 and 6 are late and tone 5 is mid.
-- **Non-ASCII tone labels.**
-  [`compute_mean_contour()`](https://chenchenzi.github.io/citationtone_hub/reference/compute_mean_contour.md)
-  no longer stops with “Character encoding must be UTF-8, Latin-1 or
-  bytes” when tone labels are non-ASCII text read by
-  [`read.csv()`](https://rdrr.io/r/utils/read.table.html), as the app
-  reads uploads (for example Chinese tone names). This affected the
-  Summarise and GCA tabs.
 - **Summarise guide: shorter.** The Chao numeral guide is shorter, and
   its data source list marks GCA / GAMM predictions and normalised f0 as
   recommended with a thumbs-up. The sidebar help, the parameters line
@@ -1036,11 +1185,17 @@
   *Whole token* region already leaves out leading and trailing silence
   but keeps unvoiced gaps inside the contour as `f0 = NA` rows. A new
   checkbox (off by default) drops those rows too, for tools that expect
-  measured values only, and marks the gaps in `voiced_run` (see above).
-  It runs last, so resampling still sees the gaps and `has_gap` /
-  `n_missing` still flag the tokens. With equidistant points, a token
-  with a gap then keeps fewer than N points, each still labelled by
-  `point` and `time_prop`.
+  measured values only. It uses
+  [`drop_rows_without_f0()`](https://chenchenzi.github.io/citationtone_hub/reference/drop_rows_without_f0.md),
+  so the file marks the gaps in a `voiced_run` column (see above), made
+  afresh on every export. With equidistant points or a TextGrid interval
+  region, only the dropped rows mark gaps. The option runs last, so
+  resampling still sees the gaps and `has_gap` / `n_missing` still flag
+  the tokens. With equidistant points, a token with a gap then keeps
+  fewer than N points, each still labelled by `point` and `time_prop`.
+  The help says that Curate and Visualise break the line at each gap,
+  and that other plotting tools join the line across the removed rows
+  unless they group by `voiced_run`.
 - **F0 Extraction tab: 0 Hz in an uploaded f0 CSV reads as unvoiced.**
   The wrassp and `.Pitch` paths already turned 0 Hz into `NA`, but a
   CSV’s zeros passed through as values and could reach the export inside
@@ -1081,6 +1236,92 @@
   also warns when *Equidistant points* drops the landmark columns (their
   boundaries change within a multisyllabic token), and the Normalise tab
   explains why no tier is listed.
+
+## shinytone 1.0.0
+
+First stable release. The Shiny app covers the citation-tone workflow
+end to end (collect, extract, inspect, correct, curate, normalise,
+cluster, visualise, model, Chao numerals), and the analytical functions
+behind each step are exported and documented. Highlights since the 0.1.x
+line:
+
+- **Contour clustering** (new). An unsupervised “tone discovery”
+  workflow that groups tokens by f0-contour shape when the number of
+  tone categories is unknown (Kaland 2023). New functions:
+  [`cluster_f0()`](https://chenchenzi.github.io/citationtone_hub/reference/cluster_f0.md)
+  (k-means, hierarchical Ward, or Gaussian-mixture clustering),
+  [`cluster_features()`](https://chenchenzi.github.io/citationtone_hub/reference/cluster_features.md)
+  (represent each contour as resampled points, Legendre / DCT
+  coefficients, or its derivative),
+  [`choose_k_f0()`](https://chenchenzi.github.io/citationtone_hub/reference/choose_k_f0.md)
+  (suggest the number of groups via silhouette, gap statistic, and a
+  minimum-description-length cost),
+  [`cluster_mdl()`](https://chenchenzi.github.io/citationtone_hub/reference/cluster_mdl.md),
+  and
+  [`cluster_agreement()`](https://chenchenzi.github.io/citationtone_hub/reference/cluster_agreement.md)
+  (adjusted Rand index against provisional labels). Surfaced through the
+  new **Cluster** tab.
+- **Contour sonification** (new).
+  [`sonify_f0()`](https://chenchenzi.github.io/citationtone_hub/reference/sonify_f0.md)
+  renders an f0 contour as an audible waveform: a pure tone, a complex
+  tone (12 harmonics, band-limited below Nyquist), or a source-filter
+  synthesised vowel (`a` / `i` / `u`), with the pitch gliding along the
+  contour. An optional `intensity` argument shapes the loudness envelope
+  from per-frame dB. The Cluster tab’s “Listen to the contours” panel
+  plays each candidate cluster’s mean contour back, so prototypical
+  tones can be heard, not only seen (faithful Hz when an Hz column is
+  present, or shape-only on a chosen base pitch).
+- **Hear your corrections** (new). The F0 Correction tab sonifies the
+  contour you are editing as an *Extracted vs Corrected* A/B pair,
+  played at the token’s own duration with loudness following the
+  measured intensity, so you can hear whether an edit fixed the pitch
+  track.
+- **Intensity made visible** (new). In F0 Correction, the f0 dots are
+  sized by per-frame intensity (louder = bigger), with a size legend and
+  per-frame dB on hover.
+- **Curate** (new).
+  [`apply_relabels()`](https://chenchenzi.github.io/citationtone_hub/reference/apply_relabels.md)
+  re-labels tone-category variants (splits or mergers, colloquial
+  vs. literary readings, sandhi) or excludes mis-elicited tokens without
+  overwriting the original labels, surfaced through the new **Curate**
+  tab.
+- **TextGrid landmarks** (new). When Praat `.TextGrid` files are
+  supplied, the F0 Extraction step can attach per-frame landmark columns
+  from a chosen interval tier: `<tier>`, `<tier>_start`, `<tier>_end`,
+  and `<tier>_i` (segment index). New functions:
+  [`tg_interval_tiers()`](https://chenchenzi.github.io/citationtone_hub/reference/tg_interval_tiers.md),
+  [`assign_tier_landmarks()`](https://chenchenzi.github.io/citationtone_hub/reference/assign_tier_landmarks.md),
+  and
+  [`attach_landmarks()`](https://chenchenzi.github.io/citationtone_hub/reference/attach_landmarks.md).
+  The Visualise tab can then align contours by these landmarks,
+  including syllable by syllable for multisyllabic words.
+- **Landmark time normalisation** (new).
+  [`normalise_time_landmarks()`](https://chenchenzi.github.io/citationtone_hub/reference/normalise_time_landmarks.md)
+  rescales time within each segment, adding a within-segment 0–1 axis
+  (`<tier>_t01`) and a sequential, word-level axis (`<tier>_tseq`). A
+  [`normalise_time_token()`](https://chenchenzi.github.io/citationtone_hub/reference/normalise_time_token.md)
+  companion rescales the whole token to 0–1 (no landmarks needed, for
+  monosyllabic data). Surfaced through a new “Time Normalisation”
+  section on the Normalise tab. The model tabs default the Time variable
+  to `<tier>_tseq` when present and steer multisyllabic analyses toward
+  GAMM.
+- **F0 Processing.** The Start preview now flags audio files too short
+  to yield an f0 frame and skips them during extraction.
+  [`flag_low_intensity()`](https://chenchenzi.github.io/citationtone_hub/reference/flag_low_intensity.md)
+  (the intensity-based inspection check) is now exported and documented.
+- **Visualise palette** (new). The tone colour scale is a 12-colour set
+  matched to the app theme, replacing the pale default so every tone
+  reads clearly on a white background.
+- **Faster start-up** (new). A one-time “loading analysis tools” toast
+  appears the instant the page connects while the heavy analysis
+  packages load in the background, so the landing page paints
+  immediately.
+- **Praat extraction script** (new). The bundled script writes readable
+  text `.Pitch` files, samples per-frame intensity into the CSV, and
+  resolves the chosen CSV output path correctly on Windows.
+
+Other changes in 1.0.0:
+
 - **F0 Correction tab: two fixes from classroom use.** Deleting an
   outlying frame could leave its “ghost” marker (the original value)
   drawn off-screen: the f0 panel’s y-range was framed on the corrected
@@ -1158,14 +1399,11 @@
   adds `n_missing` and `has_gap`, marking tokens whose voicing was
   interrupted mid-region, measured on the native frames *before*
   resampling, since resampling can fill a short dropout from the nearer
-  frame. (On data whose rows without f0 were removed, it reads the gaps
-  from the time steps or `voiced_run` and keeps the file’s own values;
-  see above.) And the per-token summary reports `voiced_s` with
-  `voiced_prop` (`voiced_s / duration_s`), shading and naming tokens
-  voiced across a far shorter span than the rest of the corpus: with
-  equidistant sampling their percentage positions are squeezed into
-  whatever was tracked, so they are not comparable with the other
-  tokens.
+  frame. And the per-token summary reports `voiced_s` with `voiced_prop`
+  (`voiced_s / duration_s`), shading and naming tokens voiced across a
+  far shorter span than the rest of the corpus: with equidistant
+  sampling their percentage positions are squeezed into whatever was
+  tracked, so they are not comparable with the other tokens.
 - **Modelling: an already-normalised time column is used as-is.**
   [`fit_gca()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gca.md),
   [`fit_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gamm.md),
@@ -1178,31 +1416,30 @@
   [`normalise_time_token()`](https://chenchenzi.github.io/citationtone_hub/reference/normalise_time_token.md),
   or `time_prop` from equal-point extraction) is detected by the new
   [`time_already_normalised()`](https://chenchenzi.github.io/citationtone_hub/reference/time_already_normalised.md)
-  and used as-is, rather than rescaled a second time, which stretched
-  any token not spanning the full unit interval. The Model, GCA and GAMM
-  tabs say when this applies and their **Show R code** output reflects
-  whichever branch ran;
+  and used as-is, rather than min-max rescaled a second time, which
+  stretched any token not spanning the full unit interval. The Model,
+  GCA and GAMM tabs say when this applies and their **Show R code**
+  output reflects whichever branch ran;
   [`fit_gca()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gca.md)
   and
   [`fit_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gamm.md)
   record `time_prenormalised` in the returned object,
   [`fit_polynomial()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_polynomial.md)
-  as an attribute. Columns named `<tier>_t01`, `token_t01` or
-  `time_prop` are recognised by their name (see above). For other
-  columns, detection is deliberately conservative and has two documented
-  limits: a set in which *every* token is a partial span cannot be
-  distinguished from ordinary variable-duration time and is rescaled as
-  before (pass `"yes"`), and raw seconds in which every token lasts just
-  under one second is detected as proportional (pass `"no"`).
+  as an attribute. Detection is deliberately conservative and has two
+  documented limits: a set in which *every* token is a partial span
+  cannot be distinguished from ordinary variable-duration time and is
+  rescaled as before (pass `"yes"`), and raw seconds in which every
+  token lasts just under one second is detected as proportional (pass
+  `"no"`).
 - **0 Hz counts as unvoiced** in the new f0 helpers, matching
   [`inspect_f0()`](https://chenchenzi.github.io/citationtone_hub/reference/inspect_f0.md)
   and the extraction paths, so trackers that code unvoiced frames as 0
   Hz are handled rather than having silence blended into speech.
 - **The multisyllabic warning no longer fires on `token_t01`.** On the
   Model, GCA and GAMM tabs it is now raised only for a landmark tier’s
-  `<tier>_t01` with more than one part per token, which resets at every
-  segment boundary, and not for the whole-token proportional axis, which
-  is a perfectly good time variable.
+  `<tier>_t01`, which resets at every segment boundary, and not for the
+  whole-token proportional axis, which is a perfectly good time
+  variable.
 - **F0 Correction tab: whole-token discard.** A new “Whole token” edit
   group adds **Discard token** / **Restore token** for tokens that are
   beyond repair: instead of fixing frames, the whole token is marked as
@@ -1380,10 +1617,10 @@
   The speaker-level extreme-value and sample-level jump checks still
   run, and the default remains `tone = "tone"`, so existing calls are
   unchanged.
-- **Inspect tab: optional tone.** The tone selector now offers `(none)`,
-  which runs the two tone-free screens (speaker-level extreme-value and
-  sample-level jumps) without a tone column, for the pre-tone-discovery
-  workflow. Backed by `inspect_f0(tone = NULL)`.
+- **Inspect tab: optional tone.** The tone selector now offers a *none*
+  choice, which runs the two tone-free screens (speaker-level
+  extreme-value and sample-level jumps) without a tone column, for the
+  pre-tone-discovery workflow. Backed by `inspect_f0(tone = NULL)`.
 - **GAMM tab: on-demand diagnostics.** The “Run model diagnostics”
   button is shown in the sidebar from the start (disabled until a model
   is fitted), and diagnostics run when it is clicked rather than
@@ -1421,98 +1658,15 @@
   the update command in the console and shows a one-time notification in
   the app. Disable with `options(shinytone.check_updates = FALSE)`.
 
-## shinytone 1.0.0
-
-First stable release. The Shiny app covers the citation-tone workflow
-end to end (collect, extract, inspect, correct, curate, normalise,
-cluster, visualise, model, Chao numerals), and the analytical functions
-behind each step are exported and documented. Highlights since the 0.1.x
-line:
-
-- **Contour clustering** (new). An unsupervised “tone discovery”
-  workflow that groups tokens by f0-contour shape when the number of
-  tone categories is unknown (Kaland 2023). New functions:
-  [`cluster_f0()`](https://chenchenzi.github.io/citationtone_hub/reference/cluster_f0.md)
-  (k-means, hierarchical Ward, or Gaussian-mixture clustering),
-  [`cluster_features()`](https://chenchenzi.github.io/citationtone_hub/reference/cluster_features.md)
-  (represent each contour as resampled points, Legendre / DCT
-  coefficients, or its derivative),
-  [`choose_k_f0()`](https://chenchenzi.github.io/citationtone_hub/reference/choose_k_f0.md)
-  (suggest the number of groups via silhouette, gap statistic, and a
-  minimum-description-length cost),
-  [`cluster_mdl()`](https://chenchenzi.github.io/citationtone_hub/reference/cluster_mdl.md),
-  and
-  [`cluster_agreement()`](https://chenchenzi.github.io/citationtone_hub/reference/cluster_agreement.md)
-  (adjusted Rand index against provisional labels). Surfaced through the
-  new **Cluster** tab.
-- **Contour sonification** (new).
-  [`sonify_f0()`](https://chenchenzi.github.io/citationtone_hub/reference/sonify_f0.md)
-  renders an f0 contour as an audible waveform: a pure tone, a complex
-  tone (12 harmonics, band-limited below Nyquist), or a source-filter
-  synthesised vowel (`a` / `i` / `u`), with the pitch gliding along the
-  contour. An optional `intensity` argument shapes the loudness envelope
-  from per-frame dB. The Cluster tab’s “Listen to the contours” panel
-  plays each candidate cluster’s mean contour back, so prototypical
-  tones can be heard, not only seen (faithful Hz when an Hz column is
-  present, or shape-only on a chosen base pitch).
-- **Hear your corrections** (new). The F0 Correction tab sonifies the
-  contour you are editing as an *Extracted vs Corrected* A/B pair,
-  played at the token’s own duration with loudness following the
-  measured intensity, so you can hear whether an edit fixed the pitch
-  track.
-- **Intensity made visible** (new). In F0 Correction, the f0 dots are
-  sized by per-frame intensity (louder = bigger), with a size legend and
-  per-frame dB on hover.
-- **Curate** (new).
-  [`apply_relabels()`](https://chenchenzi.github.io/citationtone_hub/reference/apply_relabels.md)
-  re-labels tone-category variants (splits or mergers, colloquial
-  vs. literary readings, sandhi) or excludes mis-elicited tokens without
-  overwriting the original labels, surfaced through the new **Curate**
-  tab.
-- **TextGrid landmarks** (new). When Praat `.TextGrid` files are
-  supplied, the F0 Extraction step can attach per-frame landmark columns
-  from a chosen interval tier: `<tier>`, `<tier>_start`, `<tier>_end`,
-  and `<tier>_i` (segment index). New functions:
-  [`tg_interval_tiers()`](https://chenchenzi.github.io/citationtone_hub/reference/tg_interval_tiers.md),
-  [`assign_tier_landmarks()`](https://chenchenzi.github.io/citationtone_hub/reference/assign_tier_landmarks.md),
-  and
-  [`attach_landmarks()`](https://chenchenzi.github.io/citationtone_hub/reference/attach_landmarks.md).
-  The Visualise tab can then align contours by these landmarks,
-  including syllable by syllable for multisyllabic words.
-- **Landmark time normalisation** (new).
-  [`normalise_time_landmarks()`](https://chenchenzi.github.io/citationtone_hub/reference/normalise_time_landmarks.md)
-  rescales time within each segment, adding a within-segment 0–1 axis
-  (`<tier>_t01`) and a sequential, word-level axis (`<tier>_tseq`). A
-  [`normalise_time_token()`](https://chenchenzi.github.io/citationtone_hub/reference/normalise_time_token.md)
-  companion rescales the whole token to 0–1 (no landmarks needed, for
-  monosyllabic data). Surfaced through a new “Time Normalisation”
-  section on the Normalise tab. The model tabs default the Time variable
-  to `<tier>_tseq` when present and steer multisyllabic analyses toward
-  GAMM.
-- **F0 Processing.** The Start preview now flags audio files too short
-  to yield an f0 frame and skips them during extraction.
-  [`flag_low_intensity()`](https://chenchenzi.github.io/citationtone_hub/reference/flag_low_intensity.md)
-  (the intensity-based inspection check) is now exported and documented.
-- **Visualise palette** (new). The tone colour scale is a 12-colour set
-  matched to the app theme, replacing the pale default so every tone
-  reads clearly on a white background.
-- **Faster start-up** (new). A one-time “loading analysis tools” toast
-  appears the instant the page connects while the heavy analysis
-  packages load in the background, so the landing page paints
-  immediately.
-- **Praat extraction script** (new). The bundled script writes readable
-  text `.Pitch` files, samples per-frame intensity into the CSV, and
-  resolves the chosen CSV output path correctly on Windows.
-
-### shinytone 0.1.2
+## shinytone 0.1.2
 
 - New
   [`flag_level_outliers()`](https://chenchenzi.github.io/citationtone_hub/reference/flag_level_outliers.md):
   a third inspection layer that compares each token’s overall level (its
   median f0, in semitones) against other tokens of the *same speaker and
   same tone* using a robust modified z-score (median/MAD; Iglewicz &
-  Hoaglin 1993, cutoff 3.5). It flags smoothly shifted contours — e.g. a
-  low-tone token mis-tracked up into the mid-tone band — that the pooled
+  Hoaglin 1993, cutoff 3.5). It flags smoothly shifted contours (e.g. a
+  low-tone token mis-tracked up into the mid-tone band) that the pooled
   max/min check and the sample-level jump check both miss. Surfaced
   through
   [`inspect_f0()`](https://chenchenzi.github.io/citationtone_hub/reference/inspect_f0.md)
@@ -1528,7 +1682,7 @@ line:
   “Pitch-tracking quality check” workflow now marks Normalise as
   optional (inspection runs on raw f0).
 
-### shinytone 0.1.1
+## shinytone 0.1.1
 
 - [`flag_pitch_jumps()`](https://chenchenzi.github.io/citationtone_hub/reference/flag_pitch_jumps.md)
   (and therefore
@@ -1547,7 +1701,7 @@ line:
   function docs describe the new median-aware logic as an adaptation of
   the rate-of-change + carryover approach in Steffman & Cole (2022).
 
-### shinytone 0.1.0
+## shinytone 0.1.0
 
 - First public release as an R package, alongside the existing online
   Shiny app at <https://chenzixu.shinyapps.io/shinytone/>.

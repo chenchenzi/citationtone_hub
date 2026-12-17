@@ -17,7 +17,8 @@ contour_to_chao(
   raw_data = NULL,
   raw_token = "token",
   raw_f0 = "f0",
-  raw_tone = "tone"
+  raw_tone = "tone",
+  shape_from = c("interval", "refline")
 )
 ```
 
@@ -50,6 +51,12 @@ contour_to_chao(
   the middle digits and moved more with pitch-tracking errors than the
   range of the contours themselves.
 
+- shape_from:
+
+  Which numeral the `shape` name describes: `"interval"` (the default)
+  or `"refline"`. The two can differ, so a tone can be `"rising"` by one
+  and `"dipping"` by the other.
+
 ## Value
 
 A data frame with one row per tone, containing:
@@ -74,7 +81,7 @@ A data frame with one row per tone, containing:
 
 - `shape`: shape name from
   [`classify_contour()`](https://chenchenzi.github.io/citationtone_hub/reference/classify_contour.md)
-  applied to `refline`.
+  applied to the numeral chosen in `shape_from`.
 
 - `dip`, `peak`: how far the lowest (highest) point between 10% and 90%
   of the time axis lies below (above) both endpoints, in Chao units on
@@ -102,9 +109,9 @@ A data frame with one row per tone, containing:
   plotting or further analysis. When a turning point is sampled these
   have three values even if a numeral keeps only two digits.
 
-Three attributes are attached to the returned data frame: `f0_min` and
+Four attributes are attached to the returned data frame: `f0_min` and
 `f0_max`, the lowest and highest points of `contour_data`, which set the
-range, and `threshold`.
+range, `threshold` and `shape_from`.
 
 ## Details
 
@@ -263,13 +270,13 @@ mc <- compute_mean_contour(lz, token = "token", f0 = "f0_lz",
                            time = "time", tone = "tone")
 chao <- contour_to_chao(mc)
 chao[, c("tone", "refline", "interval", "shape")]
-#>   tone refline interval   shape
-#> 1    1      32       22 falling
-#> 2    2     212       12 dipping
-#> 3    3      32       32 falling
-#> 4    4      45       55  rising
-#> 5    5      31       21 falling
-#> 6    6      23       23  rising
+#>   tone refline interval         shape
+#> 1    1      32       22 mid-low level
+#> 2    2     212       12        rising
+#> 3    3      32       32       falling
+#> 4    4      45       55    high level
+#> 5    5      31       21       falling
+#> 6    6      23       23        rising
 
 # Semitones also give numerals on a log-frequency scale, but keep each
 # speaker's own pitch range.
@@ -281,9 +288,9 @@ chao_st <- contour_to_chao(mc_st)
 chao_st[, c("tone", "refline", "interval", "shape")]
 #>   tone refline interval         shape
 #> 1    1      22       22 mid-low level
-#> 2    2     212       12       dipping
-#> 3    3      33       32     mid level
-#> 4    4      45       55        rising
+#> 2    2     212       12        rising
+#> 3    3      33       32       falling
+#> 4    4      45       55    high level
 #> 5    5      31       21       falling
 #> 6    6      23       23        rising
 ```

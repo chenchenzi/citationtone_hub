@@ -252,7 +252,8 @@ Interpretation:
 is a convenience wrapper around
 [`lme4::lmer()`](https://rdrr.io/pkg/lme4/man/lmer.html) with sensible
 defaults for tone-shape modelling: orthogonal polynomials on per-token
-normalised time, plus conventional random effects on speaker and item.
+normalised time, plus conventional random effects on speaker and item,
+and on each speaker’s tones (`speaker:tone`, with 3 or more speakers).
 For non-standard model structures, call
 [`lme4::lmer()`](https://rdrr.io/pkg/lme4/man/lmer.html) directly.
 
@@ -331,9 +332,9 @@ chao <- contour_to_chao(mean_contour)
 chao[, c("tone", "refline", "interval", "shape")]
 #>   tone refline interval         shape
 #> 1    1      22       22 mid-low level
-#> 2    2     212       12       dipping
-#> 3    3      33       32     mid level
-#> 4    4      45       55        rising
+#> 2    2     212       12        rising
+#> 3    3      33       32       falling
+#> 4    4      45       55    high level
 #> 5    5      31       21       falling
 #> 6    6      23       23        rising
 ```
@@ -345,8 +346,10 @@ and highest points of the mean contours:
 - **`interval`**: interval-based FOR, ceiling on the `(0, 5]` scale
 
 The `shape` column summarises the contour (“rising”, “falling”,
-“dipping”, etc.) and is derived from the reference-line numeral via
+“dipping”, etc.) and is derived from the interval numeral via
 [`classify_contour()`](https://chenchenzi.github.io/citationtone_hub/reference/classify_contour.md).
+Use `shape_from = "refline"` to take it from the reference-line numeral
+instead.
 
 ## Where to go next
 
