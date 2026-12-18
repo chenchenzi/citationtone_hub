@@ -172,7 +172,13 @@ alone.</p></dd>
     <p>An S3 object of class <code>"shinytone_gamm"</code>, a list with:</p><ul><li><p><code>model</code>: the fitted <code><a href="https://rdrr.io/pkg/mgcv/man/bam.html" class="external-link">mgcv::bam()</a></code> object.</p></li>
 <li><p><code>formula_str</code>: user-readable formula string.</p></li>
 <li><p><code>rho</code>: <code>NULL</code> or the AR1 rho value.</p></li>
-<li><p><code>convergence_warning</code>: <code>NULL</code> or the captured warning message.</p></li>
+<li><p><code>convergence_warning</code>: <code>NULL</code>, or the warnings <span class="pkg">mgcv</span> gave while
+fitting, each once, as a character vector. The warning in
+<code>repeated_smooths</code> is not among them.</p></li>
+<li><p><code>repeated_smooths</code>: <code>TRUE</code> when <span class="pkg">mgcv</span> warned that the "model has
+repeated 1-d smooths of same variable". You can ignore this warning. It
+only indicates that the model has smooths over time in both the random
+effects and the fixed effects (Wieling 2025).</p></li>
 <li><p><code>smooth_type</code>, <code>random_smooth</code>: passed through (needed by
 <code><a href="predict_gamm.html">predict_gamm()</a></code>).</p></li>
 <li><p><code>col_names</code>: original column names, for back-mapping.</p></li>
@@ -307,6 +313,9 @@ rows.</p>
     <p>Sóskuthy, M. (2021). Evaluating generalised additive mixed modelling
 strategies for dynamic speech analysis. <em>Journal of Phonetics</em>,
 84, 101017. <a href="https://doi.org/10.1016/j.wocn.2020.101017" class="external-link">doi:10.1016/j.wocn.2020.101017</a></p>
+<p>Wieling, M. (2025). <em>Generalized additive modeling</em> (lab notes).
+University of Groningen.
+<a href="https://www.let.rug.nl/wieling/Statistics/GAM-Intro/lab/" class="external-link">https://www.let.rug.nl/wieling/Statistics/GAM-Intro/lab/</a></p>
 <p>Wood, S. N. (2017). <em>Generalized Additive Models: An Introduction
 with R</em> (2nd ed.). Chapman and Hall/CRC.</p>
 <p>Xu, C., &amp; Zhang, C. (2024). A cross-linguistic review of citation

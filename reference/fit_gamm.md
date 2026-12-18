@@ -117,7 +117,14 @@ An S3 object of class `"shinytone_gamm"`, a list with:
 
 - `rho`: `NULL` or the AR1 rho value.
 
-- `convergence_warning`: `NULL` or the captured warning message.
+- `convergence_warning`: `NULL`, or the warnings mgcv gave while
+  fitting, each once, as a character vector. The warning in
+  `repeated_smooths` is not among them.
+
+- `repeated_smooths`: `TRUE` when mgcv warned that the "model has
+  repeated 1-d smooths of same variable". You can ignore this warning.
+  It only indicates that the model has smooths over time in both the
+  random effects and the fixed effects (Wieling 2025).
 
 - `smooth_type`, `random_smooth`: passed through (needed by
   [`predict_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm.md)).
@@ -281,6 +288,10 @@ Sóskuthy, M. (2021). Evaluating generalised additive mixed modelling
 strategies for dynamic speech analysis. *Journal of Phonetics*, 84,
 101017.
 [doi:10.1016/j.wocn.2020.101017](https://doi.org/10.1016/j.wocn.2020.101017)
+
+Wieling, M. (2025). *Generalized additive modeling* (lab notes).
+University of Groningen.
+<https://www.let.rug.nl/wieling/Statistics/GAM-Intro/lab/>
 
 Wood, S. N. (2017). *Generalized Additive Models: An Introduction with
 R* (2nd ed.). Chapman and Hall/CRC.

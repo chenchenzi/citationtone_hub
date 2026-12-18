@@ -1,5 +1,19 @@
 # Changelog
 
+## shinytone (development version)
+
+- GAMM: the warning “model has repeated 1-d smooths of same variable” is
+  now a short grey note. It came up with the tab’s default settings, in
+  a yellow box that suggested reducing *k* or removing random smooths.
+  You can ignore it. It only indicates that the model has smooths over
+  time in both the random effects and the fixed effects ([Wieling,
+  2025](https://www.let.rug.nl/wieling/Statistics/GAM-Intro/lab/#comparing-faith-and-fate)).
+  Estimates do not change. The yellow box stays for other warnings and
+  now lists all of them, not only the last. In R,
+  [`fit_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gamm.md)
+  returns `repeated_smooths`, and `convergence_warning` holds the other
+  warnings.
+
 ## shinytone 1.1.0
 
 This release adds a speaker × tone term to GCA, and duration × tone
