@@ -175,7 +175,9 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
           HTML(paste("<strong>Timing:</strong> the digits do not show when a tone moves. For a rise or fall of at least 0.5",
                      "with no turning point, <em>Timing</em> gives the share of the movement done at the middle of the tone,",
                      "halfway between its first and last f0 (0.5 on the time axis): early above 0.75, late below 0.25,",
-                     "mid in between."))
+                     "mid in between. For example, <em>late 0.11</em> means that only 11% of the rise or fall is",
+                     "done by the middle of the tone, so most of it comes in the second half. An even movement",
+                     "gives 0.5. A dash means that the tone has a turning point or moves by less than 0.5 Chao units."))
         ),
         tags$strong("Data source:"),
         tags$ul(style = "margin-bottom: 0; padding-left: 18px;",
