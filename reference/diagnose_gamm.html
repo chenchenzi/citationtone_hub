@@ -77,7 +77,8 @@ data rather than drawing base-graphics plots.</p>
 <li><p><code>k_check</code>: data frame version of <code><a href="https://rdrr.io/pkg/mgcv/man/k.check.html" class="external-link">mgcv::k.check()</a></code> with a <code>Smooth</code>
 column and a <code>k_flag</code> column (<code>"ok"</code>, <code>"low"</code>, or <code>"na"</code>), or <code>NULL</code>
 if it could not be computed.</p></li>
-<li><p><code>concurvity</code>: data frame version of <code><a href="https://rdrr.io/pkg/mgcv/man/concurvity.html" class="external-link">mgcv::concurvity()</a></code>, or <code>NULL</code>.</p></li>
+<li><p><code>concurvity</code>: data frame of the <code><a href="https://rdrr.io/pkg/mgcv/man/concurvity.html" class="external-link">mgcv::concurvity()</a></code> measures, or
+<code>NULL</code>.</p></li>
 <li><p><code>acf</code>: data frame with <code>lag</code> and <code>acf</code> (per token; AR1-whitened when
 the fit used an AR1 correction).</p></li>
 <li><p><code>acf_ci</code>: half-width of the white-noise confidence band.</p></li>
@@ -106,8 +107,12 @@ autocorrelation of the residuals with the white-noise band in
 <code>acf_ci</code>. Autocorrelation decaying slowly across lags is the signal
 that an AR1 correction (<code>use_ar1 = TRUE</code> in <code><a href="fit_gamm.html">fit_gamm()</a></code>) is worth
 turning on.</p></li>
-</ul><p><code>concurvity</code> is <code><a href="https://rdrr.io/pkg/mgcv/man/concurvity.html" class="external-link">mgcv::concurvity()</a></code>'s full table (0-1, higher means
-more confounding between smooths) when it can be computed.</p>
+</ul><p><code>concurvity</code> is the table of <code><a href="https://rdrr.io/pkg/mgcv/man/concurvity.html" class="external-link">mgcv::concurvity()</a></code> with <code>full = TRUE</code> (0-1,
+higher means more confounding between smooths), when it can be computed.
+It is worked out speaker by speaker, which takes far less memory on a
+large fit. Where smooths overlap completely, as a fixed smooth and the
+by-speaker ones do, the values can differ a little from <span class="pkg">mgcv</span>'s.
+There <span class="pkg">mgcv</span>'s own values depend on the order of the rows too.</p>
 <p>The ACF is computed <strong>per token</strong> (the residuals are split by token and
 the within-token lag products are pooled, in the spirit of
 <code>itsadug::acf_resid()</code>) so that token boundaries do not contaminate the

@@ -18,8 +18,8 @@
   each tone under its curves. It covers every duration from the 5th to
   the 95th percentile of the tone’s token durations. Contour lines join
   points with the same f0, and dashed lines mark the three durations of
-  the curves. Choose the colours from *Mint to pink*, *Mint* and *Blue*.
-  The new
+  the curves. Choose the colours from *Mint to pink*, *Mint to navy*,
+  *Mint*, *Blue* and *Viridis*. The new
   [`predict_gamm_surface()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm_surface.md)
   gives the predictions, and *Show R code* draws the same heatmaps,
   without the numbers on the lines.
@@ -27,6 +27,14 @@
   speaker has no tokens of now gets its curve. It had no predictions
   before, so it was missing from the plots and from the Chao numerals.
   The model itself was right, and other tones do not change.
+- GAMM: *Run model diagnostics* needs far less memory. On a large model
+  it could disconnect the online app, which has 1 GB. The concurvity
+  check took 1.3 GB for a fit with *Duration × tone* on 36,000 rows, and
+  now takes 0.25 GB and less than half the time. Its values are those of
+  [`mgcv::concurvity()`](https://rdrr.io/pkg/mgcv/man/concurvity.html).
+  Where smooths overlap completely, they can differ a little (by up to
+  0.03 in that fit), as mgcv’s own values then depend on the order of
+  the rows.
 
 ## shinytone 1.1.0
 

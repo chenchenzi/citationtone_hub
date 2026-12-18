@@ -33,9 +33,9 @@ An S3 object of class `"shinytone_gamm_diag"`, a list with:
   `Smooth` column and a `k_flag` column (`"ok"`, `"low"`, or `"na"`), or
   `NULL` if it could not be computed.
 
-- `concurvity`: data frame version of
-  [`mgcv::concurvity()`](https://rdrr.io/pkg/mgcv/man/concurvity.html),
-  or `NULL`.
+- `concurvity`: data frame of the
+  [`mgcv::concurvity()`](https://rdrr.io/pkg/mgcv/man/concurvity.html)
+  measures, or `NULL`.
 
 - `acf`: data frame with `lag` and `acf` (per token; AR1-whitened when
   the fit used an AR1 correction).
@@ -77,10 +77,14 @@ a GAMM fit can be trusted:
   [`fit_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gamm.md))
   is worth turning on.
 
-`concurvity` is
-[`mgcv::concurvity()`](https://rdrr.io/pkg/mgcv/man/concurvity.html)'s
-full table (0-1, higher means more confounding between smooths) when it
-can be computed.
+`concurvity` is the table of
+[`mgcv::concurvity()`](https://rdrr.io/pkg/mgcv/man/concurvity.html)
+with `full = TRUE` (0-1, higher means more confounding between smooths),
+when it can be computed. It is worked out speaker by speaker, which
+takes far less memory on a large fit. Where smooths overlap completely,
+as a fixed smooth and the by-speaker ones do, the values can differ a
+little from mgcv's. There mgcv's own values depend on the order of the
+rows too.
 
 The ACF is computed **per token** (the residuals are split by token and
 the within-token lag products are pooled, in the spirit of
