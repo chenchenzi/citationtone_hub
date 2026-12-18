@@ -193,6 +193,6 @@ vignettes are CC BY-NC 4.0; see individual files for notes.
 ## Acknowledgements
 
 Parts of the code, tests and documentation were written with the help of
-[Claude Code](https://claude.com/claude-code) (Anthropic). The authors made
-the design and methodological decisions, reviewed the changes, and take
+[Claude Code](https://claude.com/claude-code) (Anthropic). The developer made
+the design and methodological decisions, reviewed the changes, and takes
 responsibility for the software.
