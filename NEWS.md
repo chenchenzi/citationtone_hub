@@ -14,7 +14,8 @@
   each tone under its curves. It covers every duration from the 5th to
   the 95th percentile of the tone's token durations. Contour lines join
   points with the same f0, and dashed lines mark the three durations of
-  the curves. Choose the colours from *Mint to pink*, *Mint* and *Blue*.
+  the curves. Choose the colours from *Mint to pink*, *Mint to navy*,
+  *Mint*, *Blue* and *Viridis*.
   The new `predict_gamm_surface()` gives the predictions, and *Show R
   code* draws the same heatmaps, without the numbers on the lines.
 * GAMM: with *Speaker × Tone* random smooths, a tone that the first

@@ -1259,29 +1259,58 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
   # Short, median and long duration: one blue from light to dark
   gamm_dur_pal <- c("#84b9f3", "#2370cd", "#0e3d7e")
 
-  # The heatmaps' colours, low f0 to high, for the Colours menu. All stay
-  # light enough for the contour lines (gamm_map_ink) to show on them.
-  # "pink" runs from the theme's mint (#78c2ad) through a near-white middle
-  # to its pink (#f3969a). Mint and pink are equally light, and look alike
-  # with red-green colour blindness, so the low end is a darker, bluer mint.
-  # The other two go from light to dark in one hue.
+  # The title of a duration axis. contour_duration() names its columns
+  # <token or tier>_f0_dur, in the units of the time column. A tone lasts
+  # neither 10 s nor under 10 ms, which tells the two units apart. Any other
+  # column keeps its name, as it may hold another duration, or its logarithm.
+  # A title with a tier takes two lines, to fit one row of panels.
+  gamm_dur_label <- function(dur_var, durations) {
+    if (!grepl("._f0_dur$", dur_var)) return(dur_var)
+    tier <- sub("_f0_dur$", "", dur_var)
+    unit <- if (isTRUE(stats::median(durations, na.rm = TRUE) >= 10)) "ms" else "s"
+    if (tier == "token") sprintf("f\u2080 contour duration (%s)", unit)
+    else sprintf("%s f\u2080 contour\nduration (%s)", tier, unit)
+  }
+
+  # The heatmaps' colours, low f0 to high, for the Colours menu. Two of them
+  # run between two colours through a near-white middle, from the theme's
+  # mint (#78c2ad) to its pink (#f3969a) or to navy. Mint and pink are
+  # equally light, and look alike with red-green colour blindness, so the
+  # low end of "pink" is a darker, bluer mint. The others change steadily in
+  # lightness. "viridis" has the colours of ggplot2's scale_fill_viridis_c().
   gamm_map_pals <- list(
-    pink = c("#237d86", "#78c2ad", "#f8f6f5", "#f9cccb", "#ee7f86"),
-    mint = c("#e8f5f0", "#a3d7c7", "#78c2ad", "#4fa58d", "#2f7f69"),
-    blue = c("#eef5fd", "#bcd8f8", "#84b9f3", "#4f93e0", "#2f74c8")
+    pink    = c("#237d86", "#78c2ad", "#f8f6f5", "#f9cccb", "#ee7f86"),
+    navy    = c("#37977f", "#78c2ad", "#f8f6f5", "#a3bbd8", "#24447c"),
+    mint    = c("#e8f5f0", "#a3d7c7", "#78c2ad", "#4fa58d", "#2f7f69"),
+    blue    = c("#eef5fd", "#bcd8f8", "#84b9f3", "#4f93e0", "#2f74c8"),
+    viridis = c("#440154", "#414487", "#2a788e", "#22a884", "#7ad151", "#fde725")
   )
-  gamm_map_choices <- c("Mint to pink" = "pink", "Mint" = "mint", "Blue" = "blue")
-  gamm_map_ink <- "#173a2e"
+  gamm_map_choices <- c("Mint to pink" = "pink", "Mint to navy" = "navy", "Mint" = "mint",
+                        "Blue" = "blue", "Viridis" = "viridis")
+  gamm_map_two <- c("pink", "navy")
+  # The contour lines and their numbers are dark. Two of the palettes are too
+  # dark for that at one end, so there they are white: on these shares of the
+  # colour scale, from 0 (low f0) to 1 (high). A line has one f0, so it lies
+  # on one colour. The dashed lines cross all colours, so on these two
+  # palettes they get white between the dashes.
+  gamm_map_ink   <- "#173a2e"
+  gamm_map_white <- list(navy = c(0.85, 1), viridis = c(0, 0.5))
+  gamm_map_line_colour <- function(level, limits, pal) {
+    white <- gamm_map_white[[pal]]
+    at    <- (level - limits[1]) / diff(limits)
+    if (is.null(white)) rep(gamm_map_ink, length(at))
+    else ifelse(at >= white[1] & at <= white[2], "white", gamm_map_ink)
+  }
   gamm_map_pick <- function(x = input$gamm_map_colours)
     if (!is.null(x) && x %in% names(gamm_map_pals)) x else "pink"
 
-  # The f0 values at the two ends of the colours. With mint to pink, the
+  # The f0 values at the two ends of the colours. With two colours, the
   # near-white middle is 0 when the predicted f0 goes both below and above
   # 0, as semitones and z-scores around a speaker's mean do, so the two
   # sides have the same reach. Otherwise the colours span the predicted f0.
   gamm_map_limits <- function(f0, pal) {
     r <- range(f0)
-    if (pal == "pink" && r[1] < 0 && r[2] > 0) c(-1, 1) * max(abs(r)) else r
+    if (pal %in% gamm_map_two && r[1] < 0 && r[2] > 0) c(-1, 1) * max(abs(r)) else r
   }
 
   # --- Model plot ---
@@ -1494,14 +1523,15 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         # One unbroken stretch of this line, and nothing else
         if (any(pts$line[box] != i) || any(diff(box) != 1)) next
         labels[[length(labels) + 1L]] <-
-          data.frame(time = pts$time[k], duration = pts$duration[k], label = format(pts$level[k]))
+          data.frame(time = pts$time[k], duration = pts$duration[k], level = pts$level[k],
+                     label = format(pts$level[k]))
         under[box] <- TRUE
         free <- free & !(abs(u - u[k]) < 2 * hu & abs(v - v[k]) < 2 * hv)
         break
       }
     }
     pts$duration[under] <- NA
-    list(lines = pts[c("time", "duration", "line")], labels = do.call(rbind, labels))
+    list(lines = pts[c("time", "duration", "line", "level")], labels = do.call(rbind, labels))
   }
 
   # `d` from predict_gamm_surface(), `marks` the curves above
@@ -1519,8 +1549,13 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     bounds   <- seq_len(n_seg - 1)
     parts    <- lapply(stats::setNames(tones, tones), function(tn)
       gamm_map_lines(d[d$tone == tn, ], breaks, marks$duration[marks$tone == tn], bounds))
-    stack_up <- function(what) do.call(rbind, lapply(tones, function(tn)
-      if (!is.null(parts[[tn]][[what]])) cbind(tone = tn, parts[[tn]][[what]])))
+    limits   <- gamm_map_limits(d$f0_predicted, pal)
+    stack_up <- function(what) {
+      x <- do.call(rbind, lapply(tones, function(tn)
+        if (!is.null(parts[[tn]][[what]])) cbind(tone = tn, parts[[tn]][[what]])))
+      if (!is.null(x)) x$ink <- gamm_map_line_colour(x$level, limits, pal)
+      x
+    }
     lines    <- stack_up("lines")
     labels   <- stack_up("labels")
     as_panel <- function(x) {
@@ -1533,21 +1568,25 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
                                   FUN = function(x) diff(range(x)) / (length(unique(x)) - 1))
     p <- ggplot(as_panel(d), aes(x = time, y = duration)) +
       geom_tile(aes(fill = f0_predicted, width = width, height = height))
+    dashes <- !is.null(gamm_map_white[[pal]])   # white between them
     if (n_seg > 1)
-      p <- p + geom_vline(xintercept = bounds, linetype = "dashed",
-                          colour = "grey30", linewidth = 0.4)
-    p <- p + geom_hline(data = as_panel(marks), aes(yintercept = duration),
-                        linetype = "22", colour = "grey25", linewidth = 0.5)
+      p <- p + (if (dashes) geom_vline(xintercept = bounds, colour = "white", linewidth = 0.4)) +
+        geom_vline(xintercept = bounds, linetype = "dashed", colour = "grey30", linewidth = 0.4)
+    p <- p +
+      (if (dashes) geom_hline(data = as_panel(marks), aes(yintercept = duration),
+                              colour = "white", linewidth = 0.5)) +
+      geom_hline(data = as_panel(marks), aes(yintercept = duration),
+                 linetype = "22", colour = "grey25", linewidth = 0.5)
     if (!is.null(lines))
-      p <- p + geom_path(data = as_panel(lines), aes(group = line), colour = gamm_map_ink,
+      p <- p + geom_path(data = as_panel(lines), aes(group = line, colour = ink),
                          linewidth = 0.4, na.rm = TRUE)
     if (!is.null(labels))
-      p <- p + geom_text(data = as_panel(labels), aes(label = label), colour = gamm_map_ink,
-                         size = 3.6)
+      p <- p + geom_text(data = as_panel(labels), aes(label = label, colour = ink), size = 3.6)
     p <- p +
       facet_wrap(~ tone, ncol = 3, scales = "free_y") +
+      scale_colour_identity() +
       scale_fill_gradientn(colours = gamm_map_pals[[pal]],
-                           limits = gamm_map_limits(d$f0_predicted, pal),
+                           limits = limits,
                            name = paste0("Predicted ", f0_axis_label(cn$f0))) +
       # The cells at the two ends reach past the axis: keep them, and let the
       # panel cut them off
@@ -1555,7 +1594,7 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
                          breaks = if (seq_axis) seq(0, n_seg) else c(0, 0.5, 1),
                          labels = if (seq_axis) waiver() else c("0", "0.5", "1")) +
       scale_y_continuous(expand = c(0, 0)) +
-      labs(x = gamm_x_label(cn$time, seq_axis), y = cn$duration)
+      labs(x = gamm_x_label(cn$time, seq_axis), y = gamm_dur_label(cn$duration, d$duration))
     q <- p + theme(legend.position = "bottom",
                    legend.title = element_text(vjust = 1),
                    legend.key.width = grid::unit(2.6, "lines"),
@@ -2283,7 +2322,11 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         '       colour = "Duration", fill = "Duration") +\n',
         '  theme_bw(base_size = 14) +\n',
         '  theme(legend.position = "bottom")\n\n')
-      # The heatmaps, on the grid of predict_gamm_surface() in R/gamm.R
+      # The heatmaps, on the grid of predict_gamm_surface() in R/gamm.R, with
+      # white lines on the dark end of the colours where the app has them
+      map_pal   <- gamm_map_pick()
+      map_white <- gamm_map_white[[map_pal]]
+      white_top <- !is.null(map_white) && map_white[1] > 0
       code_text <- paste0(code_text,
         '# Heatmaps of predicted f0 over time and duration, from the 5th to the 95th\n',
         '# percentile of each tone\'s token durations. Solid lines join points with the\n',
@@ -2306,24 +2349,33 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         'dur_lines <- unique(dur_curves[c("', tone_var_pred, '", "', dur_var, '")])\n',
         'dur_lines <- dur_lines[dur_lines$', tone_var_pred, ' %in% surface$', tone_var_pred, ', ]\n',
         'f0_limits <- range(surface$fit)\n',
-        if (gamm_map_pick() == "pink") paste0(
+        if (map_pal %in% gamm_map_two) paste0(
         '# The near-white middle is 0 when f0 goes both below and above it\n',
         'if (f0_limits[1] < 0 && f0_limits[2] > 0) f0_limits <- c(-1, 1) * max(abs(f0_limits))\n'),
+        if (!is.null(map_white)) paste0(
+        '# The colours are dark ', if (white_top) 'above' else 'below', ' this f0, so the solid lines are white there\n',
+        'white_at <- f0_limits[1] + ', if (white_top) map_white[1] else map_white[2], ' * diff(f0_limits)\n'),
         '\n',
         'ggplot(surface, aes(x = time_norm, y = ', dur_var, ')) +\n',
         '  geom_tile(aes(fill = fit, height = 1.05 * .step), width = 1.05 * time_step) +\n',
+        if (is.null(map_white)) paste0(
         '  geom_contour(aes(z = fit), breaks = pretty(range(surface$fit), 12),\n',
-        '               colour = "', gamm_map_ink, '", linewidth = 0.4) +\n',
+        '               colour = "', gamm_map_ink, '", linewidth = 0.4) +\n')
+        else paste0(
+        '  geom_contour(aes(z = fit, colour = after_stat(level) ', if (white_top) '>=' else '<=', ' white_at),\n',
+        '               breaks = pretty(range(surface$fit), 12), linewidth = 0.4, show.legend = FALSE) +\n',
+        '  scale_colour_manual(values = c("FALSE" = "', gamm_map_ink, '", "TRUE" = "white")) +\n',
+        '  geom_hline(data = dur_lines, aes(yintercept = ', dur_var, '), colour = "white") +\n'),
         '  geom_hline(data = dur_lines, aes(yintercept = ', dur_var, '), linetype = "22",\n',
         '             colour = "grey25") +\n',
         seq_vline,
         '  facet_wrap(~ ', tone_var_pred, ', ncol = 3, scales = "free_y") +\n',
         '  scale_fill_gradientn(colours = c("',
-        paste(gamm_map_pals[[gamm_map_pick()]], collapse = '", "'), '"),\n',
+        paste(gamm_map_pals[[map_pal]], collapse = '", "'), '"),\n',
         '                       limits = f0_limits) +\n',
         '  scale_x_continuous(expand = c(0, 0)) +\n',
         '  scale_y_continuous(expand = c(0, 0)) +\n',
-        '  labs(x = "', x_lab, '", y = "', dur_var, '",\n',
+        '  labs(x = "', x_lab, '", y = "', gsub("\n", "\\n", gamm_dur_label(dur_var, dataset()[[dur_var]]), fixed = TRUE), '",\n',
         '       fill = "Predicted ', f0_axis_label(f0_var), '") +\n',
         '  theme_bw(base_size = 14) +\n',
         '  theme(legend.position = "bottom", panel.grid = element_blank())\n\n')

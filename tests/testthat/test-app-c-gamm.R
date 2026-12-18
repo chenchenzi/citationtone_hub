@@ -1005,15 +1005,47 @@ test_that("GAMM: Duration x tone adds heatmaps over time and duration; the R cod
     for (pal in names(gamm_map_pals)) {
       sc <- fill(pal)
       expect_equal(sc$get_limits(), range(map$f0_predicted), info = pal)   # all above 0 here
-      expect_identical(tolower(sc$map(sc$get_limits())), gamm_map_pals[[pal]][c(1, 5)], info = pal)
+      expect_identical(tolower(sc$map(sc$get_limits())), gamm_map_pals[[pal]][c(1, length(gamm_map_pals[[pal]]))], info = pal)
     }
+    expect_identical(tolower(substr(scales::viridis_pal()(6), 1, 7)), gamm_map_pals$viridis)
     # Mint to pink has its middle at 0 when f0 goes both ways
     expect_equal(gamm_map_limits(c(-2, 5), "pink"), c(-5, 5))
+    expect_equal(gamm_map_limits(c(-2, 5), "navy"), c(-5, 5))
     expect_equal(gamm_map_limits(c(-2, 5), "mint"), c(-2, 5))
+    expect_equal(gamm_map_limits(c(-2, 5), "viridis"), c(-2, 5))
     expect_equal(gamm_map_limits(c(100, 250), "pink"), c(100, 250))
 
+    # A line and its number stand out from the colour they lie on: white on
+    # the dark end of navy and viridis, dark elsewhere
+    light <- function(h) {
+      x <- grDevices::col2rgb(h) / 255
+      as.vector(c(0.2126, 0.7152, 0.0722) %*% ifelse(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055)^2.4))
+    }
+    at <- seq(0, 1, by = 0.01)
+    for (pal in names(gamm_map_pals)) {
+      on  <- light(scales::gradient_n_pal(gamm_map_pals[[pal]])(at))
+      ink <- gamm_map_line_colour(100 + 50 * at, c(100, 150), pal)
+      expect_setequal(ink, c(gamm_map_ink, if (pal %in% c("navy", "viridis")) "white"))
+      ratio <- (pmax(on, light(ink)) + 0.05) / (pmin(on, light(ink)) + 0.05)
+      expect_gt(min(ratio), if (pal %in% c("navy", "viridis")) 3 else 2.4, label = pal)
+    }
+    # White between the dashes on those two only
+    n_hline <- function(pal) sum(vapply(gamm_dur_map_plot(map, dc, fit, pal)$layers,
+                                        function(l) inherits(l$geom, "GeomHline"), logical(1)))
+    expect_identical(vapply(names(gamm_map_pals), n_hline, 0L),
+                     c(pink = 1L, navy = 2L, mint = 1L, blue = 1L, viridis = 2L))
+
+    # The duration axis: a column of contour_duration() is named in words,
+    # with its unit, and any other column keeps its name
+    expect_identical(p$labels$y, "dur")
+    expect_identical(gamm_dur_label("token_f0_dur", c(0.12, 0.3, NA)), "f\u2080 contour duration (s)")
+    expect_identical(gamm_dur_label("token_f0_dur", c(120, 300)), "f\u2080 contour duration (ms)")
+    expect_identical(gamm_dur_label("syl_f0_dur", 0.2), "syl f\u2080 contour\nduration (s)")
+    expect_identical(gamm_dur_label("token_f0_dur", NA_real_), "f\u2080 contour duration (s)")
+    expect_identical(gamm_dur_label("log_dur", -1.6), "log_dur")
+
     session$setInputs(dataset_name = sub("[.]csv$", "", csv), gamm_show_code = 1)
-    for (pal in c("pink", "mint")) {
+    for (pal in names(gamm_map_pals)) {
       session$setInputs(gamm_map_colours = pal)
       code <- gamm_c_code(output$gamm_r_code)
       expect_match(code, paste(gamm_map_pals[[pal]], collapse = '", "'), fixed = TRUE)
@@ -1030,7 +1062,10 @@ test_that("GAMM: Duration x tone adds heatmaps over time and duration; the R cod
       hit <- which(vapply(ex, function(e) startsWith(paste(deparse(e), collapse = ""),
                                                      "ggplot(surface"), logical(1)))
       expect_length(hit, 1)
-      expect_no_warning(ggplot2::ggplotGrob(eval(ex[[hit]], run)))
+      expect_no_warning(sb <- ggplot2::ggplot_build(eval(ex[[hit]], run)))
+      # and has the app's line colours at the same f0 values
+      cont <- sb$data[[which(vapply(sb$plot$layers, function(l) inherits(l$geom, "GeomContour"), logical(1)))]]
+      expect_identical(tolower(cont$colour), tolower(gamm_map_line_colour(cont$level, run$f0_limits, pal)), info = pal)
     }
   })
 })
