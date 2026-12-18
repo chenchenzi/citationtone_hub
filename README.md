@@ -25,6 +25,7 @@ Developed by [Chenzi Xu](https://chenzixu.rbind.io/). Co-authored with
 - [Citation](#citation)
 - [License](#license)
 - [Authors](#authors)
+- [Acknowledgements](#acknowledgements)
 
 ## Overview
 
@@ -188,3 +189,10 @@ vignettes are CC BY-NC 4.0; see individual files for notes.
 - [Chenzi Xu](https://chenzixu.rbind.io/), developer and maintainer
 - [Cong Zhang](https://congzhang-linguist.github.io), co-author of the
   shinytone project
+
+## Acknowledgements
+
+Parts of the code, tests and documentation were written with the help of
+[Claude Code](https://claude.com/claude-code) (Anthropic). The authors made
+the design and methodological decisions, reviewed the changes, and take
+responsibility for the software.
