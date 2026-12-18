@@ -11,7 +11,7 @@
 ## Citation
 
 Source:
-[`inst/CITATION`](https://github.com/chenchenzi/citationtone_hub/blob/v1.1.0/inst/CITATION)
+[`inst/CITATION`](https://github.com/chenchenzi/citationtone_hub/blob/main/inst/CITATION)
 
 Xu, C., & Zhang, C. (2026). shinytone: A Citation Tone Research Hub. R
 package version 1.1.0. https://doi.org/10.5281/zenodo.22632508
