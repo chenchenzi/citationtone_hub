@@ -165,7 +165,13 @@
 #' * `model`: the fitted [mgcv::bam()] object.
 #' * `formula_str`: user-readable formula string.
 #' * `rho`: `NULL` or the AR1 rho value.
-#' * `convergence_warning`: `NULL` or the captured warning message.
+#' * `convergence_warning`: `NULL`, or the warnings \pkg{mgcv} gave while
+#'   fitting, each once, as a character vector. The warning in
+#'   `repeated_smooths` is not among them.
+#' * `repeated_smooths`: `TRUE` when \pkg{mgcv} warned that the "model has
+#'   repeated 1-d smooths of same variable". You can ignore this warning. It
+#'   only indicates that the model has smooths over time in both the random
+#'   effects and the fixed effects (Wieling 2025).
 #' * `smooth_type`, `random_smooth`: passed through (needed by
 #'   [predict_gamm()]).
 #' * `col_names`: original column names, for back-mapping.
@@ -199,6 +205,10 @@
 #' Sóskuthy, M. (2021). Evaluating generalised additive mixed modelling
 #' strategies for dynamic speech analysis. \emph{Journal of Phonetics},
 #' 84, 101017. \doi{10.1016/j.wocn.2020.101017}
+#'
+#' Wieling, M. (2025). \emph{Generalized additive modeling} (lab notes).
+#' University of Groningen.
+#' \url{https://www.let.rug.nl/wieling/Statistics/GAM-Intro/lab/}
 #'
 #' Wood, S. N. (2017). \emph{Generalized Additive Models: An Introduction
 #' with R} (2nd ed.). Chapman and Hall/CRC.
@@ -412,13 +422,16 @@ fit_gamm <- function(data,
   )
 
   # --- Fit -----------------------------------------------------------------
-  warn_msg <- NULL
+  # Every warning of the fit and of the AR1 refit is kept, so a later one
+  # does not hide an earlier one.
+  warn_msgs <- character(0)
+  keep_warning <- function(w) {
+    warn_msgs <<- c(warn_msgs, conditionMessage(w))
+    invokeRestart("muffleWarning")
+  }
   model <- withCallingHandlers(
     mgcv::bam(stats::as.formula(formula_str), data = dat, discrete = TRUE),
-    warning = function(w) {
-      warn_msg <<- conditionMessage(w)
-      invokeRestart("muffleWarning")
-    }
+    warning = keep_warning
   )
 
   rho_val <- NULL
@@ -440,19 +453,22 @@ fit_gamm <- function(data,
     model <- withCallingHandlers(
       mgcv::bam(stats::as.formula(formula_str), data = dat,
                 rho = rho_val, AR.start = dat$.start_event, discrete = TRUE),
-      warning = function(w) {
-        warn_msg <<- conditionMessage(w)
-        invokeRestart("muffleWarning")
-      }
+      warning = keep_warning
     )
   }
+
+  # Not a problem with the fit: time is in both the fixed and the by-speaker
+  # random smooths, as designed (Wieling 2025). Told apart from the others.
+  repeated  <- grepl("repeated 1-d smooths of same variable", warn_msgs, fixed = TRUE)
+  warn_msgs <- unique(warn_msgs[!repeated])
 
   structure(
     list(
       model               = model,
       formula_str         = display_formula,
       rho                 = rho_val,
-      convergence_warning = warn_msg,
+      convergence_warning = if (length(warn_msgs)) warn_msgs,
+      repeated_smooths    = any(repeated),
       smooth_type         = smooth_type,
       random_smooth       = random_smooth,
       col_names           = list(f0 = f0, time = time, token = token,

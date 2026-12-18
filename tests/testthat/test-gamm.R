@@ -1115,3 +1115,40 @@ test_that("predict_gamm_duration and gamm_tone_differences keep a sequential axi
   expect_equal(dc$f0_predicted[dc$duration_label == "median"], pr$f0_predicted, tolerance = 1e-10)
   expect_equal(attr(dd, "duration_at"), dur_medians(df))
 })
+
+test_that("fit_gamm sets the repeated-smooths warning apart from the others", {
+  df <- make_gamm_data()
+  f <- function(...) suppressMessages(fit_gamm(df, k = 5, ...))
+
+  # The GAMM tab's default model: time in the fixed and by-speaker smooths
+  fit <- f(smooth_type = "difference", random_smooth = "ref_diff", use_ar1 = TRUE)
+  expect_true(fit$repeated_smooths)
+  expect_null(fit$convergence_warning)
+  # mgcv does give the warning for this model
+  expect_warning(mgcv::bam(stats::formula(fit$model), data = fit$data_for_predict, discrete = TRUE),
+                 "repeated 1-d smooths of same variable")
+
+  fit <- f(smooth_type = "separate", random_smooth = "speaker")
+  expect_false(fit$repeated_smooths)
+  expect_null(fit$convergence_warning)
+})
+
+test_that("fit_gamm keeps every other warning, each once", {
+  real <- mgcv::bam
+  n <- 0
+  local_mocked_bindings(bam = function(...) {
+    n <<- n + 1
+    warning("fitting terminated with step failure")
+    if (n == 1) warning("only in the first fit")
+    warning("model has repeated 1-d smooths of same variable.")
+    cl <- sys.call()   # bam() evaluates rho and AR.start in the data
+    cl[[1]] <- real
+    eval(cl, parent.frame())
+  }, .package = "mgcv")
+  fit <- suppressMessages(fit_gamm(make_gamm_data(), k = 5, smooth_type = "separate",
+                                   random_smooth = "none", use_ar1 = TRUE))
+  expect_identical(n, 2)
+  expect_identical(fit$convergence_warning,
+                   c("fitting terminated with step failure", "only in the first fit"))
+  expect_true(fit$repeated_smooths)
+})

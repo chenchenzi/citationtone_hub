@@ -75,7 +75,13 @@ An S3 object of class \code{"shinytone_gamm"}, a list with:
 \item \code{model}: the fitted \code{\link[mgcv:bam]{mgcv::bam()}} object.
 \item \code{formula_str}: user-readable formula string.
 \item \code{rho}: \code{NULL} or the AR1 rho value.
-\item \code{convergence_warning}: \code{NULL} or the captured warning message.
+\item \code{convergence_warning}: \code{NULL}, or the warnings \pkg{mgcv} gave while
+fitting, each once, as a character vector. The warning in
+\code{repeated_smooths} is not among them.
+\item \code{repeated_smooths}: \code{TRUE} when \pkg{mgcv} warned that the "model has
+repeated 1-d smooths of same variable". You can ignore this warning. It
+only indicates that the model has smooths over time in both the random
+effects and the fixed effects (Wieling 2025).
 \item \code{smooth_type}, \code{random_smooth}: passed through (needed by
 \code{\link[=predict_gamm]{predict_gamm()}}).
 \item \code{col_names}: original column names, for back-mapping.
@@ -245,6 +251,10 @@ predict_gamm(gamm, n = 200)
 Sóskuthy, M. (2021). Evaluating generalised additive mixed modelling
 strategies for dynamic speech analysis. \emph{Journal of Phonetics},
 84, 101017. \doi{10.1016/j.wocn.2020.101017}
+
+Wieling, M. (2025). \emph{Generalized additive modeling} (lab notes).
+University of Groningen.
+\url{https://www.let.rug.nl/wieling/Statistics/GAM-Intro/lab/}
 
 Wood, S. N. (2017). \emph{Generalized Additive Models: An Introduction
 with R} (2nd ed.). Chapman and Hall/CRC.

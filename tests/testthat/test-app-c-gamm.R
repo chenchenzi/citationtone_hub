@@ -1062,3 +1062,65 @@ test_that("GAMM: Duration x tone on a sequential landmark axis draws both plots,
     gamm_c_expect_diffs(run, pd)
   })
 })
+
+test_that("GAMM: the repeated-smooths warning is a grey note, other warnings keep the yellow box", {
+  skip_if_not_installed("mgcv")
+  srv <- gamm_c_server(gamm_c_data())
+  note  <- "You can ignore the mgcv warning"
+  box   <- "Try reducing basis dimension k"
+  shiny::testServer(srv$server, {
+    # The tab's default model (difference smooths, Speaker + Speaker by Tone)
+    do.call(session$setInputs, utils::modifyList(gamm_c_fit_inputs, list(
+      gamm_smooth_type = "difference", gamm_rs_type = "ref_diff", gamm_ri_speaker = FALSE)))
+    session$setInputs(gamm_button = 1)
+    html <- gsub("[[:space:]]+", " ", gamm_c_html(output$gamm_summary))
+    expect_match(html, note, fixed = TRUE)
+    expect_match(html, "smooths over time in both the random effects and the fixed effects (<a", fixed = TRUE)
+    expect_match(html, "www.let.rug.nl/wieling/Statistics/GAM-Intro/lab/", fixed = TRUE)
+    expect_match(html, ">Wieling, 2025</a>).", fixed = TRUE)
+    expect_no_match(html, box, fixed = TRUE)
+
+    # Another warning: the box, next to the note. Two: a list of both.
+    gamm_convergence_warning("step failure")
+    session$flushReact()
+    html <- gsub("[[:space:]]+", " ", gamm_c_html(output$gamm_summary))
+    expect_match(html, note, fixed = TRUE)
+    expect_match(html, box, fixed = TRUE)
+    expect_match(html, " Warning: ", fixed = TRUE)
+    gamm_convergence_warning(c("step failure", "not converged"))
+    session$flushReact()
+    html <- gsub("[[:space:]]+", " ", gamm_c_html(output$gamm_summary))
+    expect_match(html, " Warnings: ", fixed = TRUE)
+    expect_match(html, "<li>step failure</li> <li>not converged</li>", fixed = TRUE)
+
+    # A model without the warning has neither
+    session$setInputs(gamm_smooth_type = "separate", gamm_rs_type = "speaker", gamm_button = 2)
+    html <- gamm_c_html(output$gamm_summary)
+    expect_no_match(html, note, fixed = TRUE)
+    expect_no_match(html, box, fixed = TRUE)
+  })
+})
+
+test_that("GAMM: the R code explains the repeated-smooths warning for the models that give it", {
+  skip_if_not_installed("mgcv")
+  srv <- gamm_c_server(gamm_c_dur_data())
+  shiny::testServer(srv$server, {
+    do.call(session$setInputs, gamm_c_fit_inputs)
+    session$setInputs(gamm_show_code = 1)
+    grid <- rbind(
+      expand.grid(st = c("separate", "difference"),
+                  rs = c("none", "speaker", "speaker_tone", "speaker_by_tone", "ref_diff"),
+                  dur = "none", bt = FALSE, stringsAsFactors = FALSE),
+      data.frame(st = "difference", rs = "ref_diff", dur = "dur", bt = c(FALSE, TRUE)))
+    for (i in seq_len(nrow(grid))) {
+      g <- grid[i, ]
+      session$setInputs(gamm_smooth_type = g$st, gamm_rs_type = g$rs, gamm_dur_var = g$dur,
+                        gamm_dur_by_tone = g$bt, gamm_button = i)
+      said <- grepl('# You can ignore the warning "model has repeated 1-d smooths',
+                    gamm_c_code(output$gamm_r_code), fixed = TRUE)
+      expect_identical(said, gamm_fit_obj()$repeated_smooths,
+                       label = paste(unlist(g), collapse = "/"))
+    }
+    expect_error(parse(text = gamm_c_code(output$gamm_r_code)), NA)
+  })
+})

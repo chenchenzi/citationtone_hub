@@ -1105,6 +1105,9 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     }
   )
 
+  # The lab notes that say the repeated-smooths warning can be ignored
+  gamm_wieling_url <- "https://www.let.rug.nl/wieling/Statistics/GAM-Intro/lab/#comparing-faith-and-fate"
+
   # --- Summary box ---
   output$gamm_summary <- renderUI({
     req(gamm_summary_data())
@@ -1177,7 +1180,21 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       tags$tr(cells)
     })
 
+    # mgcv's warning that time is in several smooths is expected with the
+    # by-speaker random smooths, so it gets a grey line, as an expected
+    # singular fit does on the GCA tab, and not the yellow box.
+    repeated_note <- if (isTRUE(gamm_fit_obj()$repeated_smooths)) tags$p(
+      style = "color:#666; font-size:0.85rem; margin:0 0 10px 0;",
+      icon("circle-info"),
+      " You can ignore the mgcv warning \u201cmodel has repeated 1-d smooths of same variable\u201d.",
+      " It only indicates that the model has smooths over time in both the random effects",
+      " and the fixed effects (",
+      tags$a(href = gamm_wieling_url, target = "_blank", rel = "noopener",
+             title = "Wieling, M. (2025). Generalized additive modeling (lab notes). University of Groningen.",
+             "Wieling, 2025", .noWS = "outside"), ").")
+
     tagList(
+      repeated_note,
       tags$div(
         style = "background-color: #fff8e1; border-left: 4px solid #ffc107; padding: 10px 14px; margin-bottom: 12px; border-radius: 4px; font-size: 0.88rem;",
         tags$strong("Model formula:"),
@@ -1198,12 +1215,15 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
             tags$strong("AR1 rho: "), round(rho, 4)
           )
         },
-        # Convergence/warning messages
+        # Convergence/warning messages, one or several
         if (!is.null(warn_msg)) {
           tags$div(
             style = "background-color: #fff3cd; border: 1px solid #ffc107; padding: 6px 10px; border-radius: 4px; margin-bottom: 8px; font-size: 0.84rem;",
-            tags$strong(icon("exclamation-triangle"), " Warning: "),
-            warn_msg,
+            tags$strong(icon("exclamation-triangle"),
+                        if (length(warn_msg) > 1) " Warnings: " else " Warning: "),
+            if (length(warn_msg) > 1) {
+              tags$ul(style = "margin: 4px 0 0; padding-left: 18px;", lapply(warn_msg, tags$li))
+            } else warn_msg,
             tags$p(style = "margin-top: 6px; margin-bottom: 0;",
               "Try reducing basis dimension k, removing random smooths, or removing a random intercept."
             )
@@ -1831,6 +1851,19 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         'dat$', speaker_var, '.', tone_var, ' <- interaction(dat$', speaker_var, ', dat$', tone_var, ', drop = TRUE)\n')
     }
     code_text <- paste0(code_text, '\n')
+
+    # bam() warns in R too, where fit_gamm() is not there to set the message
+    # apart. It does so when a by-speaker smooth shares its time variable (and
+    # its `by` tone factor) with a fixed smooth, unless the model has a ti().
+    repeated_smooths <- !dur_by_tone &&
+      (rs_type == "ref_diff" ||
+       (smooth_type == "separate" && rs_type == "speaker_by_tone") ||
+       (smooth_type != "separate" && rs_type %in% c("speaker", "speaker_tone")))
+    if (repeated_smooths) code_text <- paste0(code_text,
+      '# You can ignore the warning "model has repeated 1-d smooths of same\n',
+      '# variable". It only indicates that the model has smooths over time in both\n',
+      '# the random effects and the fixed effects (Wieling, 2025,\n',
+      '# ', gamm_wieling_url, ').\n')
 
     if (use_ar1) {
       code_text <- paste0(code_text,
