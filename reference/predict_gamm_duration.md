@@ -64,6 +64,8 @@ in
 
 [`fit_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gamm.md),
 [`predict_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm.md),
+[`predict_gamm_surface()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm_surface.md)
+for a grid of time and duration,
 [`gamm_tone_differences()`](https://chenchenzi.github.io/citationtone_hub/reference/gamm_tone_differences.md).
 
 ## Examples

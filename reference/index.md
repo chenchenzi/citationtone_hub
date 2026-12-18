@@ -167,6 +167,8 @@ diagnostics.
   : Predict population-level f0 smooth curves from a GAMM fit
 - [`predict_gamm_duration()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm_duration.md)
   : Predict each tone's contour at a short, a median and a long duration
+- [`predict_gamm_surface()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm_surface.md)
+  : Predict each tone's f0 over a grid of time and duration
 - [`gamm_tone_differences()`](https://chenchenzi.github.io/citationtone_hub/reference/gamm_tone_differences.md)
   : Pairwise differences between the predicted tone contours of a GAMM
 - [`diagnose_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/diagnose_gamm.md)

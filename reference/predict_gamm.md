@@ -97,4 +97,6 @@ for converting the predicted contours to Chao numerals.
 [`gamm_tone_differences()`](https://chenchenzi.github.io/citationtone_hub/reference/gamm_tone_differences.md)
 for the differences between the curves, and
 [`predict_gamm_duration()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm_duration.md)
+and
+[`predict_gamm_surface()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm_surface.md)
 for each tone at several durations.
