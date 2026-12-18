@@ -22,6 +22,13 @@
   speaker has no tokens of now gets its curve. It had no predictions
   before, so it was missing from the plots and from the Chao numerals.
   The model itself was right, and other tones do not change.
+* GAMM: *Run model diagnostics* needs far less memory. On a large model
+  it could disconnect the online app, which has 1 GB. The concurvity check
+  took 1.3 GB for a fit with *Duration × tone* on 36,000 rows, and now
+  takes 0.25 GB and less than half the time. Its values are those of
+  `mgcv::concurvity()`. Where smooths overlap completely, they can differ
+  a little (by up to 0.03 in that fit), as mgcv's own values then depend
+  on the order of the rows.
 
 # shinytone 1.1.0
 

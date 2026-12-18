@@ -551,6 +551,46 @@ dur_medians <- function(df) {
   vapply(split(tok$dur, factor(tok$tone)), stats::median, numeric(1))
 }
 
+test_that("concurvity is mgcv's, without the whole model matrix in memory", {
+  df <- make_duration_data()
+  # No random terms: no smooth is a copy of others, so the values are exact
+  fit <- fit_dur(df, smooth_type = "difference", random_smooth = "none",
+                 random_intercept_speaker = FALSE, random_intercept_item = FALSE,
+                 duration_by_tone = TRUE)
+  full <- mgcv::concurvity(fit$model, full = TRUE)
+  expect_equal(gamm_concurvity(fit$model), full, tolerance = 1e-6)
+  diag <- diagnose_gamm(fit)
+  expect_identical(diag$concurvity$Measure, c("worst", "observed", "estimate"))
+  expect_equal(unname(as.matrix(diag$concurvity[-1])), unname(full), tolerance = 1e-6)
+
+  # R stands for the whole model matrix X: R'R is X'X, with every kind of
+  # random smooth, with AR1, with a speaker who lacks a tone, with rows
+  # without f0 and with the rows in small blocks
+  df$f0[c(3, 40, 41)] <- NA
+  df <- df[!(df$speaker == "S1" & df$tone == "T2"), ]
+  for (rs in c("none", "speaker", "speaker_by_tone", "ref_diff", "speaker_tone")) {
+    fit <- fit_dur(df, smooth_type = "difference", random_smooth = rs,
+                   random_intercept_speaker = FALSE, duration_by_tone = TRUE,
+                   use_ar1 = rs == "ref_diff")
+    X <- stats::model.matrix(fit$model)
+    for (size in c(5000, 50)) {
+      R <- gamm_model_r(fit$model, max_rows = size)
+      expect_identical(dim(R), rep(ncol(X), 2))
+      expect_equal(crossprod(R), crossprod(X), tolerance = 1e-10, ignore_attr = TRUE,
+                   info = paste(rs, size))
+    }
+    # The smooths overlap completely here, so mgcv's values move with the
+    # order of the rows. The table is the same to about that much.
+    full <- tryCatch(mgcv::concurvity(fit$model, full = TRUE), error = function(e) NULL)
+    ours <- tryCatch(gamm_concurvity(fit$model), error = function(e) NULL)
+    expect_identical(is.null(ours), is.null(full), info = rs)
+    if (!is.null(full)) {
+      expect_identical(dimnames(ours), dimnames(full))
+      expect_lt(max(abs(ours - full)), 0.15, label = rs)
+    }
+  }
+})
+
 test_that("fit_gamm with duration_by_tone adds duration terms by tone", {
   df <- make_duration_data()
   f_diff <- fit_dur(df, smooth_type = "difference", random_smooth = "none",

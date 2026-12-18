@@ -1258,6 +1258,90 @@ backmap_gamm_terms <- function(x, col_names) {
 }
 
 
+# The model matrix X of a fit, reduced to its upper triangular R (p x p, from
+# X = QR), without ever holding X: 36,000 rows by 1,134 coefficients take
+# 330 MB, and each step of a QR copies them. The rows are taken speaker by
+# speaker. In a speaker's rows the columns of every other speaker's smooth
+# are 0 and are left out, so each block gives a small R. Columns that only
+# one block uses (a speaker's own smooths) are then finished with that block,
+# and only the columns that blocks share are put together.
+gamm_model_r <- function(model, max_rows = 5000) {
+  mf   <- model$model
+  n    <- nrow(mf)
+  p    <- length(stats::coef(model))
+  by   <- if (!is.null(mf$.speaker)) mf$.speaker else mf$.speaker_tone
+  by   <- if (is.null(by)) rep(1L, n) else as.integer(by)
+  part <- stats::ave(seq_len(n), by, FUN = function(i) ceiling(seq_along(i) / max_rows))
+  blocks <- lapply(split(seq_len(n), list(by, part), drop = TRUE), function(rows) {
+    X    <- stats::predict(model, newdata = mf[rows, , drop = FALSE],
+                           type = "lpmatrix", newdata.guaranteed = TRUE)
+    used <- which(colSums(X != 0) > 0)
+    list(R = qr_upper(X[, used, drop = FALSE]), used = used)
+  })
+  once   <- tabulate(unlist(lapply(blocks, `[[`, "used")), p) == 1
+  R      <- matrix(0, p, p)   # rows in any order until the last line
+  filled <- 0
+  shared <- matrix(0, 0, sum(!once))
+  for (b in blocks) {
+    own  <- once[b$used]
+    r    <- qr_upper(cbind(b$R[, own, drop = FALSE], b$R[, !own, drop = FALSE]))
+    top  <- min(sum(own), nrow(r))
+    R[filled + seq_len(top), c(b$used[own], b$used[!own])] <- r[seq_len(top), ]
+    filled <- filled + top
+    rest <- matrix(0, nrow(r) - top, ncol(shared))
+    rest[, match(b$used[!own], which(!once))] <-
+      r[top + seq_len(nrow(rest)), sum(own) + seq_len(sum(!own)), drop = FALSE]
+    shared <- rbind(shared, rest)
+  }
+  shared <- qr_upper(shared)
+  R[filled + seq_len(nrow(shared)), !once] <- shared
+  qr_upper(R)
+}
+
+# R of the QR decomposition, with the columns kept in their order
+qr_upper <- function(x)
+  if (ncol(x)) qr.R(qr(x, tol = 0, LAPACK = FALSE)) else matrix(0, 0, 0)
+
+# The table of mgcv::concurvity(model, full = TRUE), from gamm_model_r().
+# mgcv works on the whole model matrix, which took 2.3 GB for a fit with
+# duration x tone on 36,000 rows. That shut the app down on a server with
+# 1 GB. Each smooth's columns are split into the part that all other columns
+# of the model reproduce (`shared`) and the rest (`own`). The columns before
+# the smooth are triangular in R already, so only those from the smooth on
+# need another QR.
+#
+# The values are mgcv's, except where smooths overlap completely, as a fixed
+# smooth and the by-speaker ones do. There mgcv's own values depend on
+# rounding, and move when the rows of the data are in another order.
+gamm_concurvity <- function(model) {
+  R     <- gamm_model_r(model)
+  p     <- ncol(R)
+  first <- vapply(model$smooth, function(s) s$first.para, numeric(1))
+  last  <- vapply(model$smooth, function(s) s$last.para, numeric(1))
+  label <- vapply(model$smooth, function(s) s$label, character(1))
+  if (min(first) > 1) {   # mgcv's "para" is the first column, the intercept
+    first <- c(1, first)
+    last  <- c(1, last)
+    label <- c("para", label)
+  }
+  out <- vapply(seq_along(first), function(i) {
+    cols   <- first[i]:last[i]
+    after  <- seq_len(p - last[i]) + last[i]
+    below  <- qr_upper(R[first[i]:p, c(after, cols), drop = FALSE])
+    at     <- length(after) + seq_along(cols)
+    shared <- rbind(R[seq_len(first[i] - 1), cols, drop = FALSE],
+                    below[seq_along(after), at, drop = FALSE])
+    own    <- below[at, at, drop = FALSE]
+    total  <- qr_upper(rbind(shared, own))
+    beta   <- stats::coef(model)[cols]
+    c(worst    = svd(forwardsolve(t(total), t(shared)))$d[1]^2,
+      observed = sum((shared %*% beta)^2) / sum((total %*% beta)^2),
+      estimate = sum(shared^2) / (sum(shared^2) + sum(own^2)))
+  }, numeric(3))
+  colnames(out) <- label
+  out
+}
+
 #' Diagnose a fitted GAMM
 #'
 #' @description
@@ -1288,8 +1372,12 @@ backmap_gamm_terms <- function(x, col_names) {
 #'   that an AR1 correction (`use_ar1 = TRUE` in [fit_gamm()]) is worth
 #'   turning on.
 #'
-#' `concurvity` is [mgcv::concurvity()]'s full table (0-1, higher means
-#' more confounding between smooths) when it can be computed.
+#' `concurvity` is the table of [mgcv::concurvity()] with `full = TRUE` (0-1,
+#' higher means more confounding between smooths), when it can be computed.
+#' It is worked out speaker by speaker, which takes far less memory on a
+#' large fit. Where smooths overlap completely, as a fixed smooth and the
+#' by-speaker ones do, the values can differ a little from \pkg{mgcv}'s.
+#' There \pkg{mgcv}'s own values depend on the order of the rows too.
 #'
 #' The ACF is computed **per token** (the residuals are split by token and
 #' the within-token lag products are pooled, in the spirit of
@@ -1313,7 +1401,8 @@ backmap_gamm_terms <- function(x, col_names) {
 #' * `k_check`: data frame version of [mgcv::k.check()] with a `Smooth`
 #'   column and a `k_flag` column (`"ok"`, `"low"`, or `"na"`), or `NULL`
 #'   if it could not be computed.
-#' * `concurvity`: data frame version of [mgcv::concurvity()], or `NULL`.
+#' * `concurvity`: data frame of the [mgcv::concurvity()] measures, or
+#'   `NULL`.
 #' * `acf`: data frame with `lag` and `acf` (per token; AR1-whitened when
 #'   the fit used an AR1 correction).
 #' * `acf_ci`: half-width of the white-noise confidence band.
@@ -1398,7 +1487,7 @@ diagnose_gamm <- function(gamm_obj) {
 
   # --- Concurvity (confounding between smooths) ----------------------------
   concurvity <- tryCatch({
-    cc <- mgcv::concurvity(model, full = TRUE)
+    cc <- gamm_concurvity(model)
     df <- data.frame(Measure = rownames(cc),
                      as.data.frame(cc, check.names = FALSE),
                      check.names = FALSE, stringsAsFactors = FALSE)

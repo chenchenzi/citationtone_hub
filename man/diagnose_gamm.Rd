@@ -18,7 +18,8 @@ An S3 object of class \code{"shinytone_gamm_diag"}, a list with:
 \item \code{k_check}: data frame version of \code{\link[mgcv:k.check]{mgcv::k.check()}} with a \code{Smooth}
 column and a \code{k_flag} column (\code{"ok"}, \code{"low"}, or \code{"na"}), or \code{NULL}
 if it could not be computed.
-\item \code{concurvity}: data frame version of \code{\link[mgcv:concurvity]{mgcv::concurvity()}}, or \code{NULL}.
+\item \code{concurvity}: data frame of the \code{\link[mgcv:concurvity]{mgcv::concurvity()}} measures, or
+\code{NULL}.
 \item \code{acf}: data frame with \code{lag} and \code{acf} (per token; AR1-whitened when
 the fit used an AR1 correction).
 \item \code{acf_ci}: half-width of the white-noise confidence band.
@@ -58,8 +59,12 @@ that an AR1 correction (\code{use_ar1 = TRUE} in \code{\link[=fit_gamm]{fit_gamm
 turning on.
 }
 
-\code{concurvity} is \code{\link[mgcv:concurvity]{mgcv::concurvity()}}'s full table (0-1, higher means
-more confounding between smooths) when it can be computed.
+\code{concurvity} is the table of \code{\link[mgcv:concurvity]{mgcv::concurvity()}} with \code{full = TRUE} (0-1,
+higher means more confounding between smooths), when it can be computed.
+It is worked out speaker by speaker, which takes far less memory on a
+large fit. Where smooths overlap completely, as a fixed smooth and the
+by-speaker ones do, the values can differ a little from \pkg{mgcv}'s.
+There \pkg{mgcv}'s own values depend on the order of the rows too.
 
 The ACF is computed \strong{per token} (the residuals are split by token and
 the within-token lag products are pooled, in the spirit of

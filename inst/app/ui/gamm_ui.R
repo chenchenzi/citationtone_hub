@@ -817,11 +817,14 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
   observeEvent(input$gamm_diagnose, {
     req(gamm_fit_obj())
     progress_id <- showNotification(
-      tagList(icon("spinner", class = "fa-spin"), " Computing diagnostics..."),
+      tagList(icon("spinner", class = "fa-spin"), " Computing diagnostics... A large model can take a minute or more."),
       duration = NULL, closeButton = FALSE, type = "message"
     )
     on.exit(removeNotification(progress_id), add = TRUE)
 
+    # Give back the memory the fit is done with first: a server allows the app
+    # a fixed amount (1 GB on shinyapps.io) and closes it above that.
+    gc(FALSE)
     diag <- tryCatch(
       diagnose_gamm(gamm_fit_obj()),
       error = function(e) {
