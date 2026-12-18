@@ -560,10 +560,11 @@ test_that("GAMM: the Duration x tone box shows only with a duration column", {
     html <- gamm_c_html(output$ui_gamm)
     expect_match(html, 'data-display-if="input.gamm_dur_var != &#39;none&#39;"', fixed = TRUE)
     expect_match(html, 'id="gamm_dur_by_tone"', fixed = TRUE)
-    expect_match(html, "Duration \u00d7 tone: duration can change each tone's contour",
-                 fixed = TRUE)
+    # A short label, with what the box does in the grey text under it
+    expect_match(html, "<span>Duration \u00d7 tone</span>", fixed = TRUE)
     expect_match(gsub("[[:space:]]+", " ", html),
-                 paste("Adds s(duration, by = tone) and ti(time, duration, by = tone).",
+                 paste("Duration can change each tone's contour.",
+                       "Adds s(duration, by = tone) and ti(time, duration, by = tone).",
                        "Each tone's curve is drawn at its own median duration."),
                  fixed = TRUE)
     # The box comes right after the Duration menu, and is not ticked

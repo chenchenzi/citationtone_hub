@@ -500,9 +500,10 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         # so a box ticked before "None" was picked again does nothing.
         conditionalPanel("input.gamm_dur_var != 'none'",
           checkboxInput("gamm_dur_by_tone",
-                        "Duration \u00d7 tone: duration can change each tone's contour",
+                        "Duration \u00d7 tone",
                         value = FALSE),
           tags$p(style = "font-size: 0.8rem; color: #888; margin: -6px 0 8px;",
+            "Duration can change each tone's contour.",
             "Adds s(duration, by = tone) and ti(time, duration, by = tone).",
             "Each tone's curve is drawn at its own median duration.")),
         tags$hr(),
