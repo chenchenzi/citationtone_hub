@@ -18,11 +18,14 @@ authors:
     given-names: Cong
     orcid: "https://orcid.org/0000-0002-2561-2113"
     affiliation: "Newcastle University, United Kingdom"
-doi: 10.5281/zenodo.22632508
+doi: 10.5281/zenodo.25345560
 identifiers:
   - type: doi
     value: 10.5281/zenodo.22632508
     description: "Concept DOI (resolves to the latest version)"
+  - type: doi
+    value: 10.5281/zenodo.25345560
+    description: "Version 1.1.0"
   - type: doi
     value: 10.5281/zenodo.22632509
     description: "Version 1.0.0"
