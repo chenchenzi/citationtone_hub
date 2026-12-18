@@ -194,6 +194,6 @@ see individual files for notes.
 ## Acknowledgements
 
 Parts of the code, tests and documentation were written with the help of
-[Claude Code](https://claude.com/claude-code) (Anthropic). The authors
+[Claude Code](https://claude.com/claude-code) (Anthropic). The developer
 made the design and methodological decisions, reviewed the changes, and
-take responsibility for the software.
+takes responsibility for the software.
