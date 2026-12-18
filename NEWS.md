@@ -9,6 +9,18 @@
   Estimates do not change. The yellow box stays for other warnings and now
   lists all of them, not only the last. In R, `fit_gamm()` returns
   `repeated_smooths`, and `convergence_warning` holds the other warnings.
+* GAMM: heatmaps of predicted f0 over time and duration. With *Duration ×
+  tone* ticked, *How duration changes each tone* now has a heatmap for
+  each tone under its curves. It covers every duration from the 5th to
+  the 95th percentile of the tone's token durations. Contour lines join
+  points with the same f0, and dashed lines mark the three durations of
+  the curves. Choose the colours from *Mint to pink*, *Mint* and *Blue*.
+  The new `predict_gamm_surface()` gives the predictions, and *Show R
+  code* draws the same heatmaps, without the numbers on the lines.
+* GAMM: with *Speaker × Tone* random smooths, a tone that the first
+  speaker has no tokens of now gets its curve. It had no predictions
+  before, so it was missing from the plots and from the Chao numerals.
+  The model itself was right, and other tones do not change.
 
 # shinytone 1.1.0
 

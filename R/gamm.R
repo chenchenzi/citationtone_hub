@@ -609,11 +609,11 @@ gamm_newdata <- function(gamm_obj, tone, time, duration = NULL,
     }
   }
   if (gamm_obj$random_smooth == "speaker_tone") {
-    nd$.speaker_tone <- factor(
-      as.character(interaction(nd$.speaker,
-                               factor(rep(tone, n), levels = tone_levels),
-                               drop = FALSE)),
-      levels = fit_levels(dat$.speaker_tone))
+    # Any level of the fit will do, as the term is left out. The reference
+    # speaker's own level for this tone may not exist: a speaker can have no
+    # tokens of a tone.
+    speaker_tones    <- fit_levels(dat$.speaker_tone)
+    nd$.speaker_tone <- factor(rep(speaker_tones[1], n), levels = speaker_tones)
   }
   if (!is.null(gamm_obj$col_names$duration)) {
     nd$.duration <- rep(as.numeric(duration), length.out = n)
@@ -731,7 +731,8 @@ build_gamm_display_formula <- function(smooth_type, random_smooth,
 #' @seealso [fit_gamm()] for the model fit. [contour_to_chao()] for
 #'   converting the predicted contours to Chao numerals.
 #'   [gamm_tone_differences()] for the differences between the curves, and
-#'   [predict_gamm_duration()] for each tone at several durations.
+#'   [predict_gamm_duration()] and [predict_gamm_surface()] for each tone at
+#'   several durations.
 #'
 #' @references
 #' Sóskuthy, M. (2021). Evaluating generalised additive mixed modelling
@@ -855,7 +856,8 @@ gamm_axis_attrs <- function(out, gamm_obj) {
 #'   order. Like [predict_gamm()], it carries the fit's `time_axis` and
 #'   `n_segments` as attributes.
 #'
-#' @seealso [fit_gamm()], [predict_gamm()], [gamm_tone_differences()].
+#' @seealso [fit_gamm()], [predict_gamm()], [predict_gamm_surface()] for
+#'   a grid of time and duration, [gamm_tone_differences()].
 #'
 #' @examples
 #' \dontrun{
@@ -871,15 +873,7 @@ gamm_axis_attrs <- function(out, gamm_obj) {
 #' @export
 predict_gamm_duration <- function(gamm_obj, probs = c(0.1, 0.5, 0.9), n = 200,
                                   labels = NULL) {
-  if (!inherits(gamm_obj, "shinytone_gamm")) {
-    stop("`gamm_obj` must be a shinytone_gamm object from fit_gamm().",
-         call. = FALSE)
-  }
-  if (!isTRUE(gamm_obj$duration_by_tone)) {
-    stop("predict_gamm_duration() needs a fit with duration_by_tone = TRUE. ",
-         "Without it, duration moves every tone's curve up or down by the same ",
-         "amount and does not change its shape.", call. = FALSE)
-  }
+  gamm_check_duration_by_tone(gamm_obj, "predict_gamm_duration")
   if (!is.numeric(probs) || !length(probs) || anyNA(probs) ||
       any(probs < 0 | probs > 1)) {
     stop("`probs` must be probabilities between 0 and 1.", call. = FALSE)
@@ -927,6 +921,120 @@ predict_gamm_duration <- function(gamm_obj, probs = c(0.1, 0.5, 0.9), n = 200,
   out$duration_label <- factor(out$duration_label, levels = labels)
   rownames(out) <- NULL
   gamm_axis_attrs(out, gamm_obj)
+}
+
+
+# Stop unless `gamm_obj` is a fit_gamm() fit whose duration terms vary by
+# tone; `fn` names the function in the message. Internal helper.
+gamm_check_duration_by_tone <- function(gamm_obj, fn) {
+  if (!inherits(gamm_obj, "shinytone_gamm")) {
+    stop("`gamm_obj` must be a shinytone_gamm object from fit_gamm().",
+         call. = FALSE)
+  }
+  if (!isTRUE(gamm_obj$duration_by_tone)) {
+    stop(fn, "() needs a fit with duration_by_tone = TRUE. ",
+         "Without it, duration moves every tone's curve up or down by the same ",
+         "amount and does not change its shape.", call. = FALSE)
+  }
+  invisible(TRUE)
+}
+
+
+#' Predict each tone's f0 over a grid of time and duration
+#'
+#' @description
+#' For a [fit_gamm()] fit with `duration_by_tone = TRUE`, predicts each
+#' tone's population-level f0 at every combination of time and duration on a
+#' grid. Drawn as a heatmap with contour lines, the grid shows how duration
+#' changes the tone across all its durations, not only at the few that
+#' [predict_gamm_duration()] takes.
+#'
+#' @details
+#' Each tone has its own durations: evenly spaced from the 5th to the 95th
+#' percentile of its token durations by default, so the grid leaves out the
+#' shortest and longest tokens, where the model has little data. A token has
+#' one duration, its mean over the rows the model fits. A tone whose two
+#' percentiles are the same duration is predicted at that one duration only.
+#' Random effects are left out, as in [predict_gamm()], and at the same
+#' duration the values are those of [predict_gamm_duration()]. A heatmap does
+#' not show uncertainty, so read it with those curves and their confidence
+#' intervals.
+#'
+#' `itsadug::fvisgam()` draws the same kind of plot for one tone at a time,
+#' with `rm.ranef = TRUE`.
+#'
+#' @param gamm_obj An object of class `"shinytone_gamm"` from [fit_gamm()],
+#'   fitted with a `duration` column and `duration_by_tone = TRUE`.
+#' @param range The lowest and highest percentile of each tone's token
+#'   durations, as probabilities. Default `c(0.05, 0.95)`.
+#' @param n_time,n_duration Number of points along time and along duration.
+#'   Defaults `100` and `50`.
+#' @param se Logical. If `TRUE` (default), also return standard errors.
+#'   `FALSE` is faster.
+#'
+#' @return A data frame with one row per tone, duration and time point, and
+#'   columns `tone`, `duration` (in the duration column's units), `time`,
+#'   `f0_predicted` and, with `se = TRUE`, `se`. Tones come in the fit's
+#'   tone level order. Like [predict_gamm()], it carries the fit's
+#'   `time_axis` and `n_segments` as attributes.
+#'
+#' @seealso [predict_gamm_duration()] for curves at a few durations, with
+#'   confidence intervals. [fit_gamm()], [predict_gamm()].
+#'
+#' @examples
+#' \dontrun{
+#' fit <- fit_gamm(dat, f0 = "f0_st", time = "time", token = "token",
+#'                 tone = "tone", speaker = "speaker", item = "item",
+#'                 duration = "token_f0_dur", duration_by_tone = TRUE)
+#' surface <- predict_gamm_surface(fit)
+#' library(ggplot2)
+#' ggplot(surface[surface$tone == "1", ], aes(time, duration)) +
+#'   geom_raster(aes(fill = f0_predicted)) +
+#'   geom_contour(aes(z = f0_predicted), colour = "black")
+#' }
+#' @export
+predict_gamm_surface <- function(gamm_obj, range = c(0.05, 0.95), n_time = 100,
+                                 n_duration = 50, se = TRUE) {
+  gamm_check_duration_by_tone(gamm_obj, "predict_gamm_surface")
+  if (!is.numeric(range) || length(range) != 2 || anyNA(range) ||
+      range[1] < 0 || range[2] > 1 || range[1] >= range[2]) {
+    stop("`range` must be two probabilities between 0 and 1, the lower one first.",
+         call. = FALSE)
+  }
+  if (!is.numeric(n_time) || !is.numeric(n_duration) ||
+      length(n_time) != 1 || length(n_duration) != 1 ||
+      !isTRUE(n_time >= 2) || !isTRUE(n_duration >= 2)) {
+    stop("`n_time` and `n_duration` must each be a number of 2 or more.", call. = FALSE)
+  }
+
+  model       <- gamm_obj$model
+  dat         <- gamm_fit_rows(gamm_obj)
+  tone_levels <- levels(droplevels(dat$.tone))
+  time_seq    <- gamm_time_grid(gamm_obj, n_time)
+  exclude     <- gamm_exclude_terms(gamm_obj)
+  lowest      <- gamm_tone_durations(dat, range[1])
+  highest     <- gamm_tone_durations(dat, range[2])
+
+  rows <- lapply(tone_levels, function(tone_i) {
+    # Equal but for rounding error counts as one duration
+    ends    <- c(lowest[[tone_i]], highest[[tone_i]])
+    dur_seq <- if (isTRUE(all.equal(ends[1], ends[2]))) ends[1]
+               else seq(ends[1], ends[2], length.out = n_duration)
+    grid    <- expand.grid(time = time_seq, duration = dur_seq)
+    nd      <- gamm_newdata(gamm_obj, tone_i, grid$time, duration = grid$duration, dat = dat)
+    preds   <- stats::predict(model, newdata = nd, type = "response",
+                              exclude = exclude, se.fit = isTRUE(se))
+    out <- data.frame(
+      tone         = tone_i,
+      duration     = grid$duration,
+      time         = grid$time,
+      f0_predicted = as.numeric(if (isTRUE(se)) preds$fit else preds),
+      stringsAsFactors = FALSE
+    )
+    if (isTRUE(se)) out$se <- as.numeric(preds$se.fit)
+    out
+  })
+  gamm_axis_attrs(do.call(rbind, rows), gamm_obj)
 }
 
 

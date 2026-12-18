@@ -808,6 +808,83 @@ test_that("predict_gamm_duration takes other percentiles and checks its argument
   expect_error(predict_gamm_duration(plain), "needs a fit with duration_by_tone = TRUE")
 })
 
+test_that("predict_gamm_surface gives f0 over time and each tone's own durations", {
+  df  <- make_duration_data()
+  tok <- df[!duplicated(df$token), ]
+  for (st in c("difference", "separate")) {
+    fit <- fit_dur(df, smooth_type = st, random_smooth = "none", duration_by_tone = TRUE)
+    s   <- predict_gamm_surface(fit, n_time = 12, n_duration = 7)
+    expect_identical(names(s), c("tone", "duration", "time", "f0_predicted", "se"))
+    expect_identical(nrow(s), 3L * 12L * 7L)
+    expect_identical(unique(s$tone), c("T1", "T2", "T3"))
+    expect_identical(attr(s, "time_axis"), "unit")
+    expect_identical(attr(s, "n_segments"), 1L)
+    expect_equal(range(s$time), c(0, 1))
+    # Evenly spaced from the 5th to the 95th percentile of the tone's tokens
+    for (tn in c("T1", "T2", "T3")) {
+      q <- stats::quantile(tok$dur[tok$tone == tn], c(0.05, 0.95), names = FALSE)
+      expect_equal(unique(s$duration[s$tone == tn]), seq(q[1], q[2], length.out = 7),
+                   info = paste(st, tn))
+    }
+    # At the same durations, the values of predict_gamm_duration()
+    s2 <- predict_gamm_surface(fit, range = c(0.1, 0.9), n_time = 12, n_duration = 2)
+    dc <- predict_gamm_duration(fit, probs = c(0.1, 0.9), n = 12)
+    expect_equal(s2$duration, dc$duration, tolerance = 1e-12, info = st)
+    expect_equal(s2$f0_predicted, dc$f0_predicted, tolerance = 1e-10, info = st)
+    expect_equal(s2$se, dc$se, tolerance = 1e-10, info = st)
+    # Without standard errors, the same f0
+    no_se <- predict_gamm_surface(fit, n_time = 12, n_duration = 7, se = FALSE)
+    expect_identical(names(no_se), setdiff(names(s), "se"))
+    expect_equal(no_se$f0_predicted, s$f0_predicted, tolerance = 1e-10, info = st)
+  }
+})
+
+test_that("Speaker x Tone smooths: a tone the first speaker lacks is still predicted", {
+  df   <- make_duration_data()
+  df   <- df[!(df$speaker == sort(unique(df$speaker))[1] & df$tone == "T2"), ]
+  expect_true("T2" %in% df$tone)
+  for (st in c("difference", "separate")) {
+    fit <- fit_dur(df, smooth_type = st, random_smooth = "speaker_tone",
+                   random_intercept_speaker = FALSE, duration_by_tone = TRUE)
+    pr  <- predict_gamm(fit, n = 10)
+    expect_identical(unique(pr$tone), c("T1", "T2", "T3"))
+    expect_false(anyNA(pr$f0_predicted), info = st)
+    expect_false(anyNA(predict_gamm_duration(fit, n = 5)$f0_predicted), info = st)
+    expect_false(anyNA(predict_gamm_surface(fit, n_time = 5, n_duration = 3)$f0_predicted), info = st)
+    expect_false(anyNA(gamm_tone_differences(fit, n = 5)$diff), info = st)
+    # The level given to the left-out term makes no difference
+    nd <- gamm_newdata(fit, "T2", seq(0, 1, length.out = 10),
+                       duration = fit$duration_median[["T2"]])
+    nd$.speaker_tone[] <- utils::tail(levels(nd$.speaker_tone), 1)
+    expect_equal(as.numeric(stats::predict(fit$model, nd, exclude = gamm_exclude_terms(fit))),
+                 pr$f0_predicted[pr$tone == "T2"], tolerance = 1e-10, info = st)
+  }
+})
+
+test_that("predict_gamm_surface takes a tone with one duration and checks its arguments", {
+  df <- make_duration_data()
+  df$dur[df$tone == "T1"] <- 0.2
+  fit <- fit_dur(df, smooth_type = "separate", random_smooth = "none", duration_by_tone = TRUE)
+  s   <- predict_gamm_surface(fit, n_time = 5, n_duration = 4)
+  expect_identical(as.vector(table(s$tone)), c(5L, 20L, 20L))
+  expect_identical(unique(s$duration[s$tone == "T1"]), 0.2)
+  # Also when the durations differ only by rounding error, as end minus start
+  # does for equal frame counts at different places in a recording
+  fit$data_for_predict$.duration <- fit$data_for_predict$.duration +
+    ifelse(fit$data_for_predict$.tone == "T1",
+           rep(c(0, 5e-15, -5e-15), length.out = nrow(fit$data_for_predict)), 0)
+  s <- predict_gamm_surface(fit, n_time = 5, n_duration = 4)
+  expect_identical(as.vector(table(s$tone)), c(5L, 20L, 20L))
+  for (bad in list(c(0.1, 0.5, 0.9), c(0.9, 0.1), c(0.5, 0.5), c(-0.1, 0.9), c(0.1, NA), "a"))
+    expect_error(predict_gamm_surface(fit, range = bad), "two probabilities between 0 and 1")
+  expect_error(predict_gamm_surface(fit, n_time = 1), "2 or more")
+  expect_error(predict_gamm_surface(fit, n_duration = NA_real_), "2 or more")
+  expect_error(predict_gamm_surface(list()), "shinytone_gamm")
+  plain <- fit_dur(df, smooth_type = "separate", random_smooth = "none")
+  expect_error(predict_gamm_surface(plain),
+               "predict_gamm_surface() needs a fit with duration_by_tone = TRUE", fixed = TRUE)
+})
+
 test_that("gamm_tone_differences are predict_gamm's curves subtracted", {
   df <- make_duration_data()
   # T3 30 Hz above the others

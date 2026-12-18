@@ -59,5 +59,6 @@ ggplot(curves, aes(time, f0_predicted, colour = duration_label)) +
 }
 }
 \seealso{
-\code{\link[=fit_gamm]{fit_gamm()}}, \code{\link[=predict_gamm]{predict_gamm()}}, \code{\link[=gamm_tone_differences]{gamm_tone_differences()}}.
+\code{\link[=fit_gamm]{fit_gamm()}}, \code{\link[=predict_gamm]{predict_gamm()}}, \code{\link[=predict_gamm_surface]{predict_gamm_surface()}} for
+a grid of time and duration, \code{\link[=gamm_tone_differences]{gamm_tone_differences()}}.
 }

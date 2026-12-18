@@ -245,7 +245,8 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         tags$ul(style = "margin-bottom: 0; padding-left: 18px;",
           tags$li(tags$strong("How duration changes each tone:"),
             " with ", tags$strong("Duration \u00d7 tone"), ", each tone at the 10th, 50th and 90th",
-            " percentile of its own token durations, one panel per tone."),
+            " percentile of its own token durations, one panel per tone. The heatmaps below them show",
+            " predicted f0 at every duration from the 5th to the 95th percentile."),
           tags$li(tags$strong("Pairwise tone differences:"),
             " one tone's curve minus another's, with a pointwise 95% confidence interval.",
             " Where the interval excludes 0 (red), the two tones differ. Each time point is",
@@ -1258,6 +1259,31 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
   # Short, median and long duration: one blue from light to dark
   gamm_dur_pal <- c("#84b9f3", "#2370cd", "#0e3d7e")
 
+  # The heatmaps' colours, low f0 to high, for the Colours menu. All stay
+  # light enough for the contour lines (gamm_map_ink) to show on them.
+  # "pink" runs from the theme's mint (#78c2ad) through a near-white middle
+  # to its pink (#f3969a). Mint and pink are equally light, and look alike
+  # with red-green colour blindness, so the low end is a darker, bluer mint.
+  # The other two go from light to dark in one hue.
+  gamm_map_pals <- list(
+    pink = c("#237d86", "#78c2ad", "#f8f6f5", "#f9cccb", "#ee7f86"),
+    mint = c("#e8f5f0", "#a3d7c7", "#78c2ad", "#4fa58d", "#2f7f69"),
+    blue = c("#eef5fd", "#bcd8f8", "#84b9f3", "#4f93e0", "#2f74c8")
+  )
+  gamm_map_choices <- c("Mint to pink" = "pink", "Mint" = "mint", "Blue" = "blue")
+  gamm_map_ink <- "#173a2e"
+  gamm_map_pick <- function(x = input$gamm_map_colours)
+    if (!is.null(x) && x %in% names(gamm_map_pals)) x else "pink"
+
+  # The f0 values at the two ends of the colours. With mint to pink, the
+  # near-white middle is 0 when the predicted f0 goes both below and above
+  # 0, as semitones and z-scores around a speaker's mean do, so the two
+  # sides have the same reach. Otherwise the colours span the predicted f0.
+  gamm_map_limits <- function(f0, pal) {
+    r <- range(f0)
+    if (pal == "pink" && r[1] < 0 && r[2] > 0) c(-1, 1) * max(abs(r)) else r
+  }
+
   # --- Model plot ---
   # Shared by the panel and the PNG download. Column names come from the fit,
   # so the labels match the plotted model even if the pickers changed since.
@@ -1406,6 +1432,155 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     q + cjk_family_theme(q)
   }
 
+  # The same tones as heatmaps: predicted f0 over time and every duration
+  # from the 5th to the 95th percentile of the tone's token durations
+  # (predict_gamm_surface(), R/gamm.R)
+  gamm_dur_map_data <- reactive({
+    fit <- gamm_fit_obj()
+    if (is.null(fit) || !isTRUE(fit$duration_by_tone)) return(NULL)
+    tryCatch(predict_gamm_surface(fit, se = FALSE), error = function(e) {
+      showNotification(paste("The heatmaps could not be predicted:", conditionMessage(e)),
+                       type = "error", duration = 10)
+      NULL
+    })
+  })
+
+  # The tones of the map data `d` with a range of durations. A tone whose 5th
+  # and 95th percentiles are the same duration has nothing to draw on the
+  # duration axis, and predict_gamm_surface() gives it that one duration.
+  gamm_map_tones <- function(d) {
+    n_dur <- tapply(d$duration, factor(d$tone, levels = unique(d$tone)),
+                    function(x) length(unique(x)))
+    names(n_dur)[n_dur > 1]
+  }
+
+  # The contour lines of one tone's map at the f0 values `breaks`, as points
+  # in drawing order, and one label per line. The longest line is labelled
+  # first. A label goes on the part of its line nearest the middle of the
+  # panel's height that is clear of the panel's edges, of the dashed lines at
+  # the durations `marks` and the times `bounds`, of the labels already there
+  # and of every other line (or another arm of its own). The line is left out
+  # under its label (NA), so the number reads as part of it. A line too short
+  # for a label, or with no clear part, has none.
+  gamm_map_lines <- function(d, breaks, marks, bounds = NULL) {
+    ts <- sort(unique(d$time))
+    ds <- sort(unique(d$duration))
+    z  <- matrix(d$f0_predicted[order(d$duration, d$time)], nrow = length(ts))
+    # A tone too flat to cross any of the values has no lines
+    breaks <- breaks[breaks > min(z) & breaks < max(z)]
+    if (!length(breaks)) return(list())
+    cl <- grDevices::contourLines(ts, ds, z, levels = breaks)
+    pts <- do.call(rbind, lapply(seq_along(cl), function(i)
+      data.frame(time = cl[[i]]$x, duration = cl[[i]]$y, line = i, level = cl[[i]]$level)))
+    # Positions as shares of the panel's width and height, and half a label's
+    # width and height there
+    share <- function(x, from) (x - min(from)) / diff(range(from))
+    u  <- share(pts$time, ts)
+    v  <- share(pts$duration, ds)
+    hu <- 0.07
+    hv <- 0.06
+    free <- u > hu & u < 1 - hu & v > hv & v < 1 - hv
+    for (m in share(marks, ds))  free <- free & abs(v - m) > hv
+    for (m in share(bounds, ts)) free <- free & abs(u - m) > hu
+    len <- vapply(split(seq_along(u), pts$line), function(i)
+      sum(sqrt(diff(u[i])^2 + diff(v[i])^2)), numeric(1))
+    labels <- list()
+    under  <- logical(nrow(pts))
+    for (i in order(-len)) {
+      if (len[[i]] <= 0.3) next
+      own <- which(pts$line == i & free)
+      for (k in own[order(abs(v[own] - 0.5))]) {
+        box <- which(abs(u - u[k]) < hu & abs(v - v[k]) < hv)
+        # One unbroken stretch of this line, and nothing else
+        if (any(pts$line[box] != i) || any(diff(box) != 1)) next
+        labels[[length(labels) + 1L]] <-
+          data.frame(time = pts$time[k], duration = pts$duration[k], label = format(pts$level[k]))
+        under[box] <- TRUE
+        free <- free & !(abs(u - u[k]) < 2 * hu & abs(v - v[k]) < 2 * hv)
+        break
+      }
+    }
+    pts$duration[under] <- NA
+    list(lines = pts[c("time", "duration", "line")], labels = do.call(rbind, labels))
+  }
+
+  # `d` from predict_gamm_surface(), `marks` the curves above
+  # (predict_gamm_duration()), whose durations are the dashed lines. Every
+  # panel is filled from edge to edge, with its own duration axis, and all
+  # panels share the colours and the contour values.
+  gamm_dur_map_plot <- function(d, marks, fit, pal = "pink") {
+    cn       <- fit$col_names
+    seq_axis <- identical(attr(d, "time_axis"), "sequential")
+    n_seg    <- if (seq_axis) as.integer(attr(d, "n_segments")) else 1L
+    tones    <- gamm_map_tones(d)
+    d        <- d[d$tone %in% tones, ]
+    marks    <- unique(marks[marks$tone %in% tones, c("tone", "duration")])
+    breaks   <- pretty(range(d$f0_predicted), 12)
+    bounds   <- seq_len(n_seg - 1)
+    parts    <- lapply(stats::setNames(tones, tones), function(tn)
+      gamm_map_lines(d[d$tone == tn, ], breaks, marks$duration[marks$tone == tn], bounds))
+    stack_up <- function(what) do.call(rbind, lapply(tones, function(tn)
+      if (!is.null(parts[[tn]][[what]])) cbind(tone = tn, parts[[tn]][[what]])))
+    lines    <- stack_up("lines")
+    labels   <- stack_up("labels")
+    as_panel <- function(x) {
+      if (!is.null(x)) x$tone <- factor(x$tone, levels = tones)
+      x
+    }
+    # Cells a little larger than the grid's steps, so no gaps show between them
+    d$width  <- 1.05 * min(diff(sort(unique(d$time))))
+    d$height <- 1.05 * stats::ave(d$duration, d$tone,
+                                  FUN = function(x) diff(range(x)) / (length(unique(x)) - 1))
+    p <- ggplot(as_panel(d), aes(x = time, y = duration)) +
+      geom_tile(aes(fill = f0_predicted, width = width, height = height))
+    if (n_seg > 1)
+      p <- p + geom_vline(xintercept = bounds, linetype = "dashed",
+                          colour = "grey30", linewidth = 0.4)
+    p <- p + geom_hline(data = as_panel(marks), aes(yintercept = duration),
+                        linetype = "22", colour = "grey25", linewidth = 0.5)
+    if (!is.null(lines))
+      p <- p + geom_path(data = as_panel(lines), aes(group = line), colour = gamm_map_ink,
+                         linewidth = 0.4, na.rm = TRUE)
+    if (!is.null(labels))
+      p <- p + geom_text(data = as_panel(labels), aes(label = label), colour = gamm_map_ink,
+                         size = 3.6)
+    p <- p +
+      facet_wrap(~ tone, ncol = 3, scales = "free_y") +
+      scale_fill_gradientn(colours = gamm_map_pals[[pal]],
+                           limits = gamm_map_limits(d$f0_predicted, pal),
+                           name = paste0("Predicted ", f0_axis_label(cn$f0))) +
+      # The cells at the two ends reach past the axis: keep them, and let the
+      # panel cut them off
+      scale_x_continuous(limits = c(0, n_seg), expand = c(0, 0), oob = function(x, range) x,
+                         breaks = if (seq_axis) seq(0, n_seg) else c(0, 0.5, 1),
+                         labels = if (seq_axis) waiver() else c("0", "0.5", "1")) +
+      scale_y_continuous(expand = c(0, 0)) +
+      labs(x = gamm_x_label(cn$time, seq_axis), y = cn$duration)
+    q <- p + theme(legend.position = "bottom",
+                   legend.title = element_text(vjust = 1),
+                   legend.key.width = grid::unit(2.6, "lines"),
+                   legend.key.height = grid::unit(0.8, "lines"),
+                   panel.grid = element_blank(),
+                   panel.spacing.x = grid::unit(1.2, "lines"))
+    q + cjk_family_theme(q)
+  }
+
+  # Draw the plot `p` with its columns of panels where those of the plot
+  # `other` are, so each tone's heatmap sits right under its curves: every
+  # column beside the panels (axes, gaps, margins) takes the wider width of
+  # the two. Both plots then have panels of one width. Plots with a different
+  # number of columns are left as they are.
+  gamm_draw_aligned <- function(p, other) {
+    a <- ggplot2::ggplotGrob(p)
+    b <- ggplot2::ggplotGrob(other)
+    if (length(a$widths) == length(b$widths)) {
+      fixed <- grid::unitType(a$widths) != "null" & grid::unitType(b$widths) != "null"
+      a$widths[fixed] <- grid::unit.pmax(a$widths[fixed], b$widths[fixed])
+    }
+    grid::grid.newpage()
+    grid::grid.draw(a)
+  }
+
   output$gamm_dur_effect_ui <- renderUI({
     d <- gamm_dur_effect_data()
     if (is.null(d)) return(NULL)
@@ -1420,14 +1595,64 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       tags$p(style = "font-size: 0.82rem; color: #777; margin: 4px 0 12px; max-width: 800px;",
         sprintf(paste("Each panel shows one tone at the 10th, 50th and 90th percentile of its",
                       "own token durations (%s). The panel title gives them. Shaded: pointwise",
-                      "95%% confidence interval. Random effects are left out."), dur_var))
+                      "95%% confidence interval. Random effects are left out."), dur_var)),
+      gamm_dur_map_ui(gamm_dur_map_data(), gamm_fit_obj()$col_names)
     )
   })
 
+  # The heatmaps' heading, plot and caption. NULL when no tone has a range of
+  # durations to draw.
+  gamm_dur_map_ui <- function(d, cn) {
+    tones <- if (!is.null(d)) gamm_map_tones(d)
+    if (!length(tones)) return(NULL)
+    flat  <- setdiff(unique(d$tone), tones)
+    parts <- identical(attr(d, "time_axis"), "sequential") && attr(d, "n_segments") > 1
+    tagList(
+      tags$h5(style = "margin-top: 14px;", "Heatmaps over time and duration"),
+      selectInput("gamm_map_colours", "Colours:", choices = gamm_map_choices,
+                  selected = isolate(gamm_map_pick()), width = "200px"),
+      tags$div(class = "plot-spinner-wrap",
+        plotOutput("gamm_dur_map_plot", width = "800px",
+                   height = paste0(gamm_dur_effect_height(d[d$tone %in% tones, ]), "px")),
+        tags$div(class = "plot-spinner")
+      ),
+      tags$p(style = "font-size: 0.82rem; color: #777; margin: 4px 0 12px; max-width: 800px;",
+        paste(c(
+          sprintf(paste("The same model at every duration from the 5th to the 95th percentile of each",
+                        "tone's token durations (%s). Colour shows predicted f0, on one scale for all",
+                        "tones. Each solid line joins points with the same f0, and most carry its value.",
+                        "Read up a panel at one time point: where the colour stays the same, duration",
+                        "makes little difference. Solid lines that lean, bend or run across show f0",
+                        "changing with duration. Horizontal dashed lines mark the three durations of the",
+                        "curves above, which also show the confidence intervals."),
+                  cn$duration),
+          if (parts)
+            sprintf("Vertical dashed lines show where one %s ends and the next begins.",
+                    sub("_(tseq|tbound)$", "", cn$time)),
+          if (length(flat))
+            sprintf("Not drawn, as the 5th and 95th percentiles of the durations are the same: %s.",
+                    paste(flat, collapse = ", "))), collapse = " "))
+    )
+  }
+
+  output$gamm_dur_map_plot <- renderPlot({
+    d     <- gamm_dur_map_data()
+    marks <- gamm_dur_effect_data()
+    req(d, marks, length(gamm_map_tones(d)) > 0)
+    gamm_draw_aligned(gamm_dur_map_plot(d, marks, gamm_fit_obj(), gamm_map_pick()),
+                      gamm_dur_effect_plot(marks, gamm_fit_obj()))
+  }, width = 800, height = function() {
+    d <- gamm_dur_map_data()
+    if (is.null(d)) 400 else gamm_dur_effect_height(d[d$tone %in% gamm_map_tones(d), ])
+  })
+
   output$gamm_dur_effect_plot <- renderPlot({
-    d <- gamm_dur_effect_data()
+    d   <- gamm_dur_effect_data()
+    map <- gamm_dur_map_data()
     req(d)
-    gamm_dur_effect_plot(d, gamm_fit_obj())
+    p <- gamm_dur_effect_plot(d, gamm_fit_obj())
+    if (is.null(map) || !length(gamm_map_tones(map))) return(p)
+    gamm_draw_aligned(p, gamm_dur_map_plot(map, d, gamm_fit_obj()))
   }, width = 800, height = function() {
     d <- gamm_dur_effect_data()
     if (is.null(d)) 400 else gamm_dur_effect_height(d)
@@ -2058,6 +2283,50 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         '       colour = "Duration", fill = "Duration") +\n',
         '  theme_bw(base_size = 14) +\n',
         '  theme(legend.position = "bottom")\n\n')
+      # The heatmaps, on the grid of predict_gamm_surface() in R/gamm.R
+      code_text <- paste0(code_text,
+        '# Heatmaps of predicted f0 over time and duration, from the 5th to the 95th\n',
+        '# percentile of each tone\'s token durations. Solid lines join points with the\n',
+        '# same f0. Horizontal dashed lines mark the three durations above.\n',
+        '# itsadug::fvisgam() draws one tone in the same way, with rm.ranef = TRUE.\n',
+        'surface <- do.call(rbind, lapply(tone_levels, function(tn) {\n',
+        '  q <- quantile(tok_dur[tok_tone == tn], c(0.05, 0.95), names = FALSE)\n',
+        '  if (isTRUE(all.equal(q[1], q[2]))) return(NULL)  # one duration: nothing to draw\n',
+        '  durs <- seq(q[1], q[2], length.out = 50)\n',
+        '  grid <- expand.grid(time_norm = seq(min(newdat$time_norm), max(newdat$time_norm),\n',
+        '                                      length.out = 100), duration = durs)\n',
+        '  nd <- newdat[rep(which(newdat$', tone_var_pred, ' == tn)[1], nrow(grid)), ]\n',
+        '  nd$time_norm <- grid$time_norm\n',
+        '  nd$', dur_var, ' <- grid$duration\n',
+        '  nd$fit <- as.numeric(predict(model, newdata = nd, exclude = ', exclude_str, '))\n',
+        '  nd$.step <- diff(durs)[1]\n',
+        '  nd\n',
+        '}))\n',
+        'time_step <- diff(range(newdat$time_norm)) / 99\n',
+        'dur_lines <- unique(dur_curves[c("', tone_var_pred, '", "', dur_var, '")])\n',
+        'dur_lines <- dur_lines[dur_lines$', tone_var_pred, ' %in% surface$', tone_var_pred, ', ]\n',
+        'f0_limits <- range(surface$fit)\n',
+        if (gamm_map_pick() == "pink") paste0(
+        '# The near-white middle is 0 when f0 goes both below and above it\n',
+        'if (f0_limits[1] < 0 && f0_limits[2] > 0) f0_limits <- c(-1, 1) * max(abs(f0_limits))\n'),
+        '\n',
+        'ggplot(surface, aes(x = time_norm, y = ', dur_var, ')) +\n',
+        '  geom_tile(aes(fill = fit, height = 1.05 * .step), width = 1.05 * time_step) +\n',
+        '  geom_contour(aes(z = fit), breaks = pretty(range(surface$fit), 12),\n',
+        '               colour = "', gamm_map_ink, '", linewidth = 0.4) +\n',
+        '  geom_hline(data = dur_lines, aes(yintercept = ', dur_var, '), linetype = "22",\n',
+        '             colour = "grey25") +\n',
+        seq_vline,
+        '  facet_wrap(~ ', tone_var_pred, ', ncol = 3, scales = "free_y") +\n',
+        '  scale_fill_gradientn(colours = c("',
+        paste(gamm_map_pals[[gamm_map_pick()]], collapse = '", "'), '"),\n',
+        '                       limits = f0_limits) +\n',
+        '  scale_x_continuous(expand = c(0, 0)) +\n',
+        '  scale_y_continuous(expand = c(0, 0)) +\n',
+        '  labs(x = "', x_lab, '", y = "', dur_var, '",\n',
+        '       fill = "Predicted ', f0_axis_label(f0_var), '") +\n',
+        '  theme_bw(base_size = 14) +\n',
+        '  theme(legend.position = "bottom", panel.grid = element_blank())\n\n')
     }
 
     # Pairwise tone differences from the linear predictor matrix, as

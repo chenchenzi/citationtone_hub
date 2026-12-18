@@ -77,5 +77,6 @@ tone production studies: Methodology and recommendations.
 \code{\link[=fit_gamm]{fit_gamm()}} for the model fit. \code{\link[=contour_to_chao]{contour_to_chao()}} for
 converting the predicted contours to Chao numerals.
 \code{\link[=gamm_tone_differences]{gamm_tone_differences()}} for the differences between the curves, and
-\code{\link[=predict_gamm_duration]{predict_gamm_duration()}} for each tone at several durations.
+\code{\link[=predict_gamm_duration]{predict_gamm_duration()}} and \code{\link[=predict_gamm_surface]{predict_gamm_surface()}} for each tone at
+several durations.
 }

@@ -145,6 +145,7 @@ reference:
       - fit_gamm
       - predict_gamm
       - predict_gamm_duration
+      - predict_gamm_surface
       - gamm_tone_differences
       - diagnose_gamm
 

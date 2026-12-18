@@ -923,6 +923,191 @@ test_that("GAMM: Duration x tone adds the duration plot; the R code draws it and
   })
 })
 
+test_that("GAMM: Duration x tone adds heatmaps over time and duration; the R code draws them", {
+  skip_if_not_installed("mgcv")
+  skip_if_not_installed("ggplot2")
+  d   <- gamm_c_dur_data()
+  csv <- tempfile("gamm_map_", fileext = ".csv")
+  utils::write.csv(d, csv, row.names = FALSE)
+  on.exit(unlink(csv), add = TRUE)
+  srv <- gamm_c_server(d, plots = TRUE)
+  shiny::testServer(srv$server, {
+    do.call(session$setInputs, utils::modifyList(gamm_c_fit_inputs, list(
+      gamm_dur_var = "dur", gamm_dur_by_tone = TRUE, gamm_smooth_type = "difference")))
+    suppressWarnings(session$setInputs(gamm_button = 1))
+    fit <- gamm_fit_obj()
+    map <- gamm_dur_map_data()
+    dc  <- gamm_dur_effect_data()
+    expect_equal(map, predict_gamm_surface(fit, se = FALSE))
+
+    # Heading, colour menu, plot and caption, under the curves
+    html <- gsub("[[:space:]]+", " ", gamm_c_html(output$gamm_dur_effect_ui))
+    at   <- vapply(c('id="gamm_dur_effect_plot"', "Heatmaps over time and duration</h5>",
+                     'id="gamm_map_colours"', 'id="gamm_dur_map_plot"',
+                     "from the 5th to the 95th percentile of each tone's token durations (dur)."),
+                   function(x) regexpr(x, html, fixed = TRUE)[1], numeric(1))
+    expect_true(all(at > 0))
+    expect_false(is.unsorted(at))
+    expect_no_match(html, "Not drawn|Vertical dashed")
+    img <- output$gamm_dur_map_plot
+    expect_identical(c(img$width, img$height), c(800, 370))
+
+    # One panel per tone, each filled from edge to edge over its own durations
+    p <- gamm_dur_map_plot(map, dc, fit)
+    b <- ggplot2::ggplot_build(p)
+    expect_identical(levels(b$plot$data$tone), c("T1", "T2"))
+    expect_identical(p$facet$params$ncol, 3)
+    for (i in 1:2) {
+      r <- range(map$duration[map$tone == c("T1", "T2")[i]])
+      expect_equal(b$layout$panel_params[[i]]$y.range, r, tolerance = 0.02)
+      expect_equal(b$layout$panel_params[[i]]$x.range, c(0, 1))
+    }
+    # Dashed lines at the durations of the curves
+    is_geom <- function(g) which(vapply(p$layers, function(l) inherits(l$geom, g), logical(1)))
+    expect_equal(sort(b$data[[is_geom("GeomHline")]]$yintercept),
+                 sort(unique(dc[c("tone", "duration")])$duration))
+
+    # Each number is the f0 at its place on the map, clear of the dashed lines
+    txt <- b$data[[is_geom("GeomText")]]
+    expect_gt(nrow(txt), 0)
+    for (i in seq_len(nrow(txt))) {
+      m  <- map[map$tone == c("T1", "T2")[txt$PANEL[i]], ]
+      ts <- sort(unique(m$time))
+      ds <- sort(unique(m$duration))
+      z  <- matrix(m$f0_predicted[order(m$duration, m$time)], nrow = length(ts))
+      j  <- findInterval(txt$x[i], ts, all.inside = TRUE)
+      k  <- findInterval(txt$y[i], ds, all.inside = TRUE)
+      expect_gte(as.numeric(txt$label[i]), min(z[j:(j + 1), k:(k + 1)]) - 1e-8)
+      expect_lte(as.numeric(txt$label[i]), max(z[j:(j + 1), k:(k + 1)]) + 1e-8)
+      marks <- dc$duration[dc$tone == c("T1", "T2")[txt$PANEL[i]]]
+      expect_gt(min(abs(txt$y[i] - marks)) / diff(range(ds)), 0.06)
+    }
+
+    # The columns of panels line up with those of the curves above
+    edges <- function(p, other) {
+      grDevices::pdf(NULL, width = 8, height = 4)
+      on.exit(grDevices::dev.off(), add = TRUE)
+      gamm_draw_aligned(p, other)
+      grid::seekViewport("layout")
+      n <- ggplot2::ggplotGrob(p)
+      vapply(seq_along(n$widths), function(i)
+        grid::convertWidth(sum(grid::current.viewport()$layout$widths[i]), "in", valueOnly = TRUE),
+        numeric(1))
+    }
+    curves_p <- gamm_dur_effect_plot(dc, fit)
+    expect_equal(edges(curves_p, p), edges(p, curves_p))
+
+    # The Colours menu changes the colours of the plot and of the R code
+    fill <- function(pal) ggplot2::ggplot_build(gamm_dur_map_plot(map, dc, fit, pal))$plot$scales$get_scales("fill")
+    expect_identical(gamm_map_pick(), "pink")
+    expect_identical(gamm_map_pick("none of them"), "pink")
+    expect_setequal(gamm_map_choices, names(gamm_map_pals))
+    for (pal in names(gamm_map_pals)) {
+      sc <- fill(pal)
+      expect_equal(sc$get_limits(), range(map$f0_predicted), info = pal)   # all above 0 here
+      expect_identical(tolower(sc$map(sc$get_limits())), gamm_map_pals[[pal]][c(1, 5)], info = pal)
+    }
+    # Mint to pink has its middle at 0 when f0 goes both ways
+    expect_equal(gamm_map_limits(c(-2, 5), "pink"), c(-5, 5))
+    expect_equal(gamm_map_limits(c(-2, 5), "mint"), c(-2, 5))
+    expect_equal(gamm_map_limits(c(100, 250), "pink"), c(100, 250))
+
+    session$setInputs(dataset_name = sub("[.]csv$", "", csv), gamm_show_code = 1)
+    for (pal in c("pink", "mint")) {
+      session$setInputs(gamm_map_colours = pal)
+      code <- gamm_c_code(output$gamm_r_code)
+      expect_match(code, paste(gamm_map_pals[[pal]], collapse = '", "'), fixed = TRUE)
+      run <- gamm_c_run(code)
+      j   <- match(paste(map$tone, round(map$duration, 10), round(map$time, 10)),
+                   paste(run$surface$tone.ord, round(run$surface$dur, 10),
+                         round(run$surface$time_norm, 10)))
+      expect_false(anyNA(j))
+      expect_identical(nrow(run$surface), nrow(map))
+      expect_equal(run$surface$fit[j], map$f0_predicted, tolerance = 1e-6)
+      expect_equal(run$f0_limits, range(map$f0_predicted), tolerance = 1e-6)
+      # The script's heatmap draws without a warning
+      ex  <- parse(text = code, encoding = "UTF-8")
+      hit <- which(vapply(ex, function(e) startsWith(paste(deparse(e), collapse = ""),
+                                                     "ggplot(surface"), logical(1)))
+      expect_length(hit, 1)
+      expect_no_warning(ggplot2::ggplotGrob(eval(ex[[hit]], run)))
+    }
+  })
+})
+
+test_that("GAMM: the R code's heatmaps leave out a tone with one duration and take a column named height", {
+  skip_if_not_installed("mgcv")
+  skip_if_not_installed("ggplot2")
+  d <- gamm_c_data3()
+  set.seed(52)
+  toks <- unique(d$token)
+  d$height <- unname(stats::setNames(round(stats::runif(length(toks), 0.08, 0.2), 4), toks)[d$token])
+  flat <- sort(unique(d$tone))[1]
+  d$height[d$tone == flat] <- 0.15
+  csv <- tempfile("gamm_height_", fileext = ".csv")
+  utils::write.csv(d, csv, row.names = FALSE)
+  on.exit(unlink(csv), add = TRUE)
+  srv <- gamm_c_server(d, plots = TRUE)
+  shiny::testServer(srv$server, {
+    do.call(session$setInputs, utils::modifyList(gamm_c_fit_inputs, list(
+      gamm_dur_var = "height", gamm_dur_by_tone = TRUE, gamm_smooth_type = "separate")))
+    suppressWarnings(session$setInputs(gamm_button = 1))
+    map   <- gamm_dur_map_data()
+    tones <- gamm_map_tones(map)
+    expect_identical(tones, setdiff(sort(unique(d$tone)), flat))
+    expect_match(gsub("[[:space:]]+", " ", gamm_c_html(output$gamm_dur_effect_ui)),
+                 paste0("Not drawn, as the 5th and 95th percentiles of the durations are the same: ", flat, "."),
+                 fixed = TRUE)
+    drawn <- map[map$tone %in% tones, ]
+    session$setInputs(dataset_name = sub("[.]csv$", "", csv), gamm_show_code = 1)
+    code <- gamm_c_code(output$gamm_r_code)
+    run  <- gamm_c_run(code)
+    expect_identical(nrow(run$surface), nrow(drawn))
+    expect_setequal(as.character(run$dur_lines$tone), tones)
+    j <- match(paste(drawn$tone, round(drawn$duration, 10), round(drawn$time, 10)),
+               paste(run$surface$tone, round(run$surface$height, 10), round(run$surface$time_norm, 10)))
+    expect_false(anyNA(j))
+    expect_equal(run$surface$fit[j], drawn$f0_predicted, tolerance = 1e-6)
+    # The same colour limits as the app's plot
+    lim <- ggplot2::ggplot_build(gamm_dur_map_plot(map, gamm_dur_effect_data(), gamm_fit_obj()))
+    expect_equal(run$f0_limits, lim$plot$scales$get_scales("fill")$get_limits(), tolerance = 1e-6)
+    ex  <- parse(text = code, encoding = "UTF-8")
+    hit <- which(vapply(ex, function(e) startsWith(paste(deparse(e), collapse = ""),
+                                                   "ggplot(surface"), logical(1)))
+    expect_no_warning(b <- ggplot2::ggplot_build(eval(ex[[hit]], run)))
+    expect_identical(nrow(b$layout$layout), length(tones))
+  })
+})
+
+test_that("GAMM heatmaps: a tone with one duration is named, not drawn, and a flat tone has no lines", {
+  skip_if_not_installed("ggplot2")
+  srv <- gamm_c_server(gamm_c_dur_data(), plots = TRUE)
+  shiny::testServer(srv$server, {
+    grid <- expand.grid(time = seq(0, 1, length.out = 20), duration = seq(0.1, 0.3, length.out = 10))
+    map  <- rbind(data.frame(tone = "A", grid, f0_predicted = 5 * grid$time + 10 * grid$duration),
+                  data.frame(tone = "B", grid, f0_predicted = 3.21),
+                  data.frame(tone = "C", time = grid$time[1:20], duration = 0.2, f0_predicted = 4))
+    attr(map, "time_axis")  <- "unit"
+    attr(map, "n_segments") <- 1L
+    marks <- data.frame(tone = rep(c("A", "B", "C"), each = 3), duration = c(0.12, 0.2, 0.28, 0.12, 0.2, 0.28, 0.2, 0.2, 0.2))
+    expect_identical(gamm_map_tones(map), c("A", "B"))
+    html <- gsub("[[:space:]]+", " ", as.character(gamm_dur_map_ui(map, list(duration = "dur", time = "time"))))
+    expect_match(html, "Not drawn, as the 5th and 95th percentiles of the durations are the same: C.", fixed = TRUE)
+    expect_null(gamm_dur_map_ui(map[map$tone == "C", ], list(duration = "dur")))
+    expect_null(gamm_dur_map_ui(NULL, list(duration = "dur")))
+    p <- gamm_dur_map_plot(map, marks, list(col_names = list(f0 = "f0_st", time = "time", duration = "dur")))
+    expect_no_warning(ggplot2::ggplotGrob(p))
+    b <- ggplot2::ggplot_build(p)
+    expect_identical(nrow(b$layout$layout), 2L)
+    path <- which(vapply(p$layers, function(l) inherits(l$geom, "GeomPath"), logical(1)))
+    expect_identical(unique(as.integer(b$data[[path]]$PANEL)), 1L)
+    # Nothing to label at all: still a plot
+    expect_no_warning(ggplot2::ggplotGrob(gamm_dur_map_plot(
+      structure(map[map$tone == "B", ], time_axis = "unit", n_segments = 1L), marks,
+      list(col_names = list(f0 = "f0_st", time = "time", duration = "dur")))))
+  })
+})
+
 test_that("GAMM: a duration column without Duration x tone has no duration plot", {
   skip_if_not_installed("mgcv")
   srv <- gamm_c_server(gamm_c_dur_data())
@@ -946,6 +1131,9 @@ test_that("GAMM: the guide says what the plots under the curves show", {
     expect_match(html, "<strong[^>]*>Under the curves:</strong>")
     expect_match(html, paste0("<strong>How duration changes each tone:</strong> with ",
                               "<strong>Duration \u00d7 tone</strong> , each tone at the 10th"),
+                 fixed = TRUE)
+    expect_match(html, paste("The heatmaps below them show predicted f0 at every duration from the 5th",
+                             "to the 95th percentile."),
                  fixed = TRUE)
     expect_match(html, paste("<strong>Pairwise tone differences:</strong> one tone's curve",
                              "minus another's, with a pointwise 95% confidence interval."),
@@ -1039,8 +1227,17 @@ test_that("GAMM: Duration x tone on a sequential landmark axis draws both plots,
     pd <- gamm_pairs_data()
     expect_equal(range(dc$time), c(0, 2))
     expect_equal(range(pd$time), c(0, 2))
-    # Both plots keep the axis on 0 to 2 with a dashed line at the boundary
-    for (p in list(gamm_dur_effect_plot(dc, fit), gamm_pairs_plot(pd, fit))) {
+    # All three plots keep the axis on 0 to 2 with a dashed line at the boundary
+    map <- gamm_dur_map_data()
+    expect_match(gsub("[[:space:]]+", " ", gamm_c_html(output$gamm_dur_effect_ui)),
+                 "Vertical dashed lines show where one syl ends and the next begins.", fixed = TRUE)
+    # No number on the heatmaps sits on that line
+    mp  <- gamm_dur_map_plot(map, dc, fit)
+    txt <- which(vapply(mp$layers, function(l) inherits(l$geom, "GeomText"), logical(1)))
+    expect_true(all(abs(ggplot2::ggplot_build(mp)$data[[txt]]$x - 1) > 2 * 0.07))
+    expect_equal(range(map$time), c(0, 2))
+    for (p in list(gamm_dur_effect_plot(dc, fit), gamm_dur_map_plot(map, dc, fit),
+                   gamm_pairs_plot(pd, fit))) {
       b <- ggplot2::ggplot_build(p)
       expect_equal(b$layout$panel_scales_x[[1]]$limits, c(0, 2))
       vl <- which(vapply(p$layers, function(l) inherits(l$geom, "GeomVline"), logical(1)))
@@ -1049,11 +1246,11 @@ test_that("GAMM: Duration x tone on a sequential landmark axis draws both plots,
       expect_match(p$labels$x, "(syl_tseq)", fixed = TRUE)
     }
     # The R code predicts over the same span and gets the same differences.
-    # Its three plots each have the boundary line.
+    # Its four plots each have the boundary line.
     session$setInputs(dataset_name = sub("[.]csv$", "", csv), gamm_show_code = 1)
     code <- gamm_c_code(output$gamm_r_code)
     expect_length(gregexpr("geom_vline(xintercept = seq_len(ceiling(max(dat$time_norm",
-                           code, fixed = TRUE)[[1]], 3)
+                           code, fixed = TRUE)[[1]], 4)
     run <- suppressMessages(gamm_c_run(code))
     curves <- gamm_plot_data()
     j <- match(paste(curves$tone, round(curves$time, 10)),
