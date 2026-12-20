@@ -190,7 +190,11 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
             " one's first f0 share a time and keep their order in the data, so keep each token's",
             " rows in time order: the AR1 correction runs along that order."),
           tags$li(tags$strong("Speaker:"), " Grouping variable for by-speaker random effects."),
-          tags$li(tags$strong("Item:"), " The word or syllable type (e.g. different segmental compositions). Grouping variable for by-item random effects."),
+          tags$li(tags$strong("Item:"), " The word or syllable type that several tokens share, not the token itself. In the sample data, ",
+            tags$code(style = code_style, "ipa"), " gives the syllable in IPA without its tone (i, u, ti, ma, p\u02b0a),",
+            " so every recording of [ma] is the same item. Syllables can differ in f0 for reasons other than tone.",
+            " High vowels such as [i], for example, tend to have a higher f0 than low vowels such as [a].",
+            " Items get a random intercept (see below)."),
           tags$li(tags$strong("Tone category:"), " Fixed effect factor. Used to model f0 contour differences across tone categories."),
           tags$li(tags$strong("Duration* (optional):"), " Syllable or token duration, one value per token (e.g. ",
             tags$code(style = code_style, "token_f0_dur"), " from the Start page). Included as a smooth covariate ",
@@ -227,6 +231,22 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
           tags$li(tags$strong("Speaker + Speaker by Tone:"), " Reference + difference random smooths ",
             tags$code(style = code_style, "s(time, speaker, bs = \"fs\") + s(time, speaker, by = tone.ord, bs = \"fs\")"),
             ". Recommended for difference smooths. Mirrors the fixed-effects structure in the random effects for well-calibrated Type I error (S\u00f3skuthy, 2021).")
+        ),
+        tags$strong("Random intercept (item):"),
+        tags$p(style = "margin-bottom: 4px;",
+          "The app fits ", tags$code(style = code_style, "s(item, bs = \"re\")"),
+          ". Each item can have a higher or lower f0 overall. Its contour shape is taken to be",
+          " the same as that of other items with the same tone. To let items differ in shape too, click ",
+          tags$strong("Show R code"), " and replace this term with one of the two below. The app does not fit them,",
+          " and they take longer to fit."),
+        tags$ul(style = "margin-bottom: 8px; padding-left: 18px;",
+          tags$li(tags$strong("Each item has one tone"), " (", tags$code(style = code_style, "char"),
+            " in the sample data): ",
+            tags$code(style = code_style, "s(time, item, bs = \"fs\", m = 1)")),
+          tags$li(tags$strong("Items occur with several tones"), " (", tags$code(style = code_style, "ipa"),
+            " in the sample data): ",
+            tags$code(style = code_style, "s(time, item, bs = \"fs\", m = 1) + s(time, item, by = tone.ord, bs = \"fs\", m = 1)"),
+            ". With separate smooths, use ", tags$code(style = code_style, "by = tone"), ".")
         ),
         tags$strong("Key settings:"),
         tags$ul(style = "margin-bottom: 0; padding-left: 18px;",
@@ -525,6 +545,9 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         tags$strong("Random intercepts:"),
         checkboxInput("gamm_ri_speaker", "Speaker", value = FALSE),
         checkboxInput("gamm_ri_item", "Item", value = TRUE),
+        tags$p(style = "font-size: 0.8rem; color: #888; margin: -6px 0 8px;",
+          "Items can differ in overall f0, not in contour shape.",
+          "Show R code has terms to try for shape."),
         tags$strong("Random smooths (speaker):"),
         radioButtons("gamm_rs_type", NULL,
                      choices = list(
@@ -1611,15 +1634,17 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
   # `other` are, so each tone's heatmap sits right under its curves: every
   # column beside the panels (axes, gaps, margins) takes the wider width of
   # the two. Both plots then have panels of one width. Plots with a different
-  # number of columns are left as they are.
+  # number of columns are left as they are. The new page comes first, as
+  # thematic settles the font there: a plot laid out before it can have the
+  # font of the last plot drawn.
   gamm_draw_aligned <- function(p, other) {
+    grid::grid.newpage()
     a <- ggplot2::ggplotGrob(p)
     b <- ggplot2::ggplotGrob(other)
     if (length(a$widths) == length(b$widths)) {
       fixed <- grid::unitType(a$widths) != "null" & grid::unitType(b$widths) != "null"
       a$widths[fixed] <- grid::unit.pmax(a$widths[fixed], b$widths[fixed])
     }
-    grid::grid.newpage()
     grid::grid.draw(a)
   }
 
@@ -1638,6 +1663,7 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         sprintf(paste("Each panel shows one tone at the 10th, 50th and 90th percentile of its",
                       "own token durations (%s). The panel title gives them. Shaded: pointwise",
                       "95%% confidence interval. Random effects are left out."), dur_var)),
+      downloadButton("gamm_dur_effect_download", "Download duration plot"),
       gamm_dur_map_ui(gamm_dur_map_data(), gamm_fit_obj()$col_names)
     )
   })
@@ -1673,32 +1699,57 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
                     sub("_(tseq|tbound)$", "", cn$time)),
           if (length(flat))
             sprintf("Not drawn, as the 5th and 95th percentiles of the durations are the same: %s.",
-                    paste(flat, collapse = ", "))), collapse = " "))
+                    paste(flat, collapse = ", "))), collapse = " ")),
+      downloadButton("gamm_dur_map_download", "Download heatmaps")
     )
   }
 
-  output$gamm_dur_map_plot <- renderPlot({
+  # Each figure is drawn by one function, on the page and in its download
+  gamm_draw_dur_map <- function() {
     d     <- gamm_dur_map_data()
     marks <- gamm_dur_effect_data()
     req(d, marks, length(gamm_map_tones(d)) > 0)
     gamm_draw_aligned(gamm_dur_map_plot(d, marks, gamm_fit_obj(), gamm_map_pick()),
                       gamm_dur_effect_plot(marks, gamm_fit_obj()))
-  }, width = 800, height = function() {
+  }
+  gamm_dur_map_height <- function() {
     d <- gamm_dur_map_data()
     if (is.null(d)) 400 else gamm_dur_effect_height(d[d$tone %in% gamm_map_tones(d), ])
-  })
+  }
+  output$gamm_dur_map_plot <- renderPlot(gamm_draw_dur_map(), width = 800,
+                                         height = gamm_dur_map_height)
 
-  output$gamm_dur_effect_plot <- renderPlot({
+  gamm_draw_dur_effect <- function() {
     d   <- gamm_dur_effect_data()
     map <- gamm_dur_map_data()
     req(d)
     p <- gamm_dur_effect_plot(d, gamm_fit_obj())
-    if (is.null(map) || !length(gamm_map_tones(map))) return(p)
+    if (is.null(map) || !length(gamm_map_tones(map))) return(print(p))
     gamm_draw_aligned(p, gamm_dur_map_plot(map, d, gamm_fit_obj()))
-  }, width = 800, height = function() {
+  }
+  gamm_dur_curves_height <- function() {
     d <- gamm_dur_effect_data()
     if (is.null(d)) 400 else gamm_dur_effect_height(d)
-  })
+  }
+  output$gamm_dur_effect_plot <- renderPlot(gamm_draw_dur_effect(), width = 800,
+                                            height = gamm_dur_curves_height)
+
+  # A download of the figure at its size on the page (72 pixels to the inch),
+  # at 300 dpi, in the font of the tab's other downloads. The device is open
+  # before the figure is laid out, so the text is measured on it.
+  gamm_figure_download <- function(suffix, draw, height) {
+    name <- function() paste0(input$gamm_filename, suffix)
+    downloadHandler(filename = name, content = function(file) {
+      png_device <- if (requireNamespace("ragg", quietly = TRUE)) ragg::agg_png else grDevices::png
+      png_device(file, width = 800 / 72, height = height() / 72, units = "in", res = 300)
+      tryCatch(draw(), finally = grDevices::dev.off())
+      showNotification(paste("Plot saved as", name()), type = "message", duration = 4)
+    })
+  }
+  output$gamm_dur_effect_download <-
+    gamm_figure_download("_duration.png", gamm_draw_dur_effect, gamm_dur_curves_height)
+  output$gamm_dur_map_download <-
+    gamm_figure_download("_heatmaps.png", gamm_draw_dur_map, gamm_dur_map_height)
 
   # --- Pairwise tone differences (any fit) ---
   # Later tone minus earlier tone, or each tone against one tone, with a
@@ -1939,42 +1990,28 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       formula_display <- paste0(formula_display, ' + ', paste(random_parts, collapse = ' + '))
     }
 
-    # Build exclude vector string for predict()
-    exclude_parts <- c()
-    if (rs_type == "speaker") {
-      exclude_parts <- c(exclude_parts, paste0('"s(time_norm,', speaker_var, ')"'))
-    } else if (rs_type == "speaker_tone") {
-      exclude_parts <- c(exclude_parts, paste0('"s(time_norm,', speaker_var, '.', tone_var, ')"'))
-    } else if (rs_type %in% c("speaker_by_tone", "ref_diff")) {
-      exclude_parts <- c(exclude_parts, paste0('"s(time_norm,', speaker_var, ')"'))
-    } else if (ri_speaker) {
-      exclude_parts <- c(exclude_parts, paste0('"s(', speaker_var, ')"'))
-    }
-    if (ri_item) exclude_parts <- c(exclude_parts, paste0('"s(', item_var, ')"'))
+    # The random effects to leave out of the curves, as gamm_exclude_terms()
+    # in R/gamm.R does. The code finds them in the model by the speaker or item
+    # in them, so it still does when the user changes the item or speaker terms
+    # in the formula. predict() leaves a term out only by its full name, and a
+    # smooth by tone has one term per tone.
+    re_groups <- c(
+      if (rs_type == "speaker_tone") paste0(speaker_var, '.', tone_var)
+      else if (rs_type != "none" || isTRUE(ri_speaker)) speaker_var,
+      if (isTRUE(ri_item)) item_var)
+    re_code <- if (length(re_groups)) paste0(
+      '# Random effects to leave out of the curves: every smooth with\n',
+      '# ', paste(re_groups, collapse = ' or '), ' in it\n',
+      're_terms <- unlist(lapply(model$smooth, function(s) {\n',
+      '  if (any(s$term %in% c(', paste0('"', re_groups, '"', collapse = ', '), '))) s$label\n',
+      '}))\n') else ""
     # The curves leave out s(duration), drawn at the mean duration. With
     # duration x tone they keep the duration terms, each tone at its own
     # median duration.
-    if (use_dur && !dur_by_tone) exclude_parts <- c(exclude_parts, paste0('"s(', dur_var, ')"'))
-    exclude_str <- if (length(exclude_parts) > 0) {
-      paste0('c(', paste(exclude_parts, collapse = ', '), ')')
-    } else {
-      'NULL'
-    }
-    # A by-speaker smooth by tone has one term per tone in the model, and
-    # predict() leaves a term out only by its full name, so the code finds
-    # those names once the model is fitted (as gamm_exclude_terms() in
-    # R/gamm.R does).
-    re_code <- ""
-    if (rs_type %in% c("speaker_by_tone", "ref_diff")) {
-      re_code <- paste0(
-        '# Random effects to leave out of the curves. A by-speaker smooth by tone\n',
-        '# has one term per tone, and predict() leaves a term out only by its\n',
-        '# full name, so find each one.\n',
-        'smooth_labels <- sapply(model$smooth, function(s) s$label)\n',
-        're_terms <- smooth_labels[sub(":.*", "", smooth_labels) %in%\n',
-        '                            ', exclude_str, ']\n')
-      exclude_str <- 're_terms'
-    }
+    dur_label   <- if (use_dur && !dur_by_tone) paste0('"s(', dur_var, ')"')
+    exclude_str <- if (!length(re_groups)) {
+      if (is.null(dur_label)) 'NULL' else dur_label
+    } else if (is.null(dur_label)) 're_terms' else paste0('c(re_terms, ', dur_label, ')')
 
     # Use the actual uploaded filename if known so the snippet visually
     # matches the dataset; users may need to adjust the path on disk.
@@ -2132,6 +2169,16 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       '# variable". It only indicates that the model has smooths over time in both\n',
       '# the random effects and the fixed effects (Wieling, 2025,\n',
       '# ', gamm_wieling_url, ').\n')
+    # The item term, and the terms for contour shape that the app does not fit
+    if (isTRUE(ri_item)) code_text <- paste0(code_text,
+      '# s(', item_var, ', bs = "re") is a random intercept: items can differ in overall\n',
+      '# f0, not in contour shape. To let them differ in shape too, replace it in\n',
+      '# ', if (use_ar1) 'both bam() calls' else 'the bam() call',
+      ' with the first term below if each item has one tone, or\n',
+      '# with both terms if items occur with several tones. The app does not fit\n',
+      '# these, and they take longer. The rest of the code runs as it is.\n',
+      '#   s(time_norm, ', item_var, ', bs = "fs", m = 1, k = ', k_val, ')\n',
+      '#   s(time_norm, ', item_var, ', by = ', tone_code_var, ', bs = "fs", m = 1, k = ', k_val, ')\n')
 
     if (use_ar1) {
       code_text <- paste0(code_text,

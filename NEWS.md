@@ -17,7 +17,8 @@
   the curves. Choose the colours from *Mint to pink*, *Mint to navy*,
   *Mint*, *Blue* and *Viridis*.
   The new `predict_gamm_surface()` gives the predictions, and *Show R
-  code* draws the same heatmaps, without the numbers on the lines.
+  code* draws the same heatmaps, without the numbers on the lines. The
+  heatmaps and the curves above them each have a download button.
 * GAMM: with *Speaker × Tone* random smooths, a tone that the first
   speaker has no tokens of now gets its curve. It had no predictions
   before, so it was missing from the plots and from the Chao numerals.
@@ -29,6 +30,13 @@
   `mgcv::concurvity()`. Where smooths overlap completely, they can differ
   a little (by up to 0.03 in that fit), as mgcv's own values then depend
   on the order of the rows.
+* GAMM: the guide now explains what an item is, with `ipa` in the sample
+  data as the example, and that items get a random intercept. Items can
+  differ in overall f0, but not in contour shape. The guide and *Show R
+  code* give the mgcv terms that let items differ in shape too, for users
+  to fit in R. The app does not fit them. The exported code now finds the
+  random effects by speaker and item, so its curves still leave them out
+  after such a change.
 
 # shinytone 1.1.0
 

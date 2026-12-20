@@ -650,7 +650,8 @@ test_that("GAMM: without Duration x tone, or without a duration column, nothing 
     expect_null(output$gamm_dur_caption)
     session$setInputs(gamm_show_code = 1)
     code <- gamm_c_code(output$gamm_r_code)
-    expect_match(code, 'exclude = c("s(speaker)", "s(item)", "s(dur)")', fixed = TRUE)
+    expect_match(code, 'if (any(s$term %in% c("speaker", "item"))) s$label', fixed = TRUE)
+    expect_match(code, 'exclude = c(re_terms, "s(dur)")', fixed = TRUE)
     expect_match(code, "newdat$dur <- mean(dat$dur, na.rm = TRUE)", fixed = TRUE)
     expect_no_match(code, "ti(", fixed = TRUE)
 
@@ -813,7 +814,7 @@ test_that("GAMM: pairwise tone differences follow any fit, with a menu, a captio
     expect_match(code, "# --- Pairwise tone differences ---", fixed = TRUE)
     expect_match(code, "itsadug::plot_diff()", fixed = TRUE)
     expect_match(code, paste0('Xp    <- predict(model, newdata = newdat, type = "lpmatrix", ',
-                              'exclude = c("s(speaker)", "s(item)"))'), fixed = TRUE)
+                              'exclude = re_terms)'), fixed = TRUE)
     expect_match(code, "a <- newdat$tone == p[1]", fixed = TRUE)
     expect_match(code, "pairs <- combn(tone_levels, 2, simplify = FALSE)\n", fixed = TRUE)
     expect_no_match(code, "How duration changes each tone", fixed = TRUE)
@@ -894,13 +895,37 @@ test_that("GAMM: Duration x tone adds the duration plot; the R code draws it and
     hdr <- readBin(png_path, "raw", 24)
     expect_gt(sum(as.integer(hdr[21:24]) * 256^(3:0)), 1500)
 
+    # The duration curves and the heatmaps download as they are on the page
+    # (800 pixels wide there, at 72 to the inch), at 300 dpi
+    expect_match(html, 'id="gamm_dur_effect_download"', fixed = TRUE)
+    expect_match(html, 'id="gamm_dur_map_download"', fixed = TRUE)
+    png_size <- function(path) {
+      b <- readBin(path, "raw", 24)
+      expect_identical(b[1:8], as.raw(c(0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a)))
+      c(sum(as.integer(b[17:20]) * 256^(3:0)), sum(as.integer(b[21:24]) * 256^(3:0)))
+    }
+    devices <- grDevices::dev.list()
+    size <- c(800, gamm_dur_curves_height()) / 72 * 300
+    expect_true(all(abs(png_size(output$gamm_dur_effect_download) - size) <= 1))
+    size <- c(800, gamm_dur_map_height()) / 72 * 300
+    pink <- output$gamm_dur_map_download
+    expect_true(all(abs(png_size(pink) - size) <= 1))
+    expect_match(basename(output$gamm_dur_effect_download), "toy_duration.png", fixed = TRUE)
+    expect_match(basename(pink), "toy_heatmaps.png", fixed = TRUE)
+    # No graphics device is left open, and the menu's colours are used
+    expect_identical(grDevices::dev.list(), devices)
+    pink <- readBin(pink, "raw", file.size(pink))
+    session$setInputs(gamm_map_colours = "viridis")
+    other <- output$gamm_dur_map_download
+    expect_false(identical(readBin(other, "raw", file.size(other)), pink))
+    session$setInputs(gamm_map_colours = "pink")
+
     # The R code: the duration curves and the pairwise differences, with the
     # by-speaker smooths by tone left out by name
     session$setInputs(dataset_name = sub("[.]csv$", "", csv), gamm_show_code = 1)
     code <- gamm_c_code(output$gamm_r_code)
     expect_match(code, "# --- How duration changes each tone ---", fixed = TRUE)
-    expect_match(code, 're_terms <- smooth_labels[sub(":.*", "", smooth_labels) %in%', fixed = TRUE)
-    expect_match(code, 'c("s(time_norm,speaker)", "s(item)")]', fixed = TRUE)
+    expect_match(code, 'if (any(s$term %in% c("speaker", "item"))) s$label', fixed = TRUE)
     expect_match(code, "exclude = re_terms", fixed = TRUE)
     expect_match(code, paste0("# Run the lines that make re_terms (above) on this model first.\n",
                               "# predict(model, newdata = newdat, exclude = re_terms"), fixed = TRUE)
@@ -1355,5 +1380,67 @@ test_that("GAMM: the R code explains the repeated-smooths warning for the models
                        label = paste(unlist(g), collapse = "/"))
     }
     expect_error(parse(text = gamm_c_code(output$gamm_r_code)), NA)
+  })
+})
+
+test_that("GAMM: the item is a random intercept; the R code gives terms for contour shape that run", {
+  skip_if_not_installed("mgcv")
+  skip_if_not_installed("ggplot2")
+  # Items that occur with both tones, as ipa does in the sample data
+  d   <- gamm_c_dur_data()
+  csv <- tempfile("gamm_item_", fileext = ".csv")
+  utils::write.csv(d, csv, row.names = FALSE)
+  on.exit(unlink(csv), add = TRUE)
+  expect_true(all(table(d$item, d$tone) > 0))
+  srv <- gamm_c_server(d, plots = TRUE)
+  shiny::testServer(srv$server, {
+    squash <- function(x) gsub("[[:space:]]+", " ", gamm_c_html(x))
+    guide <- squash(output$gamm_guide)
+    expect_match(guide, "that several tokens share, not the token itself.", fixed = TRUE)
+    expect_match(guide, "(i, u, ti, ma, p\u02b0a)", fixed = TRUE)
+    expect_match(guide, "Random intercept (item):", fixed = TRUE)
+    expect_match(guide, "The app does not fit them,", fixed = TRUE)
+    expect_match(squash(output$ui_gamm),
+                 "Items can differ in overall f0, not in contour shape. Show R code has terms to try for shape.",
+                 fixed = TRUE)
+
+    for (st in c("difference", "separate")) {
+      by <- if (st == "difference") "tone.ord" else "tone"
+      do.call(session$setInputs, utils::modifyList(gamm_c_fit_inputs, list(
+        gamm_smooth_type = st, gamm_rs_type = "speaker", gamm_ri_speaker = FALSE,
+        gamm_ar1 = TRUE, dataset_name = sub("[.]csv$", "", csv))))
+      if (!isTRUE(gamm_code_visible())) session$setInputs(gamm_show_code = 1)
+      code <- gamm_c_code(output$gamm_r_code)
+      one  <- 's(time_norm, item, bs = "fs", m = 1, k = 5)'
+      two  <- paste0("s(time_norm, item, by = ", by, ', bs = "fs", m = 1, k = 5)')
+      expect_match(code, "replace it in\n# both bam() calls with the first term", fixed = TRUE)
+      expect_match(code, paste0("#   ", one, "\n#   ", two, "\n"), fixed = TRUE)
+
+      # As the code says: put both terms in the formulas, change nothing else.
+      # The item smooths are then left out of the curves, with one per tone.
+      old <- ' + s(item, bs = "re")'
+      expect_length(gregexpr(old, code, fixed = TRUE)[[1]], 2)
+      run <- gamm_c_run(gsub(old, paste(" +", one, "+", two), code, fixed = TRUE))
+      labels <- vapply(run$model$smooth, function(s) s$label, "")
+      random <- vapply(run$model$smooth, function(s) inherits(s, "fs.interaction"), NA)
+      expect_true(all(c("s(time_norm,item)", paste0("s(time_norm,item):", by, "T2")) %in% labels[random]), info = st)
+      expect_setequal(run$re_terms, labels[random])
+      nd <- run$newdat
+      nd$item <- levels(run$dat$item)[2]
+      expect_equal(as.numeric(stats::predict(run$model, nd, exclude = run$re_terms)),
+                   as.numeric(run$newdat$fit), info = st)
+    }
+
+    # Without AR1 there is one bam() call; without the item term, no note
+    session$setInputs(gamm_ar1 = FALSE)
+    expect_match(gamm_c_code(output$gamm_r_code), "replace it in\n# the bam() call with", fixed = TRUE)
+    session$setInputs(gamm_ri_item = FALSE)
+    code <- gamm_c_code(output$gamm_r_code)
+    expect_no_match(code, "random intercept", fixed = TRUE)
+    expect_match(code, 'if (any(s$term %in% c("speaker"))) s$label', fixed = TRUE)
+    session$setInputs(gamm_rs_type = "none")
+    code <- gamm_c_code(output$gamm_r_code)
+    expect_no_match(code, "re_terms", fixed = TRUE)
+    expect_match(code, "exclude = NULL", fixed = TRUE)
   })
 })

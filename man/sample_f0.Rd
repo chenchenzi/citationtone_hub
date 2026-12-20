@@ -18,7 +18,7 @@ Rows belonging to the same contour share a token.}
 \item{position}{Position of the syllable in its source utterance.}
 \item{start_time}{Start time of the token within the source recording.}
 \item{tone}{Tone category (integer codes 1-6 in this dataset).}
-\item{ipa}{IPA transcription of the syllable's vowel.}
+\item{ipa}{IPA transcription of the syllable, without its tone.}
 \item{vowel}{Coarse vowel category.}
 }
 }
