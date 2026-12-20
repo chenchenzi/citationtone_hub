@@ -59,7 +59,7 @@ A data frame with 38,808 rows and 12 columns:
 
 - ipa:
 
-  IPA transcription of the syllable's vowel.
+  IPA transcription of the syllable, without its tone.
 
 - vowel:
 
