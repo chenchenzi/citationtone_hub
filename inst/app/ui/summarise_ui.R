@@ -166,6 +166,15 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
                      "see Xu &amp; Zhang (2024)."))
         ),
         tags$p(style = note_style,
+          HTML(paste("<strong>Start and end:</strong> the onset and offset digits are read at the first and last f0",
+                     "(0% and 100% of the contour, or the two ends of a 0\u20131 time variable such as time_prop). These ends can carry effects of the neighbouring consonants and of",
+                     "the voice starting and stopping (\u5f2f\u5934\u964d\u5c3e). Some studies leave them out and others keep them, and there is",
+                     "no agreed amount. With <em>Start at</em> 5 and <em>End at</em> 95, for example, the first and last 5% are left out,",
+                     "and the f0 range, turning points and timing are taken from the rest. Leaving out more than 10%",
+                     "can remove part of the tone itself, such as the start of a fall, and 25% at each end is the most",
+                     "the app allows. Choose the two values before looking at the numerals, and report them."))
+        ),
+        tags$p(style = note_style,
           HTML(paste("<strong>Turning points:</strong> a dip or peak (between 10% and 90% of the tone) that goes more than the",
                      "<em>turning-point threshold</em> (default 0.5) beyond both endpoints adds a middle digit, e.g. 214 rather than 24,",
                      "if that digit differs from both endpoint digits. A middle digit that repeats an endpoint digit merges into it",
@@ -182,7 +191,9 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         tags$strong("Data source:"),
         tags$ul(style = "margin-bottom: 0; padding-left: 18px;",
           tags$li(nows(tags$strong("GCA / GAMM predictions"), rec, tags$strong(":"),
-                  " the fitted model\u2019s population-level contours, smooth and representative. Available after fitting a model.")),
+                  " the best choice. The model\u2019s population-level contours allow for differences between speakers and ",
+                  "items and for unequal numbers of tokens, which plain averages do not. Check first that its curves follow the ",
+                  "observed f0: a quadratic GCA, for example, can miss a dip that a cubic one shows. Available after fitting a model.")),
           tags$li(nows(tags$strong("Normalised or Curated + normalised f0"), rec, tags$strong(":"),
                   " mean contours on the scale chosen in the Normalise tab, each token resampled to 21 points. ",
                   "Semitones or LZ suit Chao numerals; z-scores are linear in Hz.")),
@@ -258,6 +269,8 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       )
     }
     sum_note_style <- "font-size: 0.75rem; color: #6b5a1e; background: #fff8e1; border-radius: 4px; padding: 5px 8px; margin: -6px 0 10px 0;"
+    better_model <- paste("Better still, fit a <strong>GCA</strong> or <strong>GAMM</strong> to it",
+                          "and choose its predictions (see the guide).")
     # The panel re-renders when a data source appears: keep the numbers set.
     keep_num <- function(id, default) {
       v <- isolate(input[[id]]); if (is.numeric(v) && length(v) == 1 && !is.na(v)) v else default }
@@ -271,13 +284,13 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
           tags$div(style = sum_note_style, icon("lightbulb"),
                    HTML(paste(" Converted to LZ by speaker here. Recommended: normalise first",
                               "(<strong>Normalise</strong> tab), then choose <strong>Normalised f0</strong>,",
-                              "so Chao numerals and your models share one scale.")))),
+                              "so Chao numerals and your models share one scale.", better_model)))),
         conditionalPanel("input.sum_source == 'curated'",
           tags$div(style = sum_note_style, icon("lightbulb"),
                    HTML(paste(" Converted to LZ by speaker here. Recommended: normalise the curated data",
                               "(<strong>Normalise</strong> tab, data source <strong>Curated data</strong>),",
                               "then choose <strong>Curated + normalised f0</strong>, so Chao numerals and",
-                              "your models share one scale."))),
+                              "your models share one scale.", better_model))),
           uiOutput("sum_cur_f0_note")),
 
         # --- Variable selectors for raw Hz ---
@@ -305,6 +318,20 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         norm_panel("normalised", "sum_norm", normalised_data()),
         if (has_cn) norm_panel("curated_norm", "sum_cn", curated_norm_data()),
         tags$hr(),
+
+        # --- The part of each contour to read ---
+        tags$label(class = "control-label", "Part of each contour to read:"),
+        tags$div(style = "display: flex; gap: 10px;",
+          tags$div(style = "flex: 1; min-width: 0;",
+            numericInput("sum_start_at", "Start at (%):",
+                         value = keep_num("sum_start_at", 0), min = 0, max = 25, step = 5)),
+          tags$div(style = "flex: 1; min-width: 0;",
+            numericInput("sum_end_at", "End at (%):",
+                         value = keep_num("sum_end_at", 100), min = 75, max = 100, step = 5))),
+        tags$div(style = "font-size: 0.75rem; color: #888; margin: -8px 0 10px 0;",
+                 "0 is the first f0 and 100 the last, or the two ends of a 0\u20131 time variable such as time_prop.",
+                 "To leave out effects at the two ends, try 5 and 95."),
+        uiOutput("sum_read_note"),
 
         # --- Fuzzy boundary threshold ---
         numericInput("sum_boundary_tol", "Fuzzy boundary threshold (\u00b1):",
@@ -369,6 +396,37 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     screened_f0_note(d, curated_cols(d)$f0, start_cols)
   })
 
+  # The part of each contour to read, as proportions: Start at and End at,
+  # within the limits of contour_to_chao(). NULL when a box is empty or holds
+  # a value outside them (a typed value can go past a numericInput's limits).
+  read_part <- function() {
+    v <- list(input$sum_start_at, input$sum_end_at)
+    if (is.null(v[[1]])) v[[1]] <- 0      # not drawn yet
+    if (is.null(v[[2]])) v[[2]] <- 100
+    in_range <- function(x, lo, hi)
+      is.numeric(x) && length(x) == 1 && !is.na(x) && x >= lo && x <= hi
+    if (in_range(v[[1]], 0, 25) && in_range(v[[2]], 75, 100)) c(v[[1]], v[[2]]) / 100
+  }
+  read_limits <- "Start at takes a number from 0 to 25, and End at a number from 75 to 100."
+  pct <- function(x) paste0(round(100 * x, 2), "%")
+
+  # Under the two boxes: the limits when a value is outside them, and a
+  # warning when more than 10% is left out at either end.
+  output$sum_read_note <- renderUI({
+    part <- read_part()
+    note <- function(css, ...) tags$div(
+      style = paste0("font-size: 0.75rem; border-radius: 4px; padding: 5px 8px; margin: 0 0 10px 0; ", css), ...)
+    if (is.null(part))
+      return(note("color: #a94442; background: #fdf1f0;", icon("triangle-exclamation"), " ", read_limits,
+                  " The middle half of each contour is always read."))
+    cut <- c(part[1], 1 - part[2]) > 0.1 + 1e-9
+    if (any(cut))
+      note("color: #6b5a1e; background: #fff8e1;", icon("triangle-exclamation"),
+           paste0(" This leaves out more than 10% at ", if (all(cut)) "both ends" else if (cut[1]) "the start" else "the end",
+                  ". It can remove part of the tone itself, such as the start of a fall. After you convert, check"),
+           tags$strong("Compared with the whole contour"), " below the results table. It shows which tones get another numeral.")
+  })
+
   # compute_mean_contour() is now in R/chao.R (package-level).
 
   # The amber notice (edge_f0_line()): tokens whose f0 does not reach 0 or 1
@@ -425,6 +483,13 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     if (is.null(src) || src == "none") {
       showNotification("No data available. Upload a CSV file first.",
                        type = "warning", duration = 5)
+      return()
+    }
+
+    part <- read_part()
+    if (is.null(part)) {
+      showNotification(paste(read_limits, "Nothing was converted."), type = "warning", duration = 8)
+      clear_result()
       return()
     }
 
@@ -554,9 +619,18 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     chao <- shown(contour_to_chao(
       contour_data,
       tone_col  = "tone", time_col = "time", f0_col = "f0_predicted",
-      threshold = turn_th, shape_from = shape_from
+      threshold = turn_th, shape_from = shape_from,
+      start_at = part[1], end_at = part[2]
     ), "Chao conversion failed")
     if (is.null(chao)) return()
+    # The numerals of the whole contours, to list those that the choice of
+    # Start at and End at changes. Its warnings would repeat those above.
+    whole <- if (part[1] > 0 || part[2] < 1) suppressWarnings(
+      contour_to_chao(contour_data, tone_col = "tone", time_col = "time",
+                      f0_col = "f0_predicted", threshold = turn_th))
+    # Tones with a numeral from the whole contour, but too little f0 in the part read
+    lost <- if (!is.null(whole)) as.data.frame(whole)[!whole$tone %in% chao$tone,
+                                                      c("tone", "refline", "interval"), drop = FALSE]
     f0_min <- attr(chao, "f0_min")
     f0_max <- attr(chao, "f0_max")
 
@@ -614,7 +688,8 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         a <- suppressWarnings(
           contour_to_chao(contour_data, tone_col = "tone", time_col = "time",
                           f0_col = "f0_predicted",
-                          threshold = max(0, if (n_samples == 3) size + 1e-6 else size - 1e-6)))
+                          threshold = max(0, if (n_samples == 3) size + 1e-6 else size - 1e-6),
+                          start_at = part[1], end_at = part[2]))
         a <- a[a$tone == r$tone, , drop = FALSE]
         if (nrow(a) == 1) alt <- paste0(a$refline, " / ", a$interval)
         # Flag only when the other side of the threshold changes the numerals
@@ -662,6 +737,10 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         fit_last          = cov_of(r$tone, "t_last"),
         stringsAsFactors  = FALSE
       )
+      # The numerals of the whole contour; NA when that is what was read
+      w <- if (!is.null(whole)) match(r$tone, whole$tone) else NA_integer_
+      row$whole_refline  <- if (is.na(w)) NA_character_ else whole$refline[w]
+      row$whole_interval <- if (is.na(w)) NA_character_ else whole$interval[w]
 
       # Wide per-sample columns (always 3 slots; NA for unused ones). The
       # digits are per sampled point, including a turning point left out of
@@ -694,6 +773,9 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       boundary_tol = boundary_tol,
       turn_threshold = turn_th,
       shape_from   = shape_from,
+      start_at     = part[1],
+      end_at       = part[2],
+      lost         = lost,
       f0_min       = f0_min,
       f0_max       = f0_max
     ))
@@ -807,35 +889,98 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     # below the table. On the real time column, token_t01 and <tier>_t01 the
     # contour runs from the first f0 (0) to the last (1), so this happens only
     # on a time column used as it is.
+    # With Start at and End at, only the part that is read counts.
+    trimmed <- params$start_at > 0 || params$end_at < 1
+    part_txt <- paste(pct(params$start_at), "to", pct(params$end_at))
     miss_at <- function(first, last)
-      (!is.na(first) & first > 1e-8) | (!is.na(last) & last < 1 - 1e-8)
+      (!is.na(first) & first > params$start_at + 1e-8) | (!is.na(last) & last < params$end_at - 1e-8)
     miss_contour <- if (all(c("t_first", "t_last") %in% names(result)))
       miss_at(result$t_first, result$t_last) else rep(FALSE, nrow(result))
     miss_fit <- if (all(c("fit_first", "fit_last") %in% names(result)))
       miss_at(result$fit_first, result$fit_last) else rep(FALSE, nrow(result))
     edge_i <- which(miss_contour | miss_fit)
+    at_txt <- function(x) if (trimmed) pct(x) else sprintf("%.2f", x)
     edge_note <- if (length(edge_i) > 0) {
       pred <- params$source %in% c("gca", "gamm")
       tags$div(style = "margin-top: 10px; font-size: 0.8rem; color: #6b5a1e;",
-        tags$strong("Contours that do not reach 0 or 1 (\u2020):"),
+        tags$strong(if (trimmed) paste0("Contours that do not cover the part read, ", part_txt, " (\u2020):")
+                    else "Contours that do not reach 0 or 1 (\u2020):"),
         tags$ul(style = "margin: 4px 0 0 0; padding-left: 18px;",
           lapply(edge_i, function(i) tags$li(
             if (miss_fit[i])
-              sprintf("Tone %s: the rows the model fits run from %.2f to %.2f on the time axis.",
-                      result$tone[i], result$fit_first[i], result$fit_last[i])
+              sprintf("Tone %s: the rows the model fits run from %s to %s on the time axis.",
+                      result$tone[i], at_txt(result$fit_first[i]), at_txt(result$fit_last[i]))
             else
-              sprintf("Tone %s runs from %.2f to %.2f.", result$tone[i],
-                      result$t_first[i], result$t_last[i])))),
+              sprintf("Tone %s runs from %s to %s.", result$tone[i],
+                      at_txt(result$t_first[i]), at_txt(result$t_last[i]))))),
         tags$p(style = "margin: 4px 0 0 0;", paste(
           if (pred)
             paste("The model's curve beyond them is extrapolated, and the onset and offset digits",
                   "and Timing are read from that curve.")
           else
             paste("Their onset and offset digits are read at the nearest measured point, and Timing",
-                  "at 0.5 of the axis."),
+                  if (trimmed) "at the middle of the part read." else "at 0.5 of the axis."),
           "This happens on a time variable used as it is, such as time_prop or a 0\u20131",
           "column made by an older version. The real time variable, or token_t01 from Normalise, runs",
           "each token from its first f0 (0) to its last (1).")))
+    }
+
+    # What Start at and End at change: a small table of the tones with another
+    # numeral than the whole contour gives, by either method.
+    whole_note <- if (trimmed) {
+      # Where each contour, or the rows a model was fitted to, starts and stops
+      starts <- pmax(result$t_first, result$fit_first, na.rm = TRUE)
+      stops  <- pmin(result$t_last, result$fit_last, na.rm = TRUE)
+      chg <- which(result$whole_refline != result$refline | result$whole_interval != result$interval)
+      lost <- params$lost
+      n_chg <- length(chg) + nrow(lost)
+      n     <- nrow(result) + nrow(lost)
+      num <- function(was, now) if (was == now)
+          tagList(now, tags$span(style = "color: #999; font-weight: normal; font-family: inherit;", " (same)"))
+        else paste(was, "\u2192", now)
+      th <- function(...) tags$th(style = "padding: 4px 14px 4px 0; text-align: left; font-weight: 600; border-bottom: 1px solid #ddd;", ...)
+      td <- function(...) tags$td(style = "padding: 3px 14px 3px 0; text-align: left;", ...)
+      tags$div(style = "margin-top: 14px; font-size: 0.82rem; color: #555;",
+        tags$strong("Compared with the whole contour"),
+        tags$p(style = "margin: 2px 0 4px 0;",
+          if (n_chg == 0)
+            paste0("Reading only ", part_txt, " gives every tone the same numerals as the whole contour (0% to 100%).")
+          else
+            paste0("Reading only ", part_txt, " changes the numerals of ",
+                   if (n_chg == n && n > 1) paste("all", n) else paste(n_chg, "of the", n),
+                   if (n == 1) " tone." else " tones.")),
+        if (n_chg > 0) tags$table(style = "border-collapse: collapse;",
+          tags$thead(tags$tr(th("Tone"), th("Reference-line: whole \u2192 ", part_txt),
+                             th("Interval: whole \u2192 ", part_txt))),
+          tags$tbody(lapply(chg, function(i) tags$tr(
+            td(tags$strong(result$tone[i])), td(num(result$whole_refline[i], result$refline[i])),
+            td(num(result$whole_interval[i], result$interval[i])))),
+            lapply(seq_len(nrow(lost)), function(i) tags$tr(
+              td(tags$strong(lost$tone[i])), td(lost$refline[i], "\u2192 none"),
+              td(lost$interval[i], "\u2192 none (too little f0 in this part)"))))),
+        # On a 0-1 time column used as it is, a contour can start after 0 or stop
+        # before 1: the share left out of it is then smaller than the one chosen.
+        if (length(late <- setdiff(which((starts > 1e-8 & params$start_at > 0) |
+                                         (stops < 1 - 1e-8 & params$end_at < 1)), edge_i)) > 0)
+          tags$p(style = "margin: 6px 0 0 0; color: #6b5a1e;",
+            icon("triangle-exclamation"), paste0(
+              " Less than you chose was left out of these contours, because their f0 starts after 0% or stops before 100%: ",
+              paste0("Tone ", result$tone[late], " (", pct(starts[late]), " to ", pct(stops[late]), ")", collapse = ", "),
+              ". This happens on a 0\u20131 time variable used as it is, such as time_prop. The real time variable, or token_t01",
+              " from Normalise, runs from each token's first f0 to its last.")))
+    }
+
+    # Tones that share a numeral by the same method are outlined in mint: that
+    # method does not tell them apart. An outline, so that it also shows on a
+    # cell in the colour for two methods that disagree.
+    shared_css <- "border: 1.5px solid #5fb39a; background: #dcefe7; border-radius: 6px; padding: 0 5px;"
+    numeral <- function(col, i) {
+      twins <- setdiff(which(result[[col]] == result[[col]][i]), i)
+      if (length(twins) == 0) return(result[[col]][i])
+      tags$span(class = "chao-shared", style = shared_css,
+                title = paste0("Tone ", paste(result$tone[twins], collapse = ", "),
+                               if (length(twins) == 1) " has" else " have", " the same numeral by this method."),
+                result[[col]][i])
     }
 
     body_rows <- lapply(seq_len(nrow(result)), function(i) {
@@ -848,13 +993,14 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       cells <- list(
         tags$td(style = paste0(td_style, " font-weight: bold; border-right: 1px solid #ddd;"), result$tone[i],
                 if (miss) tags$span(style = "color:#b07d00; margin-left:2px;",
-                                    title = "Its contour does not reach 0 or 1 on the time axis; see the note below the table.",
+                                    title = if (trimmed) "Its contour does not cover the part read; see the note below the table."
+                                            else "Its contour does not reach 0 or 1 on the time axis; see the note below the table.",
                                     "\u2020")),
         tags$td(style = paste0(td_style_mono, " background-color: #f8fbff;"), HTML(result$ref_scaled_values[i])),
-        tags$td(style = paste0(td_style_bold, " background-color: #f8fbff; ", hl_ref), result$refline[i]),
+        tags$td(style = paste0(td_style_bold, " background-color: #f8fbff; ", hl_ref), numeral("refline", i)),
         tags$td(class = "tone-letters", style = paste0(td_style_letters, " background-color: #f8fbff; border-right: 1px solid #ddd; ", hl_ref), result$ref_letters[i]),
         tags$td(style = paste0(td_style_mono, " background-color: #fffcf8;"), HTML(result$int_scaled_values[i])),
-        tags$td(style = paste0(td_style_bold, " background-color: #fffcf8; ", hl_int), result$interval[i]),
+        tags$td(style = paste0(td_style_bold, " background-color: #fffcf8; ", hl_int), numeral("interval", i)),
         tags$td(class = "tone-letters", style = paste0(td_style_letters, " background-color: #fffcf8; border-right: 1px solid #ddd; ", hl_int), result$int_letters[i])
       )
 
@@ -882,7 +1028,8 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         tags$ul(style = "margin-bottom: 8px; padding-left: 18px;",
           tags$li(paste0("Source: ", src_label)),
           if (!is.null(lz_note)) tags$li(lz_note),
-          tags$li(HTML(paste0("f0 range (lowest and highest points of the contours): ", round(params$f0_min, 2), " \u2013 ", round(params$f0_max, 2),
+          tags$li(paste0("Part of each contour read: ", part_txt, if (!trimmed) " (all of it)")),
+          tags$li(HTML(paste0("f0 range (lowest and highest points of ", if (trimmed) "this part" else "the contours", "): ", round(params$f0_min, 2), " \u2013 ", round(params$f0_max, 2),
                               f0_unit,
                               " &nbsp;(\u0394 = ", round(params$f0_max - params$f0_min, 2), ")"))),
           tags$li(paste0("Turning-point threshold: ", params$turn_threshold,
@@ -895,11 +1042,24 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
                       "1\u20134 on the interval scale), a dip or peak within \u00b1", params$boundary_tol,
                       " of the turning-point threshold that would change the numeral, or a timing whose value at 50% is within \u00b1",
                       params$boundary_tol, " of a cut-off."))),
+        # A key for the cell colours, only for those in the table
+        if (any(result$refline != result$interval)) {
+          swatch <- function(col) tags$span(style = paste0(
+            "display: inline-block; width: 1.5em; height: 0.95em; vertical-align: -0.1em; border: 1px solid #ddd; background: ", col, ";"))
+          tags$p(style = "font-size: 0.8rem; color: #888; margin: 0 0 4px 0;",
+                 swatch("#e8f0fe"), swatch("#fff3cd"), " the two methods give this tone different numerals.")
+        },
+        if (length(twin <- c(result$refline[duplicated(result$refline)],
+                             result$interval[duplicated(result$interval)])) > 0)
+          tags$p(style = "font-size: 0.8rem; color: #888; margin: 0 0 6px 0;",
+                 tags$span(style = paste(shared_css, "font-family: monospace; font-weight: bold; color: #555;"), twin[1]),
+                 " outlined: two or more tones have the same numeral by this method, so it does not tell them apart."),
         tags$table(
           style = "margin-top: 4px; border-collapse: collapse; font-size: 0.84rem; width: 100%;",
           tags$thead(header_row1, header_row2),
           tags$tbody(body_rows)
         ),
+        whole_note,
         turn_note,
         drop_note,
         edge_note
@@ -950,7 +1110,8 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     list(pdat = pdat,
          ref_point_df = do.call(rbind, ref_point_rows),
          int_point_df = do.call(rbind, int_point_rows),
-         tol = if (is.null(params$boundary_tol)) 0.1 else params$boundary_tol)
+         tol = if (is.null(params$boundary_tol)) 0.1 else params$boundary_tol,
+         read = c(params$start_at, params$end_at))
   })
 
   # Build after grid.newpage() so thematic has resolved the app font first.
@@ -961,7 +1122,7 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     if (!nzchar(fam)) fam <- base_family
     grid::grid.newpage()
     grid::grid.draw(plot_chao_panels(d$pdat, d$ref_point_df, d$int_point_df, d$tol,
-                                     base_family = fam))
+                                     base_family = fam, read = d$read))
   }
 
   output$summarise_plot <- renderPlot({
@@ -996,6 +1157,8 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       export$`Share done at 50%` <- round(result$progress, 3)
       export$Timing <- result$timing
       export$`Turning-point threshold` <- sum_params()$turn_threshold
+      export$`Read from (%)` <- round(100 * sum_params()$start_at, 2)
+      export$`Read to (%)` <- round(100 * sum_params()$end_at, 2)
       write.csv(export, file, row.names = FALSE)
       showNotification(paste("Data saved as", paste0(input$sum_filename, ".csv")),
                        type = "message", duration = 4)
@@ -1097,12 +1260,37 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         if (fit_fun == "gamm") 200 else 100, ')\n\n')
     }
 
+    # Start at and End at: cut the contours and put the part left on 0-1, so
+    # that the steps below read it as they would a whole contour.
+    code_read_part <- if (params$start_at > 0 || params$end_at < 1) paste0(
+      '# Keep the part of each contour from ', pct(params$start_at), ' to ', pct(params$end_at),
+      ', with the f0 at its two ends\n',
+      '# interpolated. Time then runs from 0 to 1 over this part, so the times below\n',
+      '# (0, 0.5, 1) are its start, middle and end.\n',
+      'start_at <- ', params$start_at, '; end_at <- ', params$end_at, '\n',
+      'pred <- do.call(rbind, lapply(unique(pred$tone), function(tone_val) {\n',
+      '  td <- pred[pred$tone == tone_val & !is.na(pred$f0_predicted) & !is.na(pred$time), ]\n',
+      '  if (nrow(td) < 2) return(NULL)\n',
+      '  for (cut in c(start_at, end_at))   # a time that is the cut but for rounding\n',
+      '    td$time[abs(td$time - cut) < 1e-8] <- cut\n',
+      '  ends  <- c(start_at, end_at)\n',
+      '  ends  <- ends[ends >= min(td$time) & ends <= max(td$time)]\n',
+      '  inner <- td$time > start_at & td$time < end_at\n',
+      '  if (length(ends) + sum(inner) < 2) return(NULL)   # not in this part\n',
+      '  data.frame(\n',
+      '    tone = tone_val,\n',
+      '    time = (c(ends, td$time[inner]) - start_at) / (end_at - start_at),\n',
+      '    f0_predicted = c(approx(td$time, td$f0_predicted, xout = ends)$y,\n',
+      '                     td$f0_predicted[inner]))\n',
+      '}))\n\n')
+
     shape_col <- if (identical(params$shape_from, "refline")) "refline" else "interval"
     code_text <- paste0(
       if (!is.null(lz) || !is.null(mc)) 'library(shinytone)\n' else "",
       'library(ggplot2)\n\n',
       code_read,
       code_lz,
+      code_read_part,
       '# Step 1: Define pitch range\n',
       'f0_min <- min(pred$f0_predicted, na.rm = TRUE)\n',
       'f0_max <- max(pred$f0_predicted, na.rm = TRUE)\n\n',

@@ -560,6 +560,200 @@ test_that("Summarise refuses a GAMM fit across syllables in sequence, with a war
   })
 })
 
+# sum_fixture() with jumps in the first and last f0 of the falling tone.
+sum_ends_fixture <- function() {
+  d <- sum_fixture()
+  d$f0 <- d$f0_corrected
+  t3 <- d$tone == "T3"
+  d$f0[t3 & d$time < 0.001] <- d$f0[t3 & d$time < 0.001] + 60
+  d$f0[t3 & d$time > 0.199] <- d$f0[t3 & d$time > 0.199] - 60
+  d$f0_corrected <- d$f0_praat <- NULL
+  d
+}
+
+test_that("Summarise reads the part of the contours from Start at to End at", {
+  env <- sum_app_env()
+  d <- sum_ends_fixture()
+  lz <- normalise_f0(d, f0 = "f0", speaker = "speaker", tone = "tone", method = "lz")
+  mc <- compute_mean_contour(lz, token = "rec", f0 = "f0_lz", time = "time", tone = "tone")
+  f <- withr::local_tempfile(fileext = ".csv")
+  utils::write.csv(d, f, row.names = FALSE)
+  shiny::testServer(sum_bind(env, dataset = shiny::reactiveVal(d)), {
+    session$setInputs(sum_source = "raw_hz", dataset_name = sub("\\.csv$", "", f), sum_filename = "x",
+                      sum_raw_token_var = "rec", sum_raw_f0_var = "f0", sum_raw_time_var = "time",
+                      sum_raw_tone_var = "tone", sum_raw_speaker_var = "speaker",
+                      sum_start_at = 0, sum_end_at = 100, sum_button = 1, sum_show_code = 1)
+    tab <- function() utils::read.csv(output$sum_download_csv, check.names = FALSE,
+                                      colClasses = "character")
+    # The whole contour: as contour_to_chao() by default, and no cut in the code
+    whole <- contour_to_chao(mc)
+    expect_identical(tab()$`Ref Numeral`, whole$refline)
+    expect_identical(unique(tab()$`Read from (%)`), "0")
+    expect_match(sum_html(output$summarise_summary), "0% to 100% (all of it)", fixed = TRUE)
+    expect_no_match(sum_code(output$summarise_r_code), "start_at", fixed = TRUE)
+
+    # From 10% to 95%: as contour_to_chao() with the same two values
+    session$setInputs(sum_start_at = 10, sum_end_at = 95, sum_button = 2)
+    part <- contour_to_chao(mc, start_at = 0.1, end_at = 0.95)
+    expect_false(identical(part$interval, whole$interval))
+    expect_identical(tab()$`Ref Numeral`, part$refline)
+    expect_identical(tab()$`Int Numeral`, part$interval)
+    expect_identical(unique(tab()$`Read from (%)`), "10")
+    expect_identical(unique(tab()$`Read to (%)`), "95")
+    expect_equal(sum_params()$f0_max, attr(part, "f0_max"))
+    html <- sum_html(output$summarise_summary)
+    expect_match(html, "Part of each contour read: 10% to 95%", fixed = TRUE)
+    # The tones whose numerals the choice changes, and only those
+    cmp <- gsub("<[^>]+>", "|", sub(".*Compared with the whole contour", "", html))
+    cmp <- gsub("[[:space:]]*[|][|[:space:]]*", "|", cmp)
+    chg <- part$refline != whole$refline | part$interval != whole$interval
+    expect_match(cmp, if (all(chg)) "numerals of all 3 tones." else sprintf("numerals of %d of the 3 tones.", sum(chg)),
+                 fixed = TRUE)
+    one <- function(was, now) if (was == now) paste0(now, "|(same)") else paste(was, "\u2192", now)
+    for (i in seq_along(chg)) {
+      line <- paste0("|", part$tone[i], "|", one(whole$refline[i], part$refline[i]), "|",
+                     one(whole$interval[i], part$interval[i]), "|")
+      expect_identical(grepl(line, cmp, fixed = TRUE), chg[i])
+    }
+    # The code cuts the contours in the same way
+    lines <- strsplit(sum_code(output$summarise_r_code), "\n", fixed = TRUE)[[1]]
+    lines <- lines[!grepl("^(library\\(|stopifnot\\()", lines)]
+    run <- new.env(parent = globalenv())
+    utils::capture.output(eval(parse(text = lines), envir = run))
+    expect_identical(run$chao_summary$refline, part$refline)
+    expect_identical(run$chao_summary$interval, part$interval)
+    expect_equal(run$chao_summary$progress, round(part$progress, 2))
+    # The figure has the points where they were read
+    pd <- sum_plot_data()
+    expect_equal(pd$read, c(0.1, 0.95))
+    expect_equal(range(pd$ref_point_df$time), c(0.1, 0.95))
+    grDevices::pdf(NULL); on.exit(grDevices::dev.off())
+    expect_no_error(draw_sum_plot())
+  })
+})
+
+test_that("Summarise caps Start at and End at, and warns above 10%", {
+  env <- sum_app_env()
+  shiny::testServer(sum_bind(env, dataset = shiny::reactiveVal(sum_ends_fixture())), {
+    sum_raw_inputs(session, f0 = "f0")
+    note <- function(s, e) {
+      session$setInputs(sum_start_at = s, sum_end_at = e)
+      x <- output$sum_read_note
+      if (is.null(x)) "" else sum_html(x)
+    }
+    # The boxes stop at the caps
+    ui <- sum_html(output$ui_summarise)
+    expect_match(ui, 'id="sum_start_at"[^>]*value="0"[^>]*min="0" max="25"')
+    expect_match(ui, 'id="sum_end_at"[^>]*value="100"[^>]*min="75" max="100"')
+    # Up to 10% at each end: no warning
+    expect_identical(note(0, 100), "")
+    expect_identical(note(5, 95), "")
+    expect_identical(note(10, 90), "")
+    expect_match(note(11, 90), "more than 10% at the start", fixed = TRUE)
+    expect_match(note(10, 85), "more than 10% at the end", fixed = TRUE)
+    expect_match(note(25, 75), "more than 10% at both ends", fixed = TRUE)
+    expect_match(note(25, 75), "Compared with the whole contour", fixed = TRUE)
+    session$setInputs(sum_button = 1)
+    expect_false(is.null(sum_result()))
+    # Past the caps, or an empty box: a message, and no numerals
+    for (bad in list(c(40, 95), c(5, 60), c(-5, 100), c(5, 105), c(NA, 95), c(5, NA))) {
+      session$setInputs(sum_start_at = 0, sum_end_at = 100, sum_button = input$sum_button + 1)
+      expect_false(is.null(sum_result()))
+      expect_match(note(bad[1], bad[2]), "from 0 to 25, and End at a number from 75 to 100", fixed = TRUE)
+      env$toasts <- list()
+      session$setInputs(sum_button = input$sum_button + 1)
+      expect_match(paste(unlist(env$toasts), collapse = " "), "Nothing was converted", fixed = TRUE)
+      expect_null(sum_result())
+    }
+  })
+})
+
+test_that("a contour that covers the part read has no dagger, though it misses 0", {
+  env <- sum_app_env()
+  shiny::testServer(sum_bind(env, dataset = shiny::reactiveVal(sum_tp_fixture())), {
+    session$setInputs(sum_source = "raw_hz", sum_raw_token_var = "token", sum_raw_f0_var = "f0",
+                      sum_raw_time_var = "time_prop", sum_raw_tone_var = "tone",
+                      sum_raw_speaker_var = "speaker", sum_start_at = 0, sum_end_at = 100, sum_button = 1)
+    expect_match(sum_html(output$summarise_summary), "\u2020", fixed = TRUE)
+    session$setInputs(sum_start_at = 5, sum_button = 2)
+    html <- sum_html(output$summarise_summary)
+    expect_no_match(html, "\u2020", fixed = TRUE)
+    # Its first f0 is at 5%, so nothing was left out: the table says so
+    expect_match(html, "Less than you chose was left out", fixed = TRUE)
+    expect_match(html, "Tone T1 (5% to 100%), Tone T2 (5% to 100%), Tone T3 (5% to 100%). This", fixed = TRUE)
+    # A dagger again past what a contour covers, with the values as typed
+    session$setInputs(sum_start_at = 2.5, sum_button = 3)
+    html <- sum_html(output$summarise_summary)
+    expect_match(html, "do not cover the part read, 2.5% to 100% (\u2020)", fixed = TRUE)
+    expect_match(html, "Tone T1 runs from 5% to 100%.", fixed = TRUE)
+    # On the real time, 0 is the first f0, and the share left out is the one chosen
+    session$setInputs(sum_raw_time_var = "time", sum_start_at = 5, sum_button = 4)
+    expect_no_match(sum_html(output$summarise_summary), "Less than you chose", fixed = TRUE)
+  })
+})
+
+test_that("Summarise says when a tone has no numeral in the part read", {
+  env <- sum_app_env()
+  t <- seq(0, 1, length.out = 11)
+  d <- data.frame(tone = rep(c("T1", "T2", "T3"), each = 11), time = rep(t, 3),
+                  f0_predicted = rep(c(5, 1, 3), each = 11))
+  d <- d[!(d$tone == "T3" & d$time > 0.11), ]
+  shiny::testServer(sum_bind(env, gca_pred_data = shiny::reactiveVal(d)), {
+    session$setInputs(sum_source = "gca", sum_start_at = 10, sum_end_at = 100, sum_button = 1)
+    expect_identical(sum_result()$tone, c("T1", "T2"))
+    html <- gsub("[[:space:]]+", " ", gsub("<[^>]+>", " ", sum_html(output$summarise_summary)))
+    expect_match(html, "changes the numerals of 1 of the 3 tones.", fixed = TRUE)
+    expect_match(html, "T3 33 \u2192 none 33 \u2192 none (too little f0 in this part)", fixed = TRUE)
+  })
+})
+
+test_that("Summarise outlines a numeral that two tones share by the same method", {
+  env <- sum_app_env()
+  t <- seq(0, 1, length.out = 11)
+  # T1 and T2 are both 55 by either method; T3 and T4 differ from every tone
+  pred <- function(f0) data.frame(tone = rep(names(f0), each = 11), time = rep(t, length(f0)),
+                                  f0_predicted = unlist(f0, use.names = FALSE))
+  level <- function(x) rep(x, 11)
+  both <- pred(list(T1 = level(5), T2 = level(4.95), T3 = 1 + 2 * t, T4 = 5 - 4 * t))
+  none <- pred(list(T1 = level(5), T3 = 1 + 2 * t, T4 = 5 - 4 * t))
+  src <- shiny::reactiveVal(both)
+  shiny::testServer(sum_bind(env, gca_pred_data = src), {
+    session$setInputs(sum_source = "gca", sum_button = 1)
+    ch <- contour_to_chao(both)
+    expect_identical(ch$refline[1:2], c("55", "55"))
+    expect_identical(anyDuplicated(ch$interval[2:4]), 0L)
+    html <- sum_html(output$summarise_summary)
+    boxes <- regmatches(html, gregexpr('<span class="chao-shared"[^>]*>[^<]*</span>', html))[[1]]
+    expect_length(boxes, 4)                                   # T1 and T2, by both methods
+    expect_true(all(grepl(">55</span>", boxes, fixed = TRUE)))
+    expect_match(boxes[1], "Tone T2 has the same numeral", fixed = TRUE)
+    expect_match(html, "two or more tones have the same numeral by this method", fixed = TRUE)
+    # No shared numeral: no outline and no key for it
+    src(none)
+    session$setInputs(sum_button = 2)
+    html <- sum_html(output$summarise_summary)
+    expect_no_match(html, "chao-shared", fixed = TRUE)
+    expect_no_match(html, "two or more tones have the same numeral", fixed = TRUE)
+  })
+})
+
+test_that("an f0 far outside the range that was read does not stretch the figure", {
+  env <- sum_app_env()
+  t <- seq(0, 1, length.out = 21)
+  d <- data.frame(tone = "T4", piece = 1, time = c(0.9, 0.95, 1), chao_ref = c(1.3, -4, -5))
+  cut <- env$.chao_stop(d, "chao_ref", 0.6, 5.4)
+  expect_true(all(cut$chao_ref >= 0.6, na.rm = TRUE))
+  expect_equal(cut$chao_ref[1], 1.3)
+  expect_lt(min(cut$chao_ref, na.rm = TRUE), 0.75)            # drawn up to the stop
+  # The pieces meet at the cuts, and nothing is left out at 0 or 1
+  p <- data.frame(tone = "T1", time = t, chao_ref = 5 * t, chao_int = 4 * t)
+  k <- env$.chao_cut(p, c(0.12, 1), c("chao_ref", "chao_int"))
+  expect_setequal(k$piece, c(-1, 0))
+  expect_equal(max(k$time[k$piece == -1]), 0.12)
+  expect_equal(min(k$time[k$piece == 0]), 0.12)
+  expect_equal(k$chao_ref[k$piece == 0][1], 0.6)
+})
+
 test_that("Summarise names the shape from the numeral the user chooses", {
   # One speaker, three tokens a tone; T2 dips to just under an interval
   # boundary, so it is 22 on the reference lines and 212 on the intervals

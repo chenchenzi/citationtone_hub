@@ -14,7 +14,9 @@ contour_to_chao(
   raw_token = "token",
   raw_f0 = "f0",
   raw_tone = "tone",
-  shape_from = c("interval", "refline")
+  shape_from = c("interval", "refline"),
+  start_at = 0,
+  end_at = 1
 )
 }
 \arguments{
@@ -38,6 +40,10 @@ contours themselves.}
 \item{shape_from}{Which numeral the \code{shape} name describes: \code{"interval"}
 (the default) or \code{"refline"}. The two can differ, so a tone can be
 \code{"rising"} by one and \code{"dipping"} by the other.}
+
+\item{start_at, end_at}{Where on the 0-1 time axis to start and stop
+reading each contour. The defaults, 0 and 1, read all of it. \code{start_at}
+can be 0 to 0.25 and \code{end_at} 0.75 to 1. See Details.}
 }
 \value{
 A data frame with one row per tone, containing:
@@ -69,16 +75,20 @@ point (see Details).
 contour has f0. When \code{t_first} is above 0 or \code{t_last} is below 1, the
 contour misses that end of the axis. Its onset or offset digit is then
 read from the nearest measured point, held flat, and so are \code{move},
-\code{progress} and \code{timing}.
+\code{progress} and \code{timing}. With \code{start_at} and \code{end_at}, this applies when
+\code{t_first} is above \code{start_at} or \code{t_last} is below \code{end_at}.
 \item \code{sample_times}, \code{ref_continuous}, \code{int_continuous}: list columns of
 the per-sample numeric values underlying the digit strings, useful
 for plotting or further analysis. When a turning point is sampled
-these have three values even if a numeral keeps only two digits.
+these have three values even if a numeral keeps only two digits. The
+times are on the time axis of \code{contour_data}, so the first is
+\code{start_at} and the last \code{end_at}.
 }
 
-Four attributes are attached to the returned data frame: \code{f0_min} and
-\code{f0_max}, the lowest and highest points of \code{contour_data}, which set
-the range, \code{threshold} and \code{shape_from}.
+Six attributes are attached to the returned data frame: \code{f0_min} and
+\code{f0_max}, the lowest and highest points of the contours between
+\code{start_at} and \code{end_at}, which set the range, \code{threshold}, \code{shape_from},
+\code{start_at} and \code{end_at}.
 }
 \description{
 Summarises per-tone contours as Chao tone numerals (Chao 1930): 5-level
@@ -151,6 +161,27 @@ so a tone close to the threshold, whose digit count depends on it, can
 be spotted.
 }
 
+\subsection{The part of the contour that is read}{
+
+By default the onset and offset digits are read at the first and last f0,
+0 and 1 on the time axis. The ends of a contour can carry effects of the
+neighbouring consonants and of the voice starting and stopping, so some
+studies leave them out and others keep them. There is no agreed amount.
+\code{start_at} and \code{end_at} set where reading starts and stops: with 0.05 and
+0.95, the first and last 5\% of each contour are left out. The f0 range,
+the turning point (between 10\% and 90\%) and the timing (at 50\%) are then
+all taken from the part between them, as if it were the whole contour. A
+value at \code{start_at} or \code{end_at} that falls between two time points is
+interpolated.
+
+At most a quarter can be left out at each end, so the middle half is
+always read. Leaving out more than a tenth can remove part of the tone
+itself, such as the start of a fall. Choose the two values before looking
+at the numerals, use the same ones for all tones, and report them.
+Speaker normalisation and model fitting come before this step, so they
+still use all of the f0.
+}
+
 \subsection{Timing of rises and falls}{
 
 The numerals give pitch levels, not when a contour moves: an early and a
@@ -188,9 +219,11 @@ tone pattern and the syllable's place, on the within-syllable time
 syllable's first f0 to its last. Time outside \verb{[0, 1]} is an error, and
 so are \code{\link[=predict_gamm]{predict_gamm()}} contours across several segments of a sequential
 axis.
-A contour that starts after 0.25 or ends before 0.75 gives a warning. Its
-end digits are read where it starts and stops, but its turning point and
-timing at fixed points of the axis. A contour misses 0 or 1 only on a
+A contour that starts more than a quarter of the way into the part that is
+read (after 0.25 by default), or ends before its last quarter (before 0.75
+by default), gives a warning. An end digit that it does not reach is read
+at its nearest measured point, but its turning point and timing at fixed
+points of the part read. A contour misses 0 or 1 only on a
 time column used as it is (see \code{\link[=resolve_time_norm]{resolve_time_norm()}}): \code{time_prop} with
 no f0 at an end point, a 0-1 column made by an older version, or a subset
 taken after a column was made. It is held flat from its first or last
@@ -210,6 +243,10 @@ mc <- compute_mean_contour(lz, token = "token", f0 = "f0_lz",
                            time = "time", tone = "tone")
 chao <- contour_to_chao(mc)
 chao[, c("tone", "refline", "interval", "shape")]
+
+# Leave out the first and last 5\% of each contour
+chao_mid <- contour_to_chao(mc, start_at = 0.05, end_at = 0.95)
+chao_mid[, c("tone", "refline", "interval", "shape")]
 
 # Semitones also give numerals on a log-frequency scale, but keep each
 # speaker's own pitch range.

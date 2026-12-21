@@ -442,6 +442,111 @@ test_that("contour_to_chao takes its range from the contours' lowest and highest
   expect_equal(out$interval, c("11", "55"))
 })
 
+# Two tones at 21 points. The first and last points of "fall" jump, as f0 can
+# next to a consonant; "low" is level and sets the bottom of the range.
+ends_fixture <- function() {
+  t <- seq(0, 1, length.out = 21)
+  fall <- 200 - 60 * t
+  fall[c(1, 21)] <- c(240, 90)
+  data.frame(tone = rep(c("fall", "low"), each = 21), time = c(t, t),
+             f0_predicted = c(fall, rep(120, 21)))
+}
+
+test_that("start_at and end_at of 0 and 1 read the whole contour, as before", {
+  mc <- compute_mean_contour(sample_f0, token = "token", f0 = "f0_Hz", time = "time", tone = "tone")
+  expect_identical(contour_to_chao(mc), contour_to_chao(mc, start_at = 0, end_at = 1))
+  out <- contour_to_chao(mc)
+  expect_identical(c(attr(out, "start_at"), attr(out, "end_at")), c(0, 1))
+  for (s in out$sample_times) expect_identical(s[c(1, length(s))], c(0, 1))
+})
+
+test_that("start_at and end_at read the part between them as a whole contour", {
+  d   <- ends_fixture()
+  out <- contour_to_chao(d, start_at = 0.05, end_at = 0.95)
+  # The same as cutting the rows by hand and putting time on 0-1 again
+  cut <- d[d$time > 0.049 & d$time < 0.951, ]
+  cut$time <- (cut$time - 0.05) / 0.9
+  by_hand  <- contour_to_chao(cut)
+  same <- c("tone", "refline", "interval", "shape", "dip", "peak", "move", "progress", "timing",
+            "ref_continuous", "int_continuous")
+  expect_equal(as.data.frame(out)[same], as.data.frame(by_hand)[same], ignore_attr = TRUE)
+  # The jumps at the ends no longer set the range
+  expect_equal(c(attr(out, "f0_min"), attr(out, "f0_max")), c(120, 197))
+  expect_equal(c(attr(contour_to_chao(d), "f0_min"), attr(contour_to_chao(d), "f0_max")), c(90, 240))
+  expect_identical(c(attr(out, "start_at"), attr(out, "end_at")), c(0.05, 0.95))
+  # Times stay on the axis of the input, and so do t_first and t_last
+  expect_equal(out$sample_times[[1]], c(0.05, 0.95))
+  expect_equal(out$t_first, c(0, 0))
+  expect_equal(out$t_last, c(1, 1))
+})
+
+test_that("a value at start_at or end_at between two time points is interpolated", {
+  d <- data.frame(tone = "t", time = c(0, 0.5, 1), f0_predicted = c(100, 200, 300))
+  out <- contour_to_chao(d, start_at = 0.1, end_at = 0.8)
+  expect_equal(c(attr(out, "f0_min"), attr(out, "f0_max")), c(120, 260))
+  expect_equal(out$ref_continuous[[1]], c(1, 5))
+  expect_equal(out$progress, 0.5)
+  # Only one end cut
+  one <- contour_to_chao(d, end_at = 0.8)
+  expect_equal(c(attr(one, "f0_min"), attr(one, "f0_max")), c(100, 260))
+})
+
+test_that("a sampled turning point keeps its place on the time axis with start_at", {
+  t <- seq(0, 1, length.out = 101)
+  d <- data.frame(tone = rep(c("dip", "high"), each = 101), time = c(t, t),
+                  f0_predicted = c(100 + 200 * abs(t - 0.4), rep(220, 101)))
+  out <- contour_to_chao(d, start_at = 0.2, end_at = 0.9)
+  st  <- out$sample_times[[1]]
+  expect_length(st, 3)
+  expect_equal(st[c(1, 3)], c(0.2, 0.9))
+  expect_equal(st[2], 0.4, tolerance = 0.01)
+})
+
+test_that("contour_to_chao caps start_at and end_at so that the middle half is read", {
+  d <- ends_fixture()
+  expect_no_error(contour_to_chao(d, start_at = 0.25, end_at = 0.75))
+  for (bad in list(0.3, -0.1, NA, "0.05", c(0, 0.1), NULL, 5))
+    expect_error(contour_to_chao(d, start_at = bad), "from 0 to 0.25", fixed = TRUE)
+  for (bad in list(0.7, 1.1, NA_real_, 95))
+    expect_error(contour_to_chao(d, end_at = bad), "from 0.75 to 1", fixed = TRUE)
+})
+
+test_that("contours that miss part of what is read are held flat, warned about or left out", {
+  t <- seq(0, 1, length.out = 21)
+  d <- data.frame(tone = rep(c("full", "part"), each = 21), time = c(t, t),
+                  f0_predicted = c(200 - 60 * t, 150 + 40 * t))
+  # Starts at 0.05: with start_at = 0.05 nothing of the part read is missing
+  p5 <- d[!(d$tone == "part" & d$time < 0.04), ]
+  expect_no_warning(out <- contour_to_chao(p5, start_at = 0.05))
+  expect_equal(out$t_first, c(0, 0.05))
+  # Starts at 0.5, more than a quarter into the part read
+  late <- d[!(d$tone == "part" & d$time < 0.49), ]
+  expect_warning(contour_to_chao(late, start_at = 0.05, end_at = 0.95),
+                 "stop short of the part to read, 0.05 to 0.95: part (0.5 to 1)", fixed = TRUE)
+  # Ends before start_at: no numeral, and no part of the range
+  early <- d[!(d$tone == "part" & d$time > 0.16), ]
+  early$f0_predicted[early$tone == "part"] <- 900
+  expect_warning(out <- contour_to_chao(early, start_at = 0.2),
+                 "fewer than two time points from 0.2 to 1: part", fixed = TRUE)
+  expect_identical(out$tone, "full")
+  expect_lt(attr(out, "f0_max"), 200)
+  # The same when it ends exactly there, or a rounding error from it: the
+  # fourth of 21 points is 0.15 + 2.8e-17
+  for (cut in c(0.05, 0.1, 0.15, 0.2, 0.25)) {
+    touch <- d[!(d$tone == "part" & d$time > cut + 0.01), ]
+    touch$f0_predicted[touch$tone == "part"] <- 900
+    expect_warning(o <- contour_to_chao(touch, start_at = cut), "fewer than two time points", fixed = TRUE)
+    expect_identical(o$tone, "full")
+  }
+  # A contour that starts before the part read, but stops early in it
+  stops <- d[!(d$tone == "part" & d$time > 0.51), ]
+  expect_warning(o <- contour_to_chao(stops, start_at = 0.1), "read at its nearest measured point", fixed = TRUE)
+  back <- (o$ref_continuous[[2]] - 1) / 4 * (attr(o, "f0_max") - attr(o, "f0_min")) + attr(o, "f0_min")
+  expect_equal(back, c(154, 170))
+  expect_error(contour_to_chao(early[early$tone == "part", ], start_at = 0.2),
+               "No tone has f0 at two or more time points from 0.2 to 1", fixed = TRUE)
+})
+
 test_that("contour_to_chao is linear in the units of the input", {
   contour <- data.frame(
     tone         = rep(c("lo", "mid", "hi"), each = 11),

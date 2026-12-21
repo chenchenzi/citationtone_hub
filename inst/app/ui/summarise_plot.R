@@ -20,8 +20,8 @@
   pt = c(title = 13.5, subtitle = 11, axis_title = 10.5, axis_text = 10,
          legend = 10.5, digit = 10.5, chip = 10, watermark = 40),   # font sizes
   lw = c(contour = 0.85, refline = 0.55, guide = 0.35, boundary = 0.3,
-         leader = 0.3, key = 0.7),                                  # line widths
-  alpha = c(zone = 0.15, key_zone = 0.21, leader = 0.8, halo = 0.85),
+         leader = 0.3, key = 0.7, cut = 0.55),                      # line widths
+  alpha = c(zone = 0.15, key_zone = 0.21, leader = 0.8, halo = 0.85, cut = 0.4),
   dot = c(ring = 3.6, fill = 2.3, halo = 5.2, stroke = 0.5,         # point sizes;
           hollow = 0.9),                                            # hollow ring width
   chip = c(pad = 0.24, r = 0.5),                                    # lines
@@ -43,6 +43,7 @@
   edge = 0.02, moved = 0.45,    # onset/offset: time this near 0 or 1; leader: shift
   stack = 0.92, overhang = 1.05,  # stacked digit spacing; reach beyond lo and hi
   room = 0.55,                  # half-height kept free around a label
+  cut_reach = 1.4,              # how far beyond lo and hi the ends left out are drawn
   knock = c(0.3, 0.3),          # white box behind onset/offset digits (half-size)
   dot_keep = c(0.75, 0.62),     # dots as obstacles (half-size)
   tp_off = 0.9,                 # turning point: dot centre to label centre
@@ -88,9 +89,12 @@
 # Where each sampled digit goes (lx, ly), whether it moved far enough to need a
 # leader, and the leader's ends (x0, y0, x1, y1). `gap` is the label height in y
 # units; `walls` are boxes to keep clear of (centre x, y; half-sizes hw, hh).
-.chao_place_labels <- function(pts, lo, hi, gap, walls = NULL) {
+# `read` is the part of the time axis that was read: the onset and offset are the
+# points at its two ends.
+.chao_place_labels <- function(pts, lo, hi, gap, walls = NULL, read = c(0, 1)) {
   ge <- .chao_geom; W <- ge$label_w
-  pts$side <- ifelse(pts$time <= ge$edge, -1, ifelse(pts$time >= 1 - ge$edge, 1, 0))
+  pts$side <- ifelse(pts$time <= read[1] + ge$edge, -1,
+                     ifelse(pts$time >= read[2] - ge$edge, 1, 0))
   pts$lx <- pts$time; pts$ly <- pts$chao_val
   lim <- c(lo, hi) + c(-1, 1) * ge$overhang * gap
   # 1. Onset and offset digits sit beside their dots, stacked like a slopegraph.
@@ -133,7 +137,47 @@
   pts
 }
 
-plot_chao_panels <- function(pdat, ref_point_df, int_point_df, tol, base_family = "") {
+# Split contours at the ends of the part that was read, with the value at each cut
+# interpolated so that the pieces meet: `piece` is 0 for that part, -1 and 1 for
+# what is left out before and after it.
+.chao_cut <- function(pdat, read, yvars) {
+  out <- lapply(split(pdat, pdat$tone, drop = TRUE), function(td) {
+    td <- td[is.finite(td$time) & is.finite(td[[yvars[1]]]), , drop = FALSE]
+    td <- td[order(td$time), , drop = FALSE]
+    if (nrow(td) < 2 || length(unique(td$time)) < 2) return(NULL)
+    at <- read[read > min(td$time) & read < max(td$time) & !read %in% td$time]
+    if (length(at)) {
+      add <- td[rep(1, length(at)), , drop = FALSE]; add$time <- at
+      for (v in yvars) add[[v]] <- stats::approx(td$time, td[[v]], xout = at, ties = mean)$y
+      td <- rbind(td, add); td <- td[order(td$time), , drop = FALSE]
+    }
+    piece <- function(k, keep) {
+      if (k != 0 && sum(keep) < 2) keep <- FALSE      # one point: nothing was left out
+      x <- td[keep, , drop = FALSE]; x$piece <- rep(k, nrow(x)); x
+    }
+    rbind(piece(-1, td$time <= read[1]), piece(0, td$time >= read[1] & td$time <= read[2]),
+          piece(1, td$time >= read[2]))
+  })
+  do.call(rbind, out)
+}
+
+# The ends left out on one scale, stopped at lo and hi (NA beyond them, so the line
+# breaks there): an f0 far outside the range that was read, such as a halved one,
+# would otherwise stretch the panel. Extra points place the stop on the line.
+.chao_stop <- function(left_out, yvar, lo, hi) {
+  out <- lapply(split(left_out, list(left_out$tone, left_out$piece), drop = TRUE), function(td) {
+    t <- sort(unique(c(td$time, seq(min(td$time), max(td$time), length.out = 200))))
+    y <- stats::approx(td$time, td[[yvar]], xout = t, ties = mean)$y
+    x <- data.frame(time = t, y = ifelse(y < lo | y > hi, NA, y), tone = td$tone[1], piece = td$piece[1])
+    names(x)[2] <- yvar; x
+  })
+  do.call(rbind, out)
+}
+
+# `read`: the part of the time axis the numerals were read from. The contours
+# outside it are drawn lighter.
+plot_chao_panels <- function(pdat, ref_point_df, int_point_df, tol, base_family = "",
+                             read = c(0, 1)) {
   st <- .chao_style; ge <- .chao_geom; W <- ge$label_w; .pt <- ggplot2::.pt
   u <- function(x, unit = "pt") grid::unit(x, unit)
   mg <- ggplot2::margin; blank <- ggplot2::element_blank()
@@ -164,6 +208,14 @@ plot_chao_panels <- function(pdat, ref_point_df, int_point_df, tol, base_family 
   tone_ink <- vapply(tone_cols, .chao_readable_ink, "", target = st$ink_contrast)
   pdat <- as.data.frame(pdat, stringsAsFactors = FALSE)
   pdat$tone <- factor(as.character(pdat$tone), levels = tone_levels)
+  read <- if (is.numeric(read) && length(read) == 2 && !anyNA(read)) read else c(0, 1)
+  whole <- read[1] <= 0 && read[2] >= 1
+  if (!whole) {
+    cut <- .chao_cut(pdat, read, c("chao_ref", "chao_int"))
+    pdat <- cut[cut$piece == 0, , drop = FALSE]; left_out <- cut[cut$piece != 0, , drop = FALSE]
+  }
+  read_txt <- if (whole) "" else sprintf("; read from %s%% to %s%%", round(100 * read[1], 2),
+                                         round(100 * read[2], 2))
 
   # Rough panel size from the device (the app's if none is open) scales the watermarks.
   dev_in <- if (grDevices::dev.cur() > 1) grDevices::dev.size("in") else ge$app_in
@@ -176,12 +228,12 @@ plot_chao_panels <- function(pdat, ref_point_df, int_point_df, tol, base_family 
   specs <- list(
     ref = list(yvar = "chao_ref", pts = pts$ref, lo = 1, hi = 5, bounds = 1:4 + 0.5,
                guides = NULL, anchors = 1:5, walls = NULL,
-               title = "Reference-line FOR [1, 5]", subtitle = "\u00d7 4 + 1, round()"),
+               title = "Reference-line FOR [1, 5]", subtitle = paste0("\u00d7 4 + 1, round()", read_txt)),
     int = list(yvar = "chao_int", pts = pts$int, lo = 0, hi = 5, bounds = 1:4,
                guides = c(0, 5), anchors = NULL,
                walls = data.frame(x = 0.5, y = 1:5 - 0.5, hw = wm_half[1], hh = wm_half[2]),
                wm = data.frame(x = 0.5, y = 1:5 - 0.5),
-               title = "Interval-based FOR (0, 5]", subtitle = "\u00d7 5, ceiling()"))
+               title = "Interval-based FOR (0, 5]", subtitle = paste0("\u00d7 5, ceiling()", read_txt)))
   pad <- ge$pad     # grows to the larger need of the two panels, so they line up
   for (k in names(specs)) {
     s <- specs[[k]]
@@ -190,8 +242,10 @@ plot_chao_panels <- function(pdat, ref_point_df, int_point_df, tol, base_family 
     s$hollow <- s$pts[!s$pts$shown, , drop = FALSE]; s$pts <- s$pts[s$pts$shown, , drop = FALSE]
     if (nrow(s$hollow)) s$walls <- rbind(s$walls, data.frame(x = s$hollow$time,
       y = s$hollow$chao_val, hw = (ge$dot_keep[1] - 0.5) * W, hh = (ge$dot_keep[2] - 0.5) * s$gap))
-    s$pts <- .chao_place_labels(s$pts, s$lo, s$hi, s$gap, s$walls)
-    y <- c(s$lo, s$hi, pdat[[s$yvar]], s$pts$ly - ge$room * s$gap, s$pts$ly + ge$room * s$gap)
+    s$pts <- .chao_place_labels(s$pts, s$lo, s$hi, s$gap, s$walls, read)
+    if (!whole && nrow(left_out)) s$left_out <- .chao_stop(left_out, s$yvar,
+      s$lo - ge$cut_reach * s$gap, s$hi + ge$cut_reach * s$gap)
+    y <- c(s$lo, s$hi, pdat[[s$yvar]], s$left_out[[s$yvar]], s$pts$ly - ge$room * s$gap, s$pts$ly + ge$room * s$gap)
     pad <- pmax(pad, c(s$lo - min(y, na.rm = TRUE), max(y, na.rm = TRUE) - s$hi) / s$gap)
     # Zones: boundary +/- tol; from tol 0.5 on they merge into one band.
     s$zones <- if (tol >= 0.5) data.frame(ymin = max(s$lo, min(s$bounds) - tol),
@@ -247,6 +301,11 @@ plot_chao_panels <- function(pdat, ref_point_df, int_point_df, tol, base_family 
     if (length(s$guides)) p <- p + hline(s$guides, ge$zone_end, st$guide, st$lw[["guide"]])
     p <- p + hline(s$bounds, ge$zone_end, st$boundary, st$lw[["boundary"]], linetype = "22")
     if (length(s$anchors)) p <- p + hline(s$anchors, ge$chip_x, st$refline, st$lw[["refline"]])
+    # The ends that were not read, lighter and thinner. The white boxes cut them
+    # too, so that a digit beside its point stays clear of them.
+    if (length(s$left_out)) p <- p + ggplot2::geom_line(data = s$left_out,
+      ggplot2::aes(group = interaction(.data$tone, .data$piece)), linewidth = st$lw[["cut"]],
+      alpha = st$alpha[["cut"]], lineend = "round", na.rm = TRUE, show.legend = FALSE)
     if (nrow(side)) p <- p + ggplot2::annotate("rect", fill = "white", colour = NA,
       xmin = side$lx - ge$knock[1] * W, xmax = side$lx + ge$knock[1] * W,
       ymin = side$ly - ge$knock[2] * s$gap, ymax = side$ly + ge$knock[2] * s$gap)

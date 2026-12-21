@@ -71,6 +71,21 @@
 * GAMM: the code from *Show R code* now finds the random effects by speaker
   and item, so its curves still leave them out after the user changes those
   terms.
+* Summarise: *Start at* and *End at* set the part of each contour that the
+  Chao numerals are read from. The ends of a contour can carry effects of
+  the neighbouring consonants and of the voice starting and stopping. With
+  5 and 95, for example, the first and last 5% are left out, and the f0
+  range, turning points and timing are taken from the rest. The defaults, 0
+  and 100, read the whole contour as before. At most 25% can be left out at
+  each end, and a warning appears above 10%. *Compared with the whole
+  contour*, below the results table, shows which tones get another numeral,
+  and the plot draws the parts left out in a lighter colour. In R, use `start_at` and `end_at` in
+  `contour_to_chao()`.
+* Summarise: a numeral that two or more tones share by the same method is
+  outlined, as that method does not tell those tones apart. A key above the
+  table explains the colours.
+* Summarise: the note on the data source and the guide now say that the
+  predictions of a GCA or GAMM are the best choice, and why.
 
 # shinytone 1.1.0
 

@@ -408,6 +408,26 @@ chao_to_letters <- function(x) {
 #' so a tone close to the threshold, whose digit count depends on it, can
 #' be spotted.
 #'
+#' ## The part of the contour that is read
+#'
+#' By default the onset and offset digits are read at the first and last f0,
+#' 0 and 1 on the time axis. The ends of a contour can carry effects of the
+#' neighbouring consonants and of the voice starting and stopping, so some
+#' studies leave them out and others keep them. There is no agreed amount.
+#' `start_at` and `end_at` set where reading starts and stops: with 0.05 and
+#' 0.95, the first and last 5% of each contour are left out. The f0 range,
+#' the turning point (between 10% and 90%) and the timing (at 50%) are then
+#' all taken from the part between them, as if it were the whole contour. A
+#' value at `start_at` or `end_at` that falls between two time points is
+#' interpolated.
+#'
+#' At most a quarter can be left out at each end, so the middle half is
+#' always read. Leaving out more than a tenth can remove part of the tone
+#' itself, such as the start of a fall. Choose the two values before looking
+#' at the numerals, use the same ones for all tones, and report them.
+#' Speaker normalisation and model fitting come before this step, so they
+#' still use all of the f0.
+#'
 #' ## Timing of rises and falls
 #'
 #' The numerals give pitch levels, not when a contour moves: an early and a
@@ -444,9 +464,11 @@ chao_to_letters <- function(x) {
 #' syllable's first f0 to its last. Time outside `[0, 1]` is an error, and
 #' so are [predict_gamm()] contours across several segments of a sequential
 #' axis.
-#' A contour that starts after 0.25 or ends before 0.75 gives a warning. Its
-#' end digits are read where it starts and stops, but its turning point and
-#' timing at fixed points of the axis. A contour misses 0 or 1 only on a
+#' A contour that starts more than a quarter of the way into the part that is
+#' read (after 0.25 by default), or ends before its last quarter (before 0.75
+#' by default), gives a warning. An end digit that it does not reach is read
+#' at its nearest measured point, but its turning point and timing at fixed
+#' points of the part read. A contour misses 0 or 1 only on a
 #' time column used as it is (see [resolve_time_norm()]): `time_prop` with
 #' no f0 at an end point, a 0-1 column made by an older version, or a subset
 #' taken after a column was made. It is held flat from its first or last
@@ -471,6 +493,9 @@ chao_to_letters <- function(x) {
 #' @param shape_from Which numeral the `shape` name describes: `"interval"`
 #'   (the default) or `"refline"`. The two can differ, so a tone can be
 #'   `"rising"` by one and `"dipping"` by the other.
+#' @param start_at,end_at Where on the 0-1 time axis to start and stop
+#'   reading each contour. The defaults, 0 and 1, read all of it. `start_at`
+#'   can be 0 to 0.25 and `end_at` 0.75 to 1. See Details.
 #'
 #' @return A data frame with one row per tone, containing:
 #' * `tone`: tone label. The rows are in the order of the levels of a
@@ -500,15 +525,19 @@ chao_to_letters <- function(x) {
 #'   contour has f0. When `t_first` is above 0 or `t_last` is below 1, the
 #'   contour misses that end of the axis. Its onset or offset digit is then
 #'   read from the nearest measured point, held flat, and so are `move`,
-#'   `progress` and `timing`.
+#'   `progress` and `timing`. With `start_at` and `end_at`, this applies when
+#'   `t_first` is above `start_at` or `t_last` is below `end_at`.
 #' * `sample_times`, `ref_continuous`, `int_continuous`: list columns of
 #'   the per-sample numeric values underlying the digit strings, useful
 #'   for plotting or further analysis. When a turning point is sampled
-#'   these have three values even if a numeral keeps only two digits.
+#'   these have three values even if a numeral keeps only two digits. The
+#'   times are on the time axis of `contour_data`, so the first is
+#'   `start_at` and the last `end_at`.
 #'
-#' Four attributes are attached to the returned data frame: `f0_min` and
-#' `f0_max`, the lowest and highest points of `contour_data`, which set
-#' the range, `threshold` and `shape_from`.
+#' Six attributes are attached to the returned data frame: `f0_min` and
+#' `f0_max`, the lowest and highest points of the contours between
+#' `start_at` and `end_at`, which set the range, `threshold`, `shape_from`,
+#' `start_at` and `end_at`.
 #'
 #' @seealso
 #' * [compute_mean_contour()] for one common upstream step.
@@ -538,6 +567,10 @@ chao_to_letters <- function(x) {
 #' chao <- contour_to_chao(mc)
 #' chao[, c("tone", "refline", "interval", "shape")]
 #'
+#' # Leave out the first and last 5% of each contour
+#' chao_mid <- contour_to_chao(mc, start_at = 0.05, end_at = 0.95)
+#' chao_mid[, c("tone", "refline", "interval", "shape")]
+#'
 #' # Semitones also give numerals on a log-frequency scale, but keep each
 #' # speaker's own pitch range.
 #' st <- normalise_f0(sample_f0, f0 = "f0_Hz", speaker = "speaker",
@@ -560,7 +593,9 @@ contour_to_chao <- function(contour_data,
                             raw_token = "token",
                             raw_f0    = "f0",
                             raw_tone  = "tone",
-                            shape_from = c("interval", "refline")) {
+                            shape_from = c("interval", "refline"),
+                            start_at  = 0,
+                            end_at    = 1) {
 
   shape_from <- match.arg(shape_from)
   required <- c(tone_col, time_col, f0_col)
@@ -572,6 +607,12 @@ contour_to_chao <- function(contour_data,
   if (!is.numeric(threshold) || length(threshold) != 1 || is.na(threshold) ||
       threshold < 0) {
     stop("`threshold` must be a single number, 0 or more.", call. = FALSE)
+  }
+  one_in <- function(x, lo, hi)
+    is.numeric(x) && length(x) == 1 && !is.na(x) && x >= lo && x <= hi
+  if (!one_in(start_at, 0, 0.25) || !one_in(end_at, 0.75, 1)) {
+    stop("`start_at` must be a single number from 0 to 0.25, and `end_at` one ",
+         "from 0.75 to 1.", call. = FALSE)
   }
   if (!is.null(raw_data) || !missing(raw_token) || !missing(raw_f0) ||
       !missing(raw_tone)) {
@@ -622,13 +663,36 @@ contour_to_chao <- function(contour_data,
          "compute_mean_contour() does.", call. = FALSE)
   }
 
+  # --- The part to read ------------------------------------------------------
+  # Where each contour starts and stops, before anything is left out. Then keep
+  # what lies from start_at to end_at, with the values there interpolated, and
+  # put it on a 0-1 axis of its own, so that all below reads it as a whole
+  # contour. A contour that starts later or stops earlier gets no value there.
+  all_t <- cd[c("tone", "time")]
+  whole <- start_at == 0 && end_at == 1
+  if (!whole) {
+    # A time that is start_at or end_at but for rounding is that time
+    for (cut in c(start_at, end_at)) cd$time[abs(cd$time - cut) < 1e-8] <- cut
+    cd <- do.call(rbind, lapply(split(cd, cd$tone), function(td) {
+      if (length(unique(td$time)) < 2) return(td[0, , drop = FALSE])
+      ends <- c(start_at, end_at)
+      ends <- ends[ends >= min(td$time) & ends <= max(td$time)]
+      add  <- stats::approx(td$time, td$f0_predicted, xout = ends, ties = mean)$y
+      rbind(td[td$time > start_at & td$time < end_at, , drop = FALSE],
+            data.frame(tone = rep(td$tone[1], length(ends)), time = ends,
+                       f0_predicted = add, stringsAsFactors = FALSE))
+    }))
+    cd$time <- (cd$time - start_at) / (end_at - start_at)
+  }
+
   # A tone with f0 at fewer than two time points gets no numeral, so it sets
   # no part of the range either.
   n_times <- vapply(split(cd$time, cd$tone), function(t) length(unique(t)), integer(1))
   few     <- tone_levels[!tone_levels %in% names(n_times)[n_times >= 2]]
   cd      <- cd[!cd$tone %in% few, , drop = FALSE]
   if (nrow(cd) == 0) {
-    stop("No tone has f0 at two or more time points.", call. = FALSE)
+    stop("No tone has f0 at two or more time points",
+         if (!whole) paste0(" from ", start_at, " to ", end_at), ".", call. = FALSE)
   }
 
   # --- Reference-line + interval continuous scales ------------------------
@@ -653,8 +717,9 @@ contour_to_chao <- function(contour_data,
     td <- td[order(td$time), ]
     # A contour that stops well short of either end is read where it starts
     # and stops (rule = 2), but its turning point and timing at fixed points.
-    t_end <- td$time[c(1, nrow(td))]
-    if (t_end[1] > 0.25 || t_end[2] < 0.75) {
+    t_end  <- range(all_t$time[all_t$tone == tv])
+    t_read <- td$time[c(1, nrow(td))]
+    if (t_read[1] > 0.25 || t_read[2] < 0.75) {
       short <- c(short, paste0(tv, " (", signif(t_end[1], 3), " to ",
                                signif(t_end[2], 3), ")"))
     }
@@ -729,20 +794,25 @@ contour_to_chao <- function(contour_data,
       stringsAsFactors = FALSE
     )
     # List columns with the per-sample numeric values (for downstream plots).
-    rows[[i]]$sample_times    <- I(list(sample_times))
+    rows[[i]]$sample_times    <- I(list(if (whole) sample_times else
+      start_at + sample_times * (end_at - start_at)))
     rows[[i]]$ref_continuous  <- I(list(ref_vals))
     rows[[i]]$int_continuous  <- I(list(int_vals))
   }
 
   if (length(few) > 0) {
-    warning("Left out tone(s) with f0 at fewer than two time points: ",
+    warning("Left out tone(s) with f0 at fewer than two time points",
+            if (!whole) paste0(" from ", start_at, " to ", end_at), ": ",
             paste(few, collapse = ", "), ".", call. = FALSE)
   }
   if (length(short) > 0) {
-    warning("Some contours stop short of the 0-1 time axis: ",
-            paste(short, collapse = ", "), ". Their end digits are read where ",
-            "each contour starts and stops, but the turning point and timing ",
-            "are read at fixed points of the axis. Check that time runs from 0 ",
+    warning("Some contours stop short of ",
+            if (whole) "the 0-1 time axis" else
+              paste0("the part to read, ", start_at, " to ", end_at), ": ",
+            paste(short, collapse = ", "), ". An end digit that a contour does ",
+            "not reach is read at its nearest measured point, but the turning ",
+            "point and timing are read at fixed points of the ",
+            if (whole) "axis" else "part read", ". Check that time runs from 0 ",
             "at each token's first f0 to 1 at its last, as compute_mean_contour() ",
             "gives on the time column and normalise_time_token() gives in ",
             "token_t01.", call. = FALSE)
@@ -759,5 +829,7 @@ contour_to_chao <- function(contour_data,
   attr(out, "f0_max") <- f0_max
   attr(out, "threshold") <- threshold
   attr(out, "shape_from") <- shape_from
+  attr(out, "start_at") <- start_at
+  attr(out, "end_at") <- end_at
   out
 }
