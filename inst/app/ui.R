@@ -181,6 +181,53 @@ ui <- fluidPage(
         box-shadow: 0 2px 12px rgba(0,0,0,0.12); transition: opacity 0.4s ease;
       }
       #pkgload-toast.fade-out { opacity: 0; }
+      /* The online app has disconnected (script below): a card in place of
+         the grey page and of the dialog that shinyapps.io shows. */
+      #offline-panel { display: none; }
+      body.app-offline #offline-panel {
+        display: flex; align-items: center; justify-content: center;
+        position: fixed; inset: 0; z-index: 100000; padding: 20px;
+        background: rgba(44, 62, 56, 0.45); overflow-y: auto;
+      }
+      body.app-offline #ss-connect-dialog, body.app-offline #ss-overlay,
+      body.app-offline #shiny-disconnected-overlay { display: none !important; }
+      .offline-card {
+        background: #fff; border-top: 5px solid #78c2ad; border-radius: 10px;
+        box-shadow: 0 14px 44px rgba(0, 0, 0, 0.22);
+        max-width: 540px; width: 100%; margin: auto; padding: 28px 32px 24px;
+        color: #4a4a4a; font-size: 0.95rem; line-height: 1.55;
+      }
+      .offline-card:focus { outline: none; }
+      .offline-card h3 { font-size: 1.35rem; font-weight: 700; color: #3a3a3a; margin: 0 0 10px; }
+      .offline-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 18px 0 20px; }
+      .offline-reload, .offline-reload:hover { background: #2c7a63; border: 1px solid #2c7a63; color: #fff; }
+      .offline-reload:hover { background: #235f4d; }
+      .offline-back { background: #fff; border: 1px solid #c3cfcb; color: #4a4a4a; }
+      .offline-back:hover { background: #f3f6f5; }
+      .offline-local { background: #f0faf7; border-radius: 8px; padding: 14px 16px; font-size: 0.88rem; }
+      .offline-local pre {
+        background: #fff; border: 1px solid #d8ece5; border-radius: 6px;
+        padding: 8px 12px; margin: 10px 0 8px; font-size: 0.82rem; white-space: pre-wrap;
+      }
+      /* Closed to read the page: a small bar with the way back stays */
+      #offline-bar { display: none; }
+      body.app-offline.offline-closed #offline-panel { display: none; }
+      body.app-offline.offline-closed #offline-bar {
+        display: flex; align-items: center; gap: 12px;
+        position: fixed; right: 20px; bottom: 20px; z-index: 100000;
+        background: #fff; border-left: 4px solid #78c2ad; border-radius: 6px;
+        box-shadow: 0 4px 18px rgba(0, 0, 0, 0.2); padding: 10px 14px; font-size: 0.88rem;
+      }
+      /* The same advice before a large GAMM is fitted online (GAMM tab) */
+      .local-note {
+        background: #f0faf7; border: 1px solid #cfe9e0; border-left: 4px solid #78c2ad;
+        border-radius: 6px; padding: 10px 12px; margin: 0 0 10px;
+        font-size: 0.82rem; line-height: 1.5; color: #4a4a4a;
+      }
+      .local-note-title { font-weight: 700; color: #2c5f4f; margin-bottom: 4px; }
+      .local-note a, .offline-local a { color: #2c5f4f; }
+      .local-note p { margin: 0 0 6px; }
+      .local-note p:last-child { margin-bottom: 0; }
       #pkgload-toast .pkgspin {
         display: inline-block; width: 13px; height: 13px; margin-right: 8px;
         border: 2px solid #e0e0e0; border-top-color: #78c2ad;
@@ -391,6 +438,44 @@ ui <- fluidPage(
           }, 25000);
         }
       });
+      // shinyapps.io closes the app when it needs more memory than the plan
+      // has, or after a time without activity. Say so, and point to the
+      // local version. Not when the user leaves or reloads the page, which
+      // disconnects too. A local app keeps Shiny's own grey page.
+      if (/(^|[.])shinyapps[.]io$/i.test(window.location.hostname)) {
+        var pageLeft = false;
+        window.addEventListener('pagehide', function() { pageLeft = true; });
+        window.addEventListener('pageshow', function() { pageLeft = false; });
+        // While the card is open, the keyboard stays in it, also when a
+        // dialog of the app is open underneath.
+        var offlineCard = function(open) {
+          document.body.classList.toggle('offline-closed', !open);
+          var el = document.getElementById('offline-panel');
+          for (; el && el !== document.body; el = el.parentElement)
+            Array.from(el.parentElement.children).forEach(function(other) {
+              if (other !== el) other.inert = open;
+            });
+        };
+        $(document).on('click', '.offline-reload', function() { window.location.reload(); });
+        $(document).on('click', '.offline-back', function() { offlineCard(false); });
+        $(document).on('keydown', '#offline-panel', function(e) {
+          if (e.key === 'Escape') offlineCard(false);
+        });
+        $(document).on('shiny:disconnected', function() {
+          setTimeout(function() {
+            if (pageLeft) return;
+            document.body.classList.add('app-offline');
+            offlineCard(true);
+            // The card, not a button: a key pressed at this moment must not
+            // reload the page
+            document.querySelector('.offline-card').focus();
+          }, 400);
+        });
+        $(document).on('shiny:connected', function() {
+          offlineCard(false);
+          document.body.classList.remove('app-offline', 'offline-closed');
+        });
+      }
       Shiny.addCustomMessageHandler('pkgload_done', function(x) {
         if (window.__pkgloadTimer) clearTimeout(window.__pkgloadTimer);
         var t = document.getElementById('pkgload-toast');
@@ -427,6 +512,29 @@ ui <- fluidPage(
     tags$div(class = "loader"),
     tags$p("Loading app...")
   ),
+  # Shown when the online app has disconnected (see shiny:disconnected above)
+  tags$div(id = "offline-panel",
+    tags$div(class = "offline-card", role = "alertdialog", `aria-modal` = "true", tabindex = "-1",
+      `aria-labelledby` = "offline-title", `aria-describedby` = "offline-text",
+      tags$h3(id = "offline-title", "The online app has disconnected"),
+      tags$div(id = "offline-text",
+        tags$p(style = "margin-bottom: 8px;",
+          paste0("This can happen when an analysis needs more memory than the online app has (",
+                 online_memory, "), or after some minutes without activity.")),
+        tags$p(style = "margin-bottom: 0;",
+          "The app cannot continue from here, and results you did not download are lost.",
+          " You can still read and copy what is on the page before you reload.")),
+      tags$div(class = "offline-actions",
+        tags$button(type = "button", class = "btn offline-reload", "Reload the app"),
+        tags$button(type = "button", class = "btn offline-back", "Back to the page")),
+      tags$div(class = "offline-local",
+        tags$strong("For large datasets or models, use the local version."),
+        " It has the same interface, runs on your own computer and uses its memory. In R:",
+        tags$pre("remotes::install_github(\"chenchenzi/citationtone_hub\")\nshinytone::run_app()"),
+        tags$a(href = local_install_url, target = "_blank", rel = "noopener", "Installation guide")))),
+  tags$div(id = "offline-bar", role = "status",
+    tags$span("The online app has disconnected."),
+    tags$button(type = "button", class = "btn btn-sm offline-reload", "Reload the app")),
   #Navbar structure for UI
   navbarPage(title = tags$img(src = "shinytone.svg", height = "60px", alt = "Shinytone",
                               style = "margin-top: -16px; margin-bottom: -16px;"),
@@ -1927,6 +2035,7 @@ ui <- fluidPage(
                                                uiOutput("gamm_dur_caption"),
                                                uiOutput("gamm_dur_effect_ui"),
                                                uiOutput("gamm_pairs_ui"),
+                                               uiOutput("gamm_compare_ui"),
                                                uiOutput("gamm_diagnostics"),
                                                uiOutput("gamm_r_code")),
                                       tabPanel("Summarise",

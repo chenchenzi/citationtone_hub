@@ -147,6 +147,7 @@ reference:
       - predict_gamm_duration
       - predict_gamm_surface
       - gamm_tone_differences
+      - compare_gamm
       - diagnose_gamm
 
   - title: Chao tone numerals

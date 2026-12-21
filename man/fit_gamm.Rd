@@ -21,7 +21,8 @@ fit_gamm(
   random_smooth = c("none", "speaker", "speaker_tone", "speaker_by_tone", "ref_diff"),
   use_ar1 = FALSE,
   time_normalised = c("auto", "no", "yes", "sequential"),
-  duration_by_tone = FALSE
+  duration_by_tone = FALSE,
+  random_smooth_item = FALSE
 )
 }
 \arguments{
@@ -68,6 +69,10 @@ tone's contour. The model then adds duration smooths by tone and
 \code{ti(time, duration)} interactions by tone (see Duration in Details).
 Needs a \code{duration} column. Default \code{FALSE}, which gives \code{s(duration)}
 alone.}
+
+\item{random_smooth_item}{Logical. If \code{TRUE}, items can differ in contour
+shape, with by-item random smooths in place of the item intercept (see
+Items in Details). Default \code{FALSE}.}
 }
 \value{
 An S3 object of class \code{"shinytone_gamm"}, a list with:
@@ -80,10 +85,12 @@ fitting, each once, as a character vector. The warning in
 \code{repeated_smooths} is not among them.
 \item \code{repeated_smooths}: \code{TRUE} when \pkg{mgcv} warned that the "model has
 repeated 1-d smooths of same variable". You can ignore this warning. It
-only indicates that the model has smooths over time in both the random
-effects and the fixed effects (Wieling 2025).
+only indicates that several smooths in the model are over time, in the
+fixed effects and the random effects (Wieling 2025).
 \item \code{smooth_type}, \code{random_smooth}: passed through (needed by
 \code{\link[=predict_gamm]{predict_gamm()}}).
+\item \code{random_smooth_item}: passed through. \code{item_by_tone} is \code{TRUE} when the
+model has by-item smooths by tone as well.
 \item \code{col_names}: original column names, for back-mapping.
 \item \code{time_prenormalised}: logical; was the time column used as-is
 because it was already normalised (to \verb{[0, 1]}, or as a sequential
@@ -106,6 +113,9 @@ tone (\code{FALSE} without a duration column).
 \item \code{duration_median}: with a duration column, the median token duration
 of each tone (one value per token, over the rows the model fits), as a
 numeric vector named by tone, in tone level order; else \code{NULL}.
+\item \code{data_key}: a hash of the f0 values of each token the model is fitted
+to, which \code{\link[=compare_gamm]{compare_gamm()}} checks. \code{predictor_keys} has one for each
+predictor in the model, named by its column.
 }
 }
 \description{
@@ -196,10 +206,24 @@ own random curve.
 \item \code{"speaker_by_tone"}: by-speaker factor smooths separately per tone.
 \item \code{"ref_diff"}: reference by-speaker smooth plus tone-difference
 random smooths, matched to \code{smooth_type = "difference"}.
-\item \code{"none"}: only the random-effect intercepts (if any) are included.
+\item \code{"none"}: no by-speaker random smooth. Speakers get a random intercept
+if \code{random_intercept_speaker} is \code{TRUE}.
 }
 
 Refer to Sóskuthy (2021) for guidance on choosing between these.
+}
+
+\subsection{Items}{
+
+An item is the word or syllable type that several tokens share. By
+default items get a random intercept, \code{s(item, bs = "re")}: an item can
+have a higher or lower f0 overall, and its contour shape is that of the
+other items with the same tone. With \code{random_smooth_item = TRUE}, items
+can differ in contour shape too. The model then has \code{s(time, item, bs = "fs", m = 1)}, which includes the intercepts, in place of that term.
+When more than half of the items occur with two or more tones (a syllable
+without its tone, say), it also has the same smooth \code{by} tone, so that an
+item's overall f0 and its shape can differ between its tones. When each
+item has one tone (a Chinese character, say), the first smooth is enough.
 }
 
 \subsection{Duration}{
@@ -267,6 +291,7 @@ tone production studies: Methodology and recommendations.
 \seealso{
 \itemize{
 \item \code{\link[=predict_gamm]{predict_gamm()}} for per-tone prediction on a time grid.
+\item \code{\link[=compare_gamm]{compare_gamm()}} to compare models by AIC.
 \item \code{\link[=fit_gca]{fit_gca()}} for the polynomial-based mixed-effects alternative.
 }
 }

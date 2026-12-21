@@ -101,9 +101,23 @@
 #' * `"speaker_by_tone"`: by-speaker factor smooths separately per tone.
 #' * `"ref_diff"`: reference by-speaker smooth plus tone-difference
 #'   random smooths, matched to `smooth_type = "difference"`.
-#' * `"none"`: only the random-effect intercepts (if any) are included.
+#' * `"none"`: no by-speaker random smooth. Speakers get a random intercept
+#'   if `random_intercept_speaker` is `TRUE`.
 #'
 #' Refer to Sóskuthy (2021) for guidance on choosing between these.
+#'
+#' ## Items
+#'
+#' An item is the word or syllable type that several tokens share. By
+#' default items get a random intercept, `s(item, bs = "re")`: an item can
+#' have a higher or lower f0 overall, and its contour shape is that of the
+#' other items with the same tone. With `random_smooth_item = TRUE`, items
+#' can differ in contour shape too. The model then has `s(time, item, bs =
+#' "fs", m = 1)`, which includes the intercepts, in place of that term.
+#' When more than half of the items occur with two or more tones (a syllable
+#' without its tone, say), it also has the same smooth `by` tone, so that an
+#' item's overall f0 and its shape can differ between its tones. When each
+#' item has one tone (a Chinese character, say), the first smooth is enough.
 #'
 #' ## Duration
 #'
@@ -160,6 +174,9 @@
 #'   `ti(time, duration)` interactions by tone (see Duration in Details).
 #'   Needs a `duration` column. Default `FALSE`, which gives `s(duration)`
 #'   alone.
+#' @param random_smooth_item Logical. If `TRUE`, items can differ in contour
+#'   shape, with by-item random smooths in place of the item intercept (see
+#'   Items in Details). Default `FALSE`.
 #'
 #' @return An S3 object of class `"shinytone_gamm"`, a list with:
 #' * `model`: the fitted [mgcv::bam()] object.
@@ -170,10 +187,12 @@
 #'   `repeated_smooths` is not among them.
 #' * `repeated_smooths`: `TRUE` when \pkg{mgcv} warned that the "model has
 #'   repeated 1-d smooths of same variable". You can ignore this warning. It
-#'   only indicates that the model has smooths over time in both the random
-#'   effects and the fixed effects (Wieling 2025).
+#'   only indicates that several smooths in the model are over time, in the
+#'   fixed effects and the random effects (Wieling 2025).
 #' * `smooth_type`, `random_smooth`: passed through (needed by
 #'   [predict_gamm()]).
+#' * `random_smooth_item`: passed through. `item_by_tone` is `TRUE` when the
+#'   model has by-item smooths by tone as well.
 #' * `col_names`: original column names, for back-mapping.
 #' * `time_prenormalised`: logical; was the time column used as-is
 #'   because it was already normalised (to `[0, 1]`, or as a sequential
@@ -196,9 +215,13 @@
 #' * `duration_median`: with a duration column, the median token duration
 #'   of each tone (one value per token, over the rows the model fits), as a
 #'   numeric vector named by tone, in tone level order; else `NULL`.
+#' * `data_key`: a hash of the f0 values of each token the model is fitted
+#'   to, which [compare_gamm()] checks. `predictor_keys` has one for each
+#'   predictor in the model, named by its column.
 #'
 #' @seealso
 #' * [predict_gamm()] for per-tone prediction on a time grid.
+#' * [compare_gamm()] to compare models by AIC.
 #' * [fit_gca()] for the polynomial-based mixed-effects alternative.
 #'
 #' @references
@@ -262,7 +285,8 @@ fit_gamm <- function(data,
                      use_ar1                  = FALSE,
                      time_normalised          = c("auto", "no", "yes",
                                                   "sequential"),
-                     duration_by_tone         = FALSE) {
+                     duration_by_tone         = FALSE,
+                     random_smooth_item       = FALSE) {
 
   smooth_type     <- match.arg(smooth_type)
   random_smooth   <- match.arg(random_smooth)
@@ -270,6 +294,10 @@ fit_gamm <- function(data,
   if (!is.logical(duration_by_tone) || length(duration_by_tone) != 1 ||
       is.na(duration_by_tone)) {
     stop("`duration_by_tone` must be TRUE or FALSE.", call. = FALSE)
+  }
+  if (!is.logical(random_smooth_item) || length(random_smooth_item) != 1 ||
+      is.na(random_smooth_item)) {
+    stop("`random_smooth_item` must be TRUE or FALSE.", call. = FALSE)
   }
   if (duration_by_tone && is.null(duration)) {
     stop("duration_by_tone = TRUE needs a duration column. Pass one with ",
@@ -375,13 +403,22 @@ fit_gamm <- function(data,
   } else if (random_intercept_speaker) {
     random_parts <- 's(.speaker, bs = "re")'
   }
-  if (random_intercept_item) {
-    random_parts <- c(random_parts, 's(.item, bs = "re")')
-  }
-
-  formula_str <- paste0(fixed_part, dur_term)
-  if (length(random_parts) > 0) {
-    formula_str <- paste0(formula_str, " + ", paste(random_parts, collapse = " + "))
+  formula_str  <- paste(c(paste0(fixed_part, dur_term), random_parts), collapse = " + ")
+  # The item term comes last. A by-item smooth includes the intercepts.
+  item_by_tone <- FALSE
+  if (random_smooth_item) {
+    # Whether items cross with tones is read off the rows the model fits.
+    vars <- c(intersect(all.vars(stats::as.formula(formula_str)), names(dat)), ".item")
+    rows <- stats::complete.cases(dat[vars])
+    item_by_tone <- gamm_items_cross(dat$.item[rows], dat$.tone[rows])
+    item_parts <- c(
+      sprintf('s(.time_norm, .item, bs = "fs", m = 1, k = %d)', k),
+      if (item_by_tone)
+        sprintf('s(.time_norm, .item, by = %s, bs = "fs", m = 1, k = %d)',
+                if (smooth_type == "difference") ".tone_ord" else ".tone", k))
+    formula_str <- paste(c(formula_str, item_parts), collapse = " + ")
+  } else if (random_intercept_item) {
+    formula_str <- paste0(formula_str, ' + s(.item, bs = "re")')
   }
 
   # Start-event marker for AR1, on each token's first row that bam() fits.
@@ -418,7 +455,8 @@ fit_gamm <- function(data,
     smooth_type, random_smooth,
     f0, time, tone, speaker, item, duration,
     k, bs, random_intercept_speaker, random_intercept_item,
-    duration_by_tone = duration_by_tone
+    duration_by_tone = duration_by_tone,
+    random_smooth_item = random_smooth_item, item_by_tone = item_by_tone
   )
 
   # --- Fit -----------------------------------------------------------------
@@ -457,8 +495,8 @@ fit_gamm <- function(data,
     )
   }
 
-  # Not a problem with the fit: time is in both the fixed and the by-speaker
-  # random smooths, as designed (Wieling 2025). Told apart from the others.
+  # Not a problem with the fit: time is in several smooths, fixed and random,
+  # as designed (Wieling 2025). Told apart from the others.
   repeated  <- grepl("repeated 1-d smooths of same variable", warn_msgs, fixed = TRUE)
   warn_msgs <- unique(warn_msgs[!repeated])
 
@@ -471,6 +509,8 @@ fit_gamm <- function(data,
       repeated_smooths    = any(repeated),
       smooth_type         = smooth_type,
       random_smooth       = random_smooth,
+      random_smooth_item  = random_smooth_item,
+      item_by_tone        = item_by_tone,
       col_names           = list(f0 = f0, time = time, token = token,
                                  tone = tone, speaker = speaker, item = item,
                                  duration = duration),
@@ -483,10 +523,58 @@ fit_gamm <- function(data,
       duration_by_tone    = duration_by_tone,
       duration_median     = if (!is.null(duration))
                               gamm_tone_durations(dat[fitted_row, , drop = FALSE]),
+      data_key            = gamm_data_key(dat[fitted_row, , drop = FALSE]),
+      predictor_keys      = gamm_predictor_keys(dat[fitted_row, , drop = FALSE],
+                                                all.vars(stats::as.formula(formula_str)),
+                                                list(time = time, tone = tone, speaker = speaker,
+                                                     item = item, duration = duration)),
       data_for_predict    = dat
     ),
     class = "shinytone_gamm"
   )
+}
+
+
+# TRUE when more than half of the items occur with two or more tones, so
+# that by-item smooths by tone have something to tell apart. An item with
+# one tone has its whole contour in the plain by-item smooth, and a few
+# tokens with another tone (relabelled in Curate, say) do not call for many
+# more coefficients. `item` and `tone` are those of the rows the model fits.
+# Internal helper for fit_gamm(); the GAMM tab's R code has the same rule.
+gamm_items_cross <- function(item, tone) {
+  pairs <- unique(data.frame(item = as.character(item), tone = as.character(tone)))
+  isTRUE(mean(table(pairs$item) > 1) > 0.5)
+}
+
+
+# What AIC needs to be the same in two models: the f0 series of the tokens,
+# which are also the AR1 series. The names of the tokens and their order do
+# not matter. With `value`, a predictor, the key is of that predictor's values
+# along each f0 series. `dat` holds the rows the model fits, sorted by token
+# and time. Internal helper for fit_gamm() and compare_gamm().
+gamm_data_key <- function(dat, value = NULL) {
+  if (!is.null(value) && !is.numeric(value)) value <- enc2utf8(as.character(value))
+  if (is.numeric(value)) value <- as.numeric(value)
+  f0   <- as.numeric(dat$.f0)
+  rows <- split(seq_along(f0), as.character(dat$.token))
+  rlang::hash(sort(vapply(rows, function(i) rlang::hash(list(f0[i], value[i])), character(1),
+                          USE.NAMES = FALSE), method = "radix"))
+}
+
+
+# A key for each predictor in the model, named by the user's columns. Two
+# fits with one formula can still be two models, as after tokens got another
+# tone label in Curate. Internal helper for fit_gamm().
+gamm_predictor_keys <- function(dat, model_vars, col_names) {
+  internal <- c(time = ".time_norm", tone = ".tone", speaker = ".speaker",
+                item = ".item", duration = ".duration")
+  used <- c(time = TRUE, tone = TRUE,
+            speaker  = any(c(".speaker", ".speaker_tone") %in% model_vars),
+            item     = ".item" %in% model_vars,
+            duration = ".duration" %in% model_vars)
+  roles <- names(internal)[used]
+  stats::setNames(vapply(roles, function(r) gamm_data_key(dat, dat[[internal[[r]]]]), character(1)),
+                  unlist(col_names[roles]))
 }
 
 
@@ -568,12 +656,12 @@ gamm_exclude_terms <- function(gamm_obj) {
   else if (random_smooth == "ref_diff")    exclude_terms <- "s(.time_norm,.speaker)"
   else if ("s(.speaker)" %in% labels)
     exclude_terms <- "s(.speaker)"
-  if ("s(.item)" %in% labels)
-    exclude_terms <- c(exclude_terms, "s(.item)")
+  exclude_terms <- c(exclude_terms,
+                     intersect(c("s(.item)", "s(.time_norm,.item)"), labels))
   if (!is.null(gamm_obj$col_names$duration) && !isTRUE(gamm_obj$duration_by_tone))
     exclude_terms <- c(exclude_terms, "s(.duration)")
   # A by-speaker smooth by tone (Speaker by Tone, and the second part of
-  # Speaker + Speaker by Tone) has one term per tone, such as
+  # Speaker + Speaker by Tone) or a by-item one has one term per tone, such as
   # s(.time_norm,.speaker):.tone_ordT2. predict() leaves a term out only by
   # its full name, so each of them is named too.
   by_tone <- labels[sub(":.*$", "", labels) %in% exclude_terms & !labels %in% exclude_terms]
@@ -628,7 +716,9 @@ build_gamm_display_formula <- function(smooth_type, random_smooth,
                                        k, bs,
                                        random_intercept_speaker,
                                        random_intercept_item,
-                                       duration_by_tone = FALSE) {
+                                       duration_by_tone = FALSE,
+                                       random_smooth_item = FALSE,
+                                       item_by_tone = FALSE) {
   tone_display <- if (smooth_type == "difference") paste0(tone, ".ord") else tone
 
   if (smooth_type == "separate") {
@@ -662,7 +752,12 @@ build_gamm_display_formula <- function(smooth_type, random_smooth,
   } else if (random_intercept_speaker) {
     randoms <- sprintf('s(%s, bs = "re")', speaker)
   }
-  if (random_intercept_item) {
+  if (random_smooth_item) {
+    randoms <- c(randoms,
+      sprintf('s(%s, %s, bs = "fs", m = 1, k = %d)', time, item, k),
+      if (item_by_tone)
+        sprintf('s(%s, %s, by = %s, bs = "fs", m = 1, k = %d)', time, item, tone_display, k))
+  } else if (random_intercept_item) {
     randoms <- c(randoms, sprintf('s(%s, bs = "re")', item))
   }
   if (length(randoms) > 0) {
@@ -1310,12 +1405,19 @@ qr_upper <- function(x)
 # the smooth are triangular in R already, so only those from the smooth on
 # need another QR.
 #
-# The values are mgcv's, except where smooths overlap completely, as a fixed
-# smooth and the by-speaker ones do. There mgcv's own values depend on
-# rounding, and move when the rows of the data are in another order.
-gamm_concurvity <- function(model) {
+# Columns that others reproduce are left out of each QR (`tol`), because a QR
+# gives such a column a direction of its own that comes from rounding. With
+# by-speaker and by-item smooths there are many. mgcv keeps them (tol = 0),
+# so its values depend there on the order of the rows. A by-item smooth by
+# tone also has columns that are all 0, for an item that never occurs with a
+# tone. mgcv::concurvity() stops at those ("singular matrix").
+gamm_concurvity <- function(model, tol = 1e-7) {
   R     <- gamm_model_r(model)
   p     <- ncol(R)
+  size  <- colSums(R^2)
+  q     <- qr(R, tol = tol, LAPACK = FALSE)
+  kept  <- q$pivot[seq_len(q$rank)]   # in order: each is new to those before it
+  R     <- qr.R(q)[seq_len(q$rank), order(q$pivot), drop = FALSE]
   first <- vapply(model$smooth, function(s) s$first.para, numeric(1))
   last  <- vapply(model$smooth, function(s) s$last.para, numeric(1))
   label <- vapply(model$smooth, function(s) s$label, character(1))
@@ -1327,15 +1429,23 @@ gamm_concurvity <- function(model) {
   out <- vapply(seq_along(first), function(i) {
     cols   <- first[i]:last[i]
     after  <- seq_len(p - last[i]) + last[i]
-    below  <- qr_upper(R[first[i]:p, c(after, cols), drop = FALSE])
-    at     <- length(after) + seq_along(cols)
-    shared <- rbind(R[seq_len(first[i] - 1), cols, drop = FALSE],
-                    below[seq_along(after), at, drop = FALSE])
-    own    <- below[at, at, drop = FALSE]
-    total  <- qr_upper(rbind(shared, own))
+    # The first `n` rows are what the columns before the smooth span
+    n      <- sum(kept < first[i])
+    below  <- R[n + seq_len(nrow(R) - n), , drop = FALSE]
+    after  <- after[colSums(below[, after, drop = FALSE]^2) > tol^2 * size[after]]
+    q      <- qr(below[, after, drop = FALSE], tol = tol, LAPACK = FALSE)
+    rest   <- qr.qty(q, below[, cols, drop = FALSE])
+    is_own <- seq_len(nrow(rest)) > q$rank
+    shared <- rbind(R[seq_len(n), cols, drop = FALSE], rest[!is_own, , drop = FALSE])
+    own    <- rest[is_own, , drop = FALSE]
     beta   <- stats::coef(model)[cols]
-    c(worst    = svd(forwardsolve(t(total), t(shared)))$d[1]^2,
-      observed = sum((shared %*% beta)^2) / sum((total %*% beta)^2),
+    # The largest share over all curves the smooth can draw, so over its
+    # columns without the redundant ones
+    total  <- qr(rbind(shared, own), tol = tol, LAPACK = FALSE)
+    basis  <- seq_len(total$rank)
+    c(worst    = svd(forwardsolve(t(qr.R(total)[basis, basis, drop = FALSE]),
+                                  t(shared[, total$pivot[basis], drop = FALSE])))$d[1]^2,
+      observed = sum((shared %*% beta)^2) / (sum((shared %*% beta)^2) + sum((own %*% beta)^2)),
       estimate = sum(shared^2) / (sum(shared^2) + sum(own^2)))
   }, numeric(3))
   colnames(out) <- label
@@ -1376,8 +1486,12 @@ gamm_concurvity <- function(model) {
 #' higher means more confounding between smooths), when it can be computed.
 #' It is worked out speaker by speaker, which takes far less memory on a
 #' large fit. Where smooths overlap completely, as a fixed smooth and the
-#' by-speaker ones do, the values can differ a little from \pkg{mgcv}'s.
-#' There \pkg{mgcv}'s own values depend on the order of the rows too.
+#' by-speaker ones do, \pkg{mgcv}'s values depend on the order of the rows.
+#' These do not, and can differ from them: by up to 0.04 for the default
+#' random smooths on three speakers of the sample data, and by more in small
+#' data sets, with separate smooths or with duration terms. When a speaker or
+#' an item never occurs with a tone that its smooths go by, \pkg{mgcv} stops,
+#' and this table is still given.
 #'
 #' The ACF is computed **per token** (the residuals are split by token and
 #' the within-token lag products are pooled, in the spirit of
@@ -1546,4 +1660,152 @@ diagnose_gamm <- function(gamm_obj) {
     ),
     class = "shinytone_gamm_diag"
   )
+}
+
+
+#' Compare GAMM fits by AIC
+#'
+#' @description
+#' Puts the AIC of two or more [fit_gamm()] models side by side, all with
+#' the same AR1 value. It can help to judge, for instance, whether the data
+#' support by-item smooths, or terms that let duration change each tone's
+#' contour. Read the result with the caution in Details.
+#'
+#' @details
+#' AIC values can be compared only when the models are fitted to the same f0
+#' values in the same rows and tokens, so anything else is an error.
+#'
+#' The AR1 value (`rho`) has to be the same too. [fit_gamm()] estimates it
+#' for each model from that model's residuals, and a small difference in
+#' `rho` can change AIC more than a term in the model does. Here every model
+#' is taken at one `rho`, by default that of the first. A model fitted with
+#' another value is fitted again with this one, which takes about as long as
+#' a fit without an AR1 correction.
+#'
+#' AIC is that of [mgcv::bam()]: the likelihood includes the AR1 part, and
+#' the degrees of freedom are the effective ones, corrected for the
+#' uncertainty in the smoothing parameters (Wood et al. 2016). There are no
+#' p-values. A test of two models with different fixed effects needs fits by
+#' maximum likelihood, which `bam(discrete = TRUE)` does not give.
+#'
+#' ## Reading the difference
+#'
+#' A lower AIC is better, but here AIC can favour the larger model when there
+#' is no effect. The models have no term for single tokens, so differences
+#' between tokens can pass for effects of their item or their duration.
+#'
+#' This was checked on [sample_f0], with the models of the example below. The
+#' item labels (`ipa`) were shuffled among the tokens of each speaker and
+#' tone, six times, so that no effect of item was left. By-item smooths still
+#' had the lower AIC, by 5 to 109 points. With the durations of the f0
+#' contours shuffled in the same way, `duration_by_tone = TRUE` had the lower
+#' AIC by 92 to 266 points. With the real labels and durations, the
+#' differences were 7,287 and 738. The same check on your own data shows how
+#' large a difference has to be.
+#'
+#' A lower AIC for by-item smooths does not have to come from contour shape.
+#' The smooths by tone also let an item's overall f0 differ between tones.
+#'
+#' AIC is a guide. The random effects should also follow from the design of
+#' the study.
+#'
+#' @param ... Two or more objects of class `"shinytone_gamm"` from
+#'   [fit_gamm()], or one list of them. Names, if given, label the rows. One
+#'   object gives its AIC at `rho`.
+#' @param rho The AR1 value for all models, between -1 and 1, where 0 is no
+#'   AR1 correction. The default, `NULL`, takes the first model's (0 when it
+#'   has none).
+#'
+#' @return A data frame with one row per model, in the order given, and the
+#'   columns
+#' * `model`: the name given, or `Model 1`, `Model 2`, and so on.
+#' * `formula`: the model formula with the user's column names.
+#' * `df`: effective degrees of freedom, as AIC counts them.
+#' * `AIC`: the AIC at the shared `rho`.
+#' * `delta_AIC`: the difference from the lowest AIC, which has 0.
+#'
+#' The shared `rho` is in its `rho` attribute.
+#'
+#' @seealso [fit_gamm()] for the fits, [diagnose_gamm()] to check each.
+#'
+#' @references
+#' Wood, S. N., Pya, N., & Säfken, B. (2016). Smoothing parameter and model
+#' selection for general smooth models. \emph{Journal of the American
+#' Statistical Association}, 111(516), 1548–1563.
+#' \doi{10.1080/01621459.2016.1180986}
+#'
+#' @examples
+#' \dontrun{
+#' data(sample_f0)
+#' normed <- normalise_f0(sample_f0, f0 = "f0_Hz",
+#'                        speaker = "speaker", tone = "tone")
+#' fit <- function(...) fit_gamm(normed, f0 = "f0_st", time = "time",
+#'                               token = "token", tone = "tone",
+#'                               speaker = "speaker", item = "ipa",
+#'                               smooth_type = "difference",
+#'                               random_smooth = "ref_diff",
+#'                               use_ar1 = TRUE, ...)
+#' compare_gamm("item intercept" = fit(),
+#'              "item smooths"   = fit(random_smooth_item = TRUE))
+#' }
+#' @export
+compare_gamm <- function(..., rho = NULL) {
+  fits <- list(...)
+  is_fit <- function(x) inherits(x, "shinytone_gamm")
+  if (length(fits) == 1 && !is_fit(fits[[1]]) && is.list(fits[[1]])) fits <- fits[[1]]
+  if (!length(fits) || !all(vapply(fits, is_fit, logical(1)))) {
+    stop("Pass shinytone_gamm objects from fit_gamm().", call. = FALSE)
+  }
+  labels <- names(fits)
+  if (is.null(labels)) labels <- rep("", length(fits))
+  blank  <- is.na(labels) | !nzchar(labels)
+  labels[blank] <- paste("Model", seq_along(fits))[blank]
+
+  own_rho <- function(fit) if (is.null(fit$rho)) 0 else as.numeric(fit$rho)
+  if (is.null(rho)) rho <- own_rho(fits[[1]])
+  if (!is.numeric(rho) || length(rho) != 1 || !is.finite(rho) || abs(rho) >= 1) {
+    stop("`rho` must be one number between -1 and 1.", call. = FALSE)
+  }
+
+  # A fit saved before fit_gamm() kept the key has it worked out here
+  keys  <- vapply(fits, function(fit)
+    if (is.null(fit$data_key)) gamm_data_key(gamm_fit_rows(fit)) else fit$data_key,
+    character(1))
+  other <- labels[keys != keys[[1]]]
+  if (length(other)) {
+    stop("AIC can compare only models fitted to the same f0 values in the same rows and tokens. ",
+         "Not the same as in ", labels[1], ": ", paste(other, collapse = ", "), ".",
+         call. = FALSE)
+  }
+
+  # One refitted model in memory at a time
+  rows <- lapply(fits, function(fit) {
+    model <- if (abs(own_rho(fit) - rho) < 1e-10) fit$model else gamm_refit(fit, rho)
+    data.frame(formula = fit$formula_str,
+               df      = attr(stats::logLik(model), "df"),
+               AIC     = stats::AIC(model),
+               stringsAsFactors = FALSE)
+  })
+  out <- cbind(model = labels, do.call(rbind, rows))
+  out$delta_AIC <- out$AIC - min(out$AIC)
+  rownames(out) <- NULL
+  attr(out, "rho") <- rho
+  out
+}
+
+
+# The model of a fit_gamm() object again, with another AR1 value. The
+# warning about repeated smooths is expected (see fit_gamm()) and dropped;
+# any other is passed on. Internal helper for compare_gamm().
+gamm_refit <- function(fit, rho) {
+  dat <- fit$data_for_predict
+  fo  <- stats::formula(fit$model)
+  environment(fo) <- environment()   # where bam() looks up AR.start
+  withCallingHandlers(
+    mgcv::bam(fo, data = dat, rho = rho,
+              AR.start = dat$.start_event, discrete = TRUE),
+    warning = function(w) {
+      if (grepl("repeated 1-d smooths of same variable", conditionMessage(w), fixed = TRUE))
+        invokeRestart("muffleWarning")
+    })
 }

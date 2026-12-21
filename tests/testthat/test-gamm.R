@@ -24,6 +24,35 @@ make_gamm_data <- function(n_speakers = 4, n_tones = 3, n_items = 4,
   }))
 }
 
+# Items that occur with every tone ("w1"), or with one tone each ("w1_T1")
+item_fit <- function(nested = FALSE, ..., smooth_type = "difference", random_smooth = "speaker",
+                     use_ar1 = FALSE, data = make_gamm_data()) {
+  if (nested) data$item <- paste(data$item, data$tone, sep = "_")
+  suppressWarnings(fit_gamm(data, f0 = "f0", time = "time", token = "token", tone = "tone",
+                            speaker = "speaker", item = "item", k = 5, smooth_type = smooth_type,
+                            random_smooth = random_smooth, use_ar1 = use_ar1, ...))
+}
+
+# The definition of the concurvity measures, worked out on the whole model
+# matrix: the share of a smooth in the space that all other columns span.
+# qr() leaves out the columns that others reproduce.
+exact_concurvity <- function(model) {
+  X     <- stats::model.matrix(model)
+  span  <- function(Z) { q <- qr(Z, tol = 1e-7); qr.Q(q)[, seq_len(q$rank), drop = FALSE] }
+  # mgcv's "para" is the intercept alone
+  cols  <- c(1, lapply(model$smooth, function(s) s$first.para:s$last.para))
+  out   <- vapply(cols, function(i) {
+    Xi <- X[, i, drop = FALSE]
+    Q  <- span(X[, -i, drop = FALSE])
+    f  <- Xi %*% stats::coef(model)[i]
+    c(worst    = svd(crossprod(Q, span(Xi)))$d[1]^2,
+      observed = sum(crossprod(Q, f)^2) / sum(f^2),
+      estimate = sum(crossprod(Q, Xi)^2) / sum(Xi^2))
+  }, numeric(3))
+  colnames(out) <- c("para", vapply(model$smooth, function(s) s$label, ""))
+  out
+}
+
 test_that("fit_gamm returns a shinytone_gamm object (separate smooths)", {
   df <- make_gamm_data()
   fit <- suppressMessages(suppressWarnings(
@@ -582,12 +611,37 @@ test_that("concurvity is mgcv's, without the whole model matrix in memory", {
     # The smooths overlap completely here, so mgcv's values move with the
     # order of the rows. The table is the same to about that much.
     full <- tryCatch(mgcv::concurvity(fit$model, full = TRUE), error = function(e) NULL)
-    ours <- tryCatch(gamm_concurvity(fit$model), error = function(e) NULL)
-    expect_identical(is.null(ours), is.null(full), info = rs)
+    ours <- gamm_concurvity(fit$model)
     if (!is.null(full)) {
       expect_identical(dimnames(ours), dimnames(full))
       expect_lt(max(abs(ours - full)), 0.15, label = rs)
     }
+    expect_equal(ours, exact_concurvity(fit$model), tolerance = 1e-6, info = rs)
+  }
+})
+
+test_that("concurvity is given with by-item smooths, and not moved by the row order", {
+  skip_if_not_installed("mgcv")
+  d <- make_gamm_data()
+  # As [ma] in the sample data, one item lacks a tone: its columns in that
+  # tone's smooth are all 0, where mgcv::concurvity() stops
+  d <- d[!(d$item == "w1" & d$tone == "T3"), ]
+  for (st in c("difference", "separate")) {
+    fit <- item_fit(random_smooth_item = TRUE, random_smooth = "ref_diff", smooth_type = st, data = d)
+    expect_true(fit$item_by_tone)
+    X <- stats::model.matrix(fit$model)
+    expect_gt(sum(colSums(X != 0) == 0), 0)
+    expect_error(mgcv::concurvity(fit$model, full = TRUE), "singular")
+    ours <- gamm_concurvity(fit$model)
+    expect_equal(ours, exact_concurvity(fit$model), tolerance = 1e-6, info = st)
+    expect_true(all(ours >= 0 & ours <= 1 + 1e-8))
+    expect_identical(ncol(diagnose_gamm(fit)$concurvity), length(fit$model$smooth) + 2L)
+
+    # The model matrix of the same model with its rows in another order
+    other <- fit$model
+    set.seed(1)
+    other$model <- other$model[sample(nrow(other$model)), ]
+    expect_equal(gamm_concurvity(other), ours, tolerance = 1e-6, info = st)
   }
 })
 
@@ -1268,4 +1322,169 @@ test_that("fit_gamm keeps every other warning, each once", {
   expect_identical(fit$convergence_warning,
                    c("fitting terminated with step failure", "only in the first fit"))
   expect_true(fit$repeated_smooths)
+})
+
+test_that("random_smooth_item gives items their own contour shapes, by tone when they cross", {
+  skip_if_not_installed("mgcv")
+  random <- function(fit) {
+    sm <- fit$model$smooth
+    vapply(sm, function(s) s$label, "")[
+      vapply(sm, function(s) inherits(s, c("fs.interaction", "random.effect")), NA)]
+  }
+  one <- 's(time, item, bs = "fs", m = 1, k = 5)'
+  for (st in c("difference", "separate")) {
+    by <- if (st == "difference") "tone.ord" else "tone"
+    two <- sprintf('s(time, item, by = %s, bs = "fs", m = 1, k = 5)', by)
+
+    crossed <- item_fit(random_smooth_item = TRUE, smooth_type = st)
+    expect_true(crossed$random_smooth_item)
+    expect_true(crossed$item_by_tone)
+    expect_true(endsWith(crossed$formula_str, paste(one, "+", two)), info = st)
+    nested <- item_fit(nested = TRUE, random_smooth_item = TRUE, smooth_type = st)
+    expect_false(nested$item_by_tone)
+    expect_true(endsWith(nested$formula_str, paste("+", one)), info = st)
+
+    for (fit in list(crossed, nested)) {
+      # The item smooth replaces the item intercept, and the curves leave out
+      # every random effect
+      expect_no_match(fit$formula_str, 'bs = "re"', fixed = TRUE)
+      expect_false("s(.item)" %in% random(fit))
+      expect_setequal(gamm_exclude_terms(fit), random(fit))
+      p  <- predict_gamm(fit, n = 9)
+      tn <- unique(as.character(p$tone))[2]
+      nd <- gamm_newdata(fit, tn, p$time[p$tone == tn])
+      nd$.item[] <- levels(nd$.item)[2]
+      expect_equal(p$f0_predicted[p$tone == tn],
+                   as.numeric(stats::predict(fit$model, nd, exclude = random(fit))))
+    }
+  }
+
+  # The default keeps the intercept, and the model of before
+  fit <- item_fit()
+  expect_false(fit$random_smooth_item)
+  expect_false(fit$item_by_tone)
+  expect_true(endsWith(fit$formula_str, '+ s(item, bs = "re")'))
+  # The item smooth stands without random_intercept_item too
+  expect_match(item_fit(random_smooth_item = TRUE, random_intercept_item = FALSE)$formula_str,
+               one, fixed = TRUE)
+  expect_error(item_fit(random_smooth_item = NA), "`random_smooth_item` must be TRUE or FALSE")
+
+  # The diagnostics give no k verdict on an item smooth, as on a speaker one
+  k <- diagnose_gamm(item_fit(random_smooth_item = TRUE))$k_check
+  expect_true(all(k$k_flag[grepl("item", k$Smooth)] == "na"))
+  expect_true(any(grepl("s(time,item)", k$Smooth, fixed = TRUE)))
+})
+
+test_that("items cross with tones when more than half of them have two or more", {
+  expect_true(gamm_items_cross(c("a", "a", "b", "b", "c"), c(1, 2, 1, 2, 1)))
+  expect_false(gamm_items_cross(c("a", "a", "b"), c(1, 2, 1)))       # half is not enough
+  expect_false(gamm_items_cross(c("a", "b", "c"), c(1, 2, 3)))
+  expect_false(gamm_items_cross(c("a", "a", "a"), c(1, 1, 1)))
+  expect_true(gamm_items_cross(factor(c("a", "a")), factor(c("x", "y"))))
+  expect_false(gamm_items_cross(character(0), character(0)))
+
+  # Only rows the model fits count: an item's second tone without f0 does not
+  skip_if_not_installed("mgcv")
+  d <- make_gamm_data()
+  keep <- d$tone == c("T1", "T2", "T3", "T1")[match(d$item, unique(d$item))]
+  expect_false(item_fit(random_smooth_item = TRUE, random_smooth = "none",
+                        data = transform(d, f0 = ifelse(keep, f0, NA)))$item_by_tone)
+})
+
+test_that("compare_gamm gives each model's AIC at one AR1 value", {
+  skip_if_not_installed("mgcv")
+  a <- item_fit(use_ar1 = TRUE)
+  b <- item_fit(use_ar1 = TRUE, random_smooth_item = TRUE)
+  expect_false(isTRUE(all.equal(a$rho, b$rho)))
+
+  out <- compare_gamm(a, "item smooths" = b)
+  expect_identical(names(out), c("model", "formula", "df", "AIC", "delta_AIC"))
+  expect_identical(out$model, c("Model 1", "item smooths"))
+  expect_identical(out$formula, c(a$formula_str, b$formula_str))
+  expect_identical(attr(out, "rho"), a$rho)
+  expect_equal(out$delta_AIC, out$AIC - min(out$AIC))
+  # The first model as it is, the second fitted again with the first's rho
+  expect_equal(out$AIC[1], stats::AIC(a$model))
+  dat <- b$data_for_predict
+  fo  <- stats::as.formula(paste(deparse(stats::formula(b$model)), collapse = " "))
+  again <- suppressWarnings(mgcv::bam(fo, data = dat, rho = a$rho, AR.start = dat$.start_event,
+                                      discrete = TRUE))
+  expect_equal(out$AIC[2], stats::AIC(again))
+  expect_equal(out$df[2], attr(stats::logLik(again), "df"))
+  expect_false(isTRUE(all.equal(out$AIC[2], stats::AIC(b$model))))
+
+  # AIC has the AR1 part of the likelihood, worked out by hand
+  e  <- again$std.rsd
+  n  <- length(e)
+  ll <- -n / 2 * (log(2 * pi * sum(e^2) / n) + 1) -
+    (n - length(unique(b$data_for_predict$token))) / 2 * log(1 - a$rho^2)
+  expect_equal(out$AIC[2], 2 * out$df[2] - 2 * ll, tolerance = 1e-6)
+
+  # A list of fits, one fit at a given rho, and a fit without AR1
+  expect_equal(compare_gamm(list(a, "item smooths" = b)), out)
+  one <- compare_gamm(b, rho = a$rho)
+  expect_equal(one$AIC, out$AIC[2])
+  expect_identical(one$delta_AIC, 0)
+  plain <- item_fit()
+  expect_identical(attr(compare_gamm(plain, b), "rho"), 0)
+  expect_equal(compare_gamm(a, plain)$AIC, rep(out$AIC[1], 2), tolerance = 1e-8)
+
+  # No warning about the repeated smooths from the refit
+  expect_no_warning(compare_gamm(a, b))
+})
+
+test_that("a fit has a key for each predictor in the model", {
+  skip_if_not_installed("mgcv")
+  d <- make_gamm_data()
+  a <- item_fit(data = d)
+  expect_identical(names(a$predictor_keys), c("time", "tone", "speaker", "item"))
+  # Other tone labels are the same f0 data, and another model
+  d$tone[d$token == d$token[1]] <- "T2"
+  b <- item_fit(data = d)
+  expect_identical(b$data_key, a$data_key)
+  expect_identical(names(which(b$predictor_keys != a$predictor_keys)), "tone")
+  expect_false(isTRUE(all.equal(diff(compare_gamm(a, b)$AIC), 0)))
+  # Only what the model has
+  c <- item_fit(data = d, random_smooth = "none", random_intercept_speaker = FALSE,
+                random_intercept_item = FALSE)
+  expect_identical(names(c$predictor_keys), c("time", "tone"))
+  expect_identical(names(item_fit(data = d, random_smooth = "speaker_tone")$predictor_keys),
+                   c("time", "tone", "speaker", "item"))
+})
+
+test_that("compare_gamm refuses other data and other objects", {
+  skip_if_not_installed("mgcv")
+  d <- make_gamm_data()
+  a <- item_fit(data = d)
+  expect_error(compare_gamm(), "Pass shinytone_gamm objects")
+  expect_error(compare_gamm(a, a$model), "Pass shinytone_gamm objects")
+  expect_error(compare_gamm(a, rho = 1), "`rho` must be one number between -1 and 1")
+  expect_error(compare_gamm(a, rho = "0.8"), "`rho` must be one number between -1 and 1")
+
+  fewer <- d
+  fewer$f0[1] <- NA
+  other <- transform(d, f0 = f0 + 1)
+  expect_error(compare_gamm(a, fewer = item_fit(data = fewer)),
+               "in the same rows and tokens. Not the same as in Model 1: fewer.", fixed = TRUE)
+  expect_error(compare_gamm(a, a, item_fit(data = other)), "Model 1: Model 3.", fixed = TRUE)
+  # The order of the rows in the file does not matter
+  expect_identical(item_fit(data = d[rev(seq_len(nrow(d))), ])$data_key, a$data_key)
+  # Nor does the order of the tokens' levels, or their encoding
+  lev <- transform(d, token = factor(token, levels = rev(unique(token))))
+  expect_identical(item_fit(data = lev)$data_key, a$data_key)
+  tok <- c("b", "a\u6bcd", "a\u6bcd")
+  nat <- rawToChar(charToRaw(tok[2]))   # UTF-8 without a mark
+  key <- gamm_data_key(data.frame(.token = tok, .f0 = 1:3))
+  expect_identical(gamm_data_key(data.frame(.token = c("b", nat, nat), .f0 = 1:3)), key)
+  expect_identical(gamm_data_key(data.frame(.token = tok[c(2, 3, 1)], .f0 = c(2, 3, 1))), key)
+  # Nor do their names, as with a second token column. Which frames make up
+  # a token does matter, as the AR1 series change.
+  ren <- transform(d, token = as.integer(factor(token, levels = sample(unique(token)))))
+  expect_identical(item_fit(data = ren)$data_key, a$data_key)
+  expect_identical(item_fit(data = ren)$predictor_keys, a$predictor_keys)
+  expect_false(identical(gamm_data_key(data.frame(.token = c("b", "b", "c"), .f0 = 1:3)), key))
+  # A fit saved before the key was kept
+  old <- a
+  old$data_key <- NULL
+  expect_equal(compare_gamm(old, a), compare_gamm(a, a))
 })

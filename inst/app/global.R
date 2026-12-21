@@ -1430,6 +1430,34 @@ cjk_family_theme <- function(p) {
 }
 
 # ---------------------------------------------------------------------------
+# The online app (shinyapps.io) has a fixed amount of memory and closes when
+# an analysis needs more. Users are told so before a large GAMM (GAMM tab)
+# and when the app has disconnected (ui.R). Local users see neither.
+# ---------------------------------------------------------------------------
+online_memory     <- "1 GB"   # of the shinyapps.io plan
+local_install_url <- "https://github.com/chenchenzi/citationtone_hub#2-local-r-package-full-control"
+
+# `host` is session$clientData$url_hostname. ui.R has the same test in
+# JavaScript.
+app_is_online <- function(host)
+  length(host) == 1 && grepl("(^|[.])shinyapps[.]io$", host, ignore.case = TRUE)
+
+# What a GAMM, its plots and its diagnostics add to the memory of the loaded
+# app, in MB: it grows with rows x coefficients, and the duration x tone
+# plots take some more. Fitted to ten models on the sample data (8,000 to
+# 36,000 rows, 200 to 1,400 coefficients, macOS), and within 20% of each up
+# to the diagnostics. Fitting again in the same session took a little more.
+gamm_memory_mb <- function(rows, coefs, dur_by_tone = FALSE)
+  170 + 21 * rows * coefs / 1e6 + 330 * dur_by_tone
+
+# TRUE when the online app may not have room for that. The app with its data
+# took about 600 MB in the same measurements, which leaves about 400 MB of
+# 1 GB. At 350, the limit parts the seven models that went over 1 GB, some
+# of them only when fitted again, from the three that did not.
+gamm_needs_local <- function(rows, coefs, dur_by_tone = FALSE)
+  isTRUE(gamm_memory_mb(rows, coefs, dur_by_tone) > 350)
+
+# ---------------------------------------------------------------------------
 # Make the package's analytical functions (normalise_f0, fit_gca, ...)
 # reachable from the running app. Three launch paths to support:
 #
