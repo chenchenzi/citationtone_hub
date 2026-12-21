@@ -1184,13 +1184,13 @@ test_that("GAMM: a duration column without Duration x tone has no duration plot"
   })
 })
 
-test_that("GAMM: the guide says what the plots under the curves show", {
+test_that("GAMM: the guide says what the analyses show, the curves first", {
   srv <- gamm_c_server(gamm_c_data())
   shiny::testServer(srv$server, {
     html <- gsub("[[:space:]]+", " ", gamm_c_html(output$gamm_guide))
-    expect_match(html, "<strong[^>]*>Under the curves:</strong>")
+    expect_match(html, "<strong[^>]*>Analyses:</strong> <ul[^>]*> <li> <strong>Predicted curves:</strong> the average f0 contour")
     expect_match(html, paste0("<strong>How duration changes each tone:</strong> with ",
-                              "<strong>Duration \u00d7 tone</strong> , each tone at the 10th"),
+                              "<strong>Duration \u00d7 tone</strong>, each tone at the 10th"),
                  fixed = TRUE)
     expect_match(html, paste("The heatmaps below them show predicted f0 at every duration from the 5th",
                              "to the 95th percentile."),
