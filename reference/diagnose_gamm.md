@@ -82,9 +82,12 @@ a GAMM fit can be trusted:
 with `full = TRUE` (0-1, higher means more confounding between smooths),
 when it can be computed. It is worked out speaker by speaker, which
 takes far less memory on a large fit. Where smooths overlap completely,
-as a fixed smooth and the by-speaker ones do, the values can differ a
-little from mgcv's. There mgcv's own values depend on the order of the
-rows too.
+as a fixed smooth and the by-speaker ones do, mgcv's values depend on
+the order of the rows. These do not, and can differ from them: by up to
+0.04 for the default random smooths on three speakers of the sample
+data, and by more in small data sets, with separate smooths or with
+duration terms. When a speaker or an item never occurs with a tone that
+its smooths go by, mgcv stops, and this table is still given.
 
 The ACF is computed **per token** (the residuals are split by token and
 the within-token lag products are pooled, in the spirit of

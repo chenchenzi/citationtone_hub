@@ -34,7 +34,8 @@ fit_gamm(
   random_smooth = c("none", "speaker", "speaker_tone", "speaker_by_tone", "ref_diff"),
   use_ar1 = FALSE,
   time_normalised = c("auto", "no", "yes", "sequential"),
-  duration_by_tone = FALSE
+  duration_by_tone = FALSE,
+  random_smooth_item = FALSE
 )
 ```
 
@@ -106,6 +107,12 @@ fit_gamm(
   interactions by tone (see Duration in Details). Needs a `duration`
   column. Default `FALSE`, which gives `s(duration)` alone.
 
+- random_smooth_item:
+
+  Logical. If `TRUE`, items can differ in contour shape, with by-item
+  random smooths in place of the item intercept (see Items in Details).
+  Default `FALSE`.
+
 ## Value
 
 An S3 object of class `"shinytone_gamm"`, a list with:
@@ -123,11 +130,14 @@ An S3 object of class `"shinytone_gamm"`, a list with:
 
 - `repeated_smooths`: `TRUE` when mgcv warned that the "model has
   repeated 1-d smooths of same variable". You can ignore this warning.
-  It only indicates that the model has smooths over time in both the
-  random effects and the fixed effects (Wieling 2025).
+  It only indicates that several smooths in the model are over time, in
+  the fixed effects and the random effects (Wieling 2025).
 
 - `smooth_type`, `random_smooth`: passed through (needed by
   [`predict_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm.md)).
+
+- `random_smooth_item`: passed through. `item_by_tone` is `TRUE` when
+  the model has by-item smooths by tone as well.
 
 - `col_names`: original column names, for back-mapping.
 
@@ -160,6 +170,12 @@ An S3 object of class `"shinytone_gamm"`, a list with:
 - `duration_median`: with a duration column, the median token duration
   of each tone (one value per token, over the rows the model fits), as a
   numeric vector named by tone, in tone level order; else `NULL`.
+
+- `data_key`: a hash of the f0 values of each token the model is fitted
+  to, which
+  [`compare_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/compare_gamm.md)
+  checks. `predictor_keys` has one for each predictor in the model,
+  named by its column.
 
 ## Details
 
@@ -253,9 +269,24 @@ Following Sóskuthy (2021), several patterns are supported via
 - `"ref_diff"`: reference by-speaker smooth plus tone-difference random
   smooths, matched to `smooth_type = "difference"`.
 
-- `"none"`: only the random-effect intercepts (if any) are included.
+- `"none"`: no by-speaker random smooth. Speakers get a random intercept
+  if `random_intercept_speaker` is `TRUE`.
 
 Refer to Sóskuthy (2021) for guidance on choosing between these.
+
+### Items
+
+An item is the word or syllable type that several tokens share. By
+default items get a random intercept, `s(item, bs = "re")`: an item can
+have a higher or lower f0 overall, and its contour shape is that of the
+other items with the same tone. With `random_smooth_item = TRUE`, items
+can differ in contour shape too. The model then has
+`s(time, item, bs = "fs", m = 1)`, which includes the intercepts, in
+place of that term. When more than half of the items occur with two or
+more tones (a syllable without its tone, say), it also has the same
+smooth `by` tone, so that an item's overall f0 and its shape can differ
+between its tones. When each item has one tone (a Chinese character,
+say), the first smooth is enough.
 
 ### Duration
 
@@ -305,6 +336,9 @@ Acoustical Society of America*, 156(4), 2538–2565.
 
 - [`predict_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm.md)
   for per-tone prediction on a time grid.
+
+- [`compare_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/compare_gamm.md)
+  to compare models by AIC.
 
 - [`fit_gca()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gca.md)
   for the polynomial-based mixed-effects alternative.

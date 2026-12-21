@@ -93,7 +93,8 @@ with an AR1 correlation. For non-standard model structures, call
 <span>  random_smooth <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"none"</span>, <span class="st">"speaker"</span>, <span class="st">"speaker_tone"</span>, <span class="st">"speaker_by_tone"</span>, <span class="st">"ref_diff"</span><span class="op">)</span>,</span>
 <span>  use_ar1 <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  time_normalised <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"auto"</span>, <span class="st">"no"</span>, <span class="st">"yes"</span>, <span class="st">"sequential"</span><span class="op">)</span>,</span>
-<span>  duration_by_tone <span class="op">=</span> <span class="cn">FALSE</span></span>
+<span>  duration_by_tone <span class="op">=</span> <span class="cn">FALSE</span>,</span>
+<span>  random_smooth_item <span class="op">=</span> <span class="cn">FALSE</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -166,6 +167,12 @@ tone's contour. The model then adds duration smooths by tone and
 Needs a <code>duration</code> column. Default <code>FALSE</code>, which gives <code>s(duration)</code>
 alone.</p></dd>
 
+
+<dt id="arg-random-smooth-item">random_smooth_item<a class="anchor" aria-label="anchor" href="#arg-random-smooth-item"></a></dt>
+<dd><p>Logical. If <code>TRUE</code>, items can differ in contour
+shape, with by-item random smooths in place of the item intercept (see
+Items in Details). Default <code>FALSE</code>.</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
@@ -177,10 +184,12 @@ fitting, each once, as a character vector. The warning in
 <code>repeated_smooths</code> is not among them.</p></li>
 <li><p><code>repeated_smooths</code>: <code>TRUE</code> when <span class="pkg">mgcv</span> warned that the "model has
 repeated 1-d smooths of same variable". You can ignore this warning. It
-only indicates that the model has smooths over time in both the random
-effects and the fixed effects (Wieling 2025).</p></li>
+only indicates that several smooths in the model are over time, in the
+fixed effects and the random effects (Wieling 2025).</p></li>
 <li><p><code>smooth_type</code>, <code>random_smooth</code>: passed through (needed by
 <code><a href="predict_gamm.html">predict_gamm()</a></code>).</p></li>
+<li><p><code>random_smooth_item</code>: passed through. <code>item_by_tone</code> is <code>TRUE</code> when the
+model has by-item smooths by tone as well.</p></li>
 <li><p><code>col_names</code>: original column names, for back-mapping.</p></li>
 <li><p><code>time_prenormalised</code>: logical; was the time column used as-is
 because it was already normalised (to <code>[0, 1]</code>, or as a sequential
@@ -203,6 +212,9 @@ tone (<code>FALSE</code> without a duration column).</p></li>
 <li><p><code>duration_median</code>: with a duration column, the median token duration
 of each tone (one value per token, over the rows the model fits), as a
 numeric vector named by tone, in tone level order; else <code>NULL</code>.</p></li>
+<li><p><code>data_key</code>: a hash of the f0 values of each token the model is fitted
+to, which <code><a href="compare_gamm.html">compare_gamm()</a></code> checks. <code>predictor_keys</code> has one for each
+predictor in the model, named by its column.</p></li>
 </ul></div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
@@ -281,8 +293,24 @@ own random curve.</p></li>
 <li><p><code>"speaker_by_tone"</code>: by-speaker factor smooths separately per tone.</p></li>
 <li><p><code>"ref_diff"</code>: reference by-speaker smooth plus tone-difference
 random smooths, matched to <code>smooth_type = "difference"</code>.</p></li>
-<li><p><code>"none"</code>: only the random-effect intercepts (if any) are included.</p></li>
+<li><p><code>"none"</code>: no by-speaker random smooth. Speakers get a random intercept
+if <code>random_intercept_speaker</code> is <code>TRUE</code>.</p></li>
 </ul><p>Refer to Sóskuthy (2021) for guidance on choosing between these.</p>
+</div>
+
+<div class="section">
+<h3 id="items">Items<a class="anchor" aria-label="anchor" href="#items"></a></h3>
+
+
+<p>An item is the word or syllable type that several tokens share. By
+default items get a random intercept, <code>s(item, bs = "re")</code>: an item can
+have a higher or lower f0 overall, and its contour shape is that of the
+other items with the same tone. With <code>random_smooth_item = TRUE</code>, items
+can differ in contour shape too. The model then has <code>s(time, item, bs = "fs", m = 1)</code>, which includes the intercepts, in place of that term.
+When more than half of the items occur with two or more tones (a syllable
+without its tone, say), it also has the same smooth <code>by</code> tone, so that an
+item's overall f0 and its shape can differ between its tones. When each
+item has one tone (a Chinese character, say), the first smooth is enough.</p>
 </div>
 
 <div class="section">
@@ -327,6 +355,7 @@ tone production studies: Methodology and recommendations.
     <h2 id="see-also">See also<a class="anchor" aria-label="anchor" href="#see-also"></a></h2>
     <div class="dont-index">
 <ul><li><p><code><a href="predict_gamm.html">predict_gamm()</a></code> for per-tone prediction on a time grid.</p></li>
+<li><p><code><a href="compare_gamm.html">compare_gamm()</a></code> to compare models by AIC.</p></li>
 <li><p><code><a href="fit_gca.html">fit_gca()</a></code> for the polynomial-based mixed-effects alternative.</p></li>
 </ul></div>
     </div>

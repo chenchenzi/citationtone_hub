@@ -5,8 +5,8 @@
 - GAMM: the warning “model has repeated 1-d smooths of same variable” is
   now a short grey note. It came up with the tab’s default settings, in
   a yellow box that suggested reducing *k* or removing random smooths.
-  You can ignore it. It only indicates that the model has smooths over
-  time in both the random effects and the fixed effects ([Wieling,
+  You can ignore it. It only indicates that several smooths in the model
+  are over time, in the fixed effects and the random effects ([Wieling,
   2025](https://www.let.rug.nl/wieling/Statistics/GAM-Intro/lab/#comparing-faith-and-fate)).
   Estimates do not change. The yellow box stays for other warnings and
   now lists all of them, not only the last. In R,
@@ -33,16 +33,38 @@
   check took 1.3 GB for a fit with *Duration × tone* on 36,000 rows, and
   now takes 0.25 GB and less than half the time. Its values are those of
   [`mgcv::concurvity()`](https://rdrr.io/pkg/mgcv/man/concurvity.html).
-  Where smooths overlap completely, they can differ a little (by up to
-  0.03 in that fit), as mgcv’s own values then depend on the order of
-  the rows.
-- GAMM: the guide now explains what an item is, with `ipa` in the sample
-  data as the example, and that items get a random intercept. Items can
-  differ in overall f0, but not in contour shape. The guide and *Show R
-  code* give the mgcv terms that let items differ in shape too, for
-  users to fit in R. The app does not fit them. The exported code now
-  finds the random effects by speaker and item, so its curves still
-  leave them out after such a change.
+  Where smooths overlap completely, mgcv’s values depend on the order of
+  the rows. The app’s do not, and can differ from them, mostly in small
+  data sets.
+- GAMM: a random smooth for items. Items have a random intercept, so
+  they can differ in overall f0 but not in contour shape. The new *Item*
+  box under *Random smooth (item)* lets them differ in shape too, with
+  `s(time, item, bs = "fs", m = 1)` in place of the intercept. When more
+  than half of the items occur with two or more tones, as `ipa` does in
+  the sample data, the same smooth by tone is added, so an item’s
+  overall f0 and shape can differ between its tones. The box is not
+  ticked by default, as the model takes longer to fit. In R, use
+  `fit_gamm(random_smooth_item = TRUE)`. The guide now explains what an
+  item is.
+- GAMM: model comparison. *Add to comparison* puts the fitted model in a
+  table. Change a setting, fit again and add that model too. The table
+  shows the terms that differ, the effective degrees of freedom and the
+  AIC. All models are compared with one AR1 value, as a small difference
+  in it can change AIC more than a term in the model does. A note under
+  the table says that AIC can favour a larger model when there is no
+  effect, with figures from the sample data. The table can be downloaded
+  as a CSV file. In R, use the new
+  [`compare_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/compare_gamm.md).
+- The online app now recommends the local version before a GAMM that may
+  need more memory than it has (1 GB), and again before the diagnostics
+  of such a model. The size is worked out from the rows, the number of
+  coefficients and the duration terms. When the online app has
+  disconnected, a card in place of the grey page says why this can
+  happen and how to install the local version. The local app shows none
+  of these.
+- GAMM: the code from *Show R code* now finds the random effects by
+  speaker and item, so its curves still leave them out after the user
+  changes those terms.
 
 ## shinytone 1.1.0
 

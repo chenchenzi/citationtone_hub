@@ -111,8 +111,12 @@ turning on.</p></li>
 higher means more confounding between smooths), when it can be computed.
 It is worked out speaker by speaker, which takes far less memory on a
 large fit. Where smooths overlap completely, as a fixed smooth and the
-by-speaker ones do, the values can differ a little from <span class="pkg">mgcv</span>'s.
-There <span class="pkg">mgcv</span>'s own values depend on the order of the rows too.</p>
+by-speaker ones do, <span class="pkg">mgcv</span>'s values depend on the order of the rows.
+These do not, and can differ from them: by up to 0.04 for the default
+random smooths on three speakers of the sample data, and by more in small
+data sets, with separate smooths or with duration terms. When a speaker or
+an item never occurs with a tone that its smooths go by, <span class="pkg">mgcv</span> stops,
+and this table is still given.</p>
 <p>The ACF is computed <strong>per token</strong> (the residuals are split by token and
 the within-token lag products are pooled, in the spirit of
 <code>itsadug::acf_resid()</code>) so that token boundaries do not contaminate the

@@ -171,6 +171,8 @@ diagnostics.
   : Predict each tone's f0 over a grid of time and duration
 - [`gamm_tone_differences()`](https://chenchenzi.github.io/citationtone_hub/reference/gamm_tone_differences.md)
   : Pairwise differences between the predicted tone contours of a GAMM
+- [`compare_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/compare_gamm.md)
+  : Compare GAMM fits by AIC
 - [`diagnose_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/diagnose_gamm.md)
   : Diagnose a fitted GAMM
 
