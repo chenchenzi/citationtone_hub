@@ -94,7 +94,7 @@ with an AR1 correlation. For non-standard model structures, call
 <span>  use_ar1 <span class="op">=</span> <span class="cn">FALSE</span>,</span>
 <span>  time_normalised <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"auto"</span>, <span class="st">"no"</span>, <span class="st">"yes"</span>, <span class="st">"sequential"</span><span class="op">)</span>,</span>
 <span>  duration_by_tone <span class="op">=</span> <span class="cn">FALSE</span>,</span>
-<span>  random_smooth_item <span class="op">=</span> <span class="cn">FALSE</span></span>
+<span>  random_smooth_item <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"none"</span>, <span class="st">"item"</span>, <span class="st">"item_tone"</span>, <span class="st">"item_by_tone"</span>, <span class="st">"ref_diff"</span><span class="op">)</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -169,9 +169,9 @@ alone.</p></dd>
 
 
 <dt id="arg-random-smooth-item">random_smooth_item<a class="anchor" aria-label="anchor" href="#arg-random-smooth-item"></a></dt>
-<dd><p>Logical. If <code>TRUE</code>, items can differ in contour
-shape, with by-item random smooths in place of the item intercept (see
-Items in Details). Default <code>FALSE</code>.</p></dd>
+<dd><p>One of <code>"none"</code> (default), <code>"item"</code>,
+<code>"item_tone"</code>, <code>"item_by_tone"</code>, or <code>"ref_diff"</code>: by-item random smooths
+in place of the item intercept. See Items in Details.</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -186,10 +186,8 @@ fitting, each once, as a character vector. The warning in
 repeated 1-d smooths of same variable". You can ignore this warning. It
 only indicates that several smooths in the model are over time, in the
 fixed effects and the random effects (Wieling 2025).</p></li>
-<li><p><code>smooth_type</code>, <code>random_smooth</code>: passed through (needed by
-<code><a href="predict_gamm.html">predict_gamm()</a></code>).</p></li>
-<li><p><code>random_smooth_item</code>: passed through. <code>item_by_tone</code> is <code>TRUE</code> when the
-model has by-item smooths by tone as well.</p></li>
+<li><p><code>smooth_type</code>, <code>random_smooth</code>, <code>random_smooth_item</code>: passed through
+(needed by <code><a href="predict_gamm.html">predict_gamm()</a></code>).</p></li>
 <li><p><code>col_names</code>: original column names, for back-mapping.</p></li>
 <li><p><code>time_prenormalised</code>: logical; was the time column used as-is
 because it was already normalised (to <code>[0, 1]</code>, or as a sequential
@@ -305,12 +303,20 @@ if <code>random_intercept_speaker</code> is <code>TRUE</code>.</p></li>
 <p>An item is the word or syllable type that several tokens share. By
 default items get a random intercept, <code>s(item, bs = "re")</code>: an item can
 have a higher or lower f0 overall, and its contour shape is that of the
-other items with the same tone. With <code>random_smooth_item = TRUE</code>, items
-can differ in contour shape too. The model then has <code>s(time, item, bs = "fs", m = 1)</code>, which includes the intercepts, in place of that term.
-When more than half of the items occur with two or more tones (a syllable
-without its tone, say), it also has the same smooth <code>by</code> tone, so that an
-item's overall f0 and its shape can differ between its tones. When each
-item has one tone (a Chinese character, say), the first smooth is enough.</p>
+other items with the same tone. <code>random_smooth_item</code> has the options of
+<code>random_smooth</code>, for items: <code>"item"</code>, <code>"item_tone"</code>, <code>"item_by_tone"</code> and
+<code>"ref_diff"</code>. Items can then differ in contour shape too. The smooths
+include the intercepts, so <code>s(item, bs = "re")</code> is left out.</p>
+<p>The choice depends on how many tones an item occurs with. When each item
+has one tone (a Chinese character, say), <code>"item"</code> is enough, as an item's
+smooth covers its one tone, and a message says so. <code>"item_tone"</code> is then
+the same model. <code>"item_by_tone"</code> and <code>"ref_diff"</code> only let items vary more
+in one tone than in another, which is hard to estimate from few items per
+tone. When many items occur with two or more tones (a syllable without
+its tone, say),
+<code>"ref_diff"</code> lets an item's overall f0 and its shape differ between its
+tones. With <code>"item"</code> alone, such differences count as part of the tones,
+and the tone differences can look more certain than they are.</p>
 </div>
 
 <div class="section">

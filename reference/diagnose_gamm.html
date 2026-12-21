@@ -99,9 +99,12 @@ observed-vs-fitted plot.</p></li>
 <code><a href="https://rdrr.io/pkg/mgcv/man/k.check.html" class="external-link">mgcv::k.check()</a></code>'s table (k', edf, k-index, p-value) with the term
 names mapped back to the user's columns. A <code>k_flag</code> column marks the
 spline smooths where a low k-index together with a small p-value
-suggests <code>k</code> is too low and the model should be refitted with a
-larger <code>k</code>. Random-effect terms (by-speaker / by-item) are flagged
-<code>"na"</code> because the k-index is not a meaningful check for them.</p></li>
+suggests that <code>k</code> may be too low. The p-value comes from random
+shuffles, so the flag can differ between runs, and the check can miss a
+<code>k</code> that is too low. The better test is to refit with a larger <code>k</code> and
+see whether the curves change. Random-effect terms (by-speaker /
+by-item) are flagged <code>"na"</code> because the k-index is not a meaningful
+check for them.</p></li>
 <li><p><strong>Is there leftover temporal autocorrelation?</strong> <code>acf</code> is the lag /
 autocorrelation of the residuals with the white-noise band in
 <code>acf_ci</code>. Autocorrelation decaying slowly across lags is the signal

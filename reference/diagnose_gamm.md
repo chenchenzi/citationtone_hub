@@ -65,10 +65,12 @@ a GAMM fit can be trusted:
   [`mgcv::k.check()`](https://rdrr.io/pkg/mgcv/man/k.check.html)'s table
   (k', edf, k-index, p-value) with the term names mapped back to the
   user's columns. A `k_flag` column marks the spline smooths where a low
-  k-index together with a small p-value suggests `k` is too low and the
-  model should be refitted with a larger `k`. Random-effect terms
-  (by-speaker / by-item) are flagged `"na"` because the k-index is not a
-  meaningful check for them.
+  k-index together with a small p-value suggests that `k` may be too
+  low. The p-value comes from random shuffles, so the flag can differ
+  between runs, and the check can miss a `k` that is too low. The better
+  test is to refit with a larger `k` and see whether the curves change.
+  Random-effect terms (by-speaker / by-item) are flagged `"na"` because
+  the k-index is not a meaningful check for them.
 
 - **Is there leftover temporal autocorrelation?** `acf` is the lag /
   autocorrelation of the residuals with the white-noise band in

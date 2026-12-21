@@ -37,23 +37,27 @@
   the rows. The app’s do not, and can differ from them, mostly in small
   data sets.
 - GAMM: a random smooth for items. Items have a random intercept, so
-  they can differ in overall f0 but not in contour shape. The new *Item*
-  box under *Random smooth (item)* lets them differ in shape too, with
-  `s(time, item, bs = "fs", m = 1)` in place of the intercept. When more
-  than half of the items occur with two or more tones, as `ipa` does in
-  the sample data, the same smooth by tone is added, so an item’s
-  overall f0 and shape can differ between its tones. The box is not
-  ticked by default, as the model takes longer to fit. In R, use
-  `fit_gamm(random_smooth_item = TRUE)`. The guide now explains what an
-  item is.
-- GAMM: model comparison. *Add to comparison* puts the fitted model in a
-  table. Change a setting, fit again and add that model too. The table
-  shows the terms that differ, the effective degrees of freedom and the
-  AIC. All models are compared with one AR1 value, as a small difference
-  in it can change AIC more than a term in the model does. A note under
-  the table says that AIC can favour a larger model when there is no
-  effect, with figures from the sample data. The table can be downloaded
-  as a CSV file. In R, use the new
+  they can differ in overall f0 but not in contour shape. The new
+  *Random smooths (item)* let them differ in shape too, in place of the
+  intercept. The options are those for speakers: *Item*, *Item × Tone*,
+  *Item by Tone* and *Item + Item by Tone*. The default is *None*, as
+  the model takes longer to fit. A note appears when the choice does not
+  suit the items. With one tone for each item, as with `char` in the
+  sample data, *Item* is enough. When many items occur with two or more
+  tones, as with `ipa`, *Item + Item by Tone* lets their overall f0 and
+  shape differ between tones. In R, use `random_smooth_item` in
+  [`fit_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gamm.md).
+  The guide now explains what an item is.
+- GAMM: model comparison. *Add this model* puts the fitted model in a
+  comparison. Change a setting, fit again and add that model too. Each
+  model has a card in the sidebar with its AIC. Click it to see its
+  terms, or its cross to remove it. The section *Model comparison* on
+  the right shows the terms that differ, the effective degrees of
+  freedom and the AIC. All models are compared with one AR1 value, as a
+  small difference in it can change AIC more than a term in the model
+  does. A note under the table says that AIC can favour a larger model
+  when there is no effect, with figures from the sample data. The table
+  can be downloaded as a CSV file. In R, use the new
   [`compare_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/compare_gamm.md).
 - The online app now recommends the local version before a GAMM that may
   need more memory than it has (1 GB), and again before the diagnostics
@@ -62,6 +66,17 @@
   disconnected, a card in place of the grey page says why this can
   happen and how to install the local version. The local app shows none
   of these.
+- GAMM: the plot of the predicted tone contours has a title, and a box
+  under it gives each tone its own line type as well as its colour, for
+  print. The line types repeat after the eighth tone. The downloaded
+  plot and the R code follow the box.
+- GAMM: the diagnostic plots have readable numbers on their axes, and
+  one font in all of them. Their download button is now under the plots.
+- GAMM: the message under the check of *k* names the smooths it flags.
+  It said that time smooths look under-resourced, also when only
+  duration terms were flagged. The check shuffles the residuals at
+  random, so a flag can come by chance. The message now says so, and how
+  to test *k*: raise it, refit and see whether the contours change.
 - GAMM: the code from *Show R code* now finds the random effects by
   speaker and item, so its curves still leave them out after the user
   changes those terms.
