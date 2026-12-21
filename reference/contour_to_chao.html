@@ -68,7 +68,9 @@ them (Xu &amp; Zhang 2024).</p>
 <span>  raw_token <span class="op">=</span> <span class="st">"token"</span>,</span>
 <span>  raw_f0 <span class="op">=</span> <span class="st">"f0"</span>,</span>
 <span>  raw_tone <span class="op">=</span> <span class="st">"tone"</span>,</span>
-<span>  shape_from <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"interval"</span>, <span class="st">"refline"</span><span class="op">)</span></span>
+<span>  shape_from <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"interval"</span>, <span class="st">"refline"</span><span class="op">)</span>,</span>
+<span>  start_at <span class="op">=</span> <span class="fl">0</span>,</span>
+<span>  end_at <span class="op">=</span> <span class="fl">1</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -106,6 +108,12 @@ contours themselves.</p></dd>
 (the default) or <code>"refline"</code>. The two can differ, so a tone can be
 <code>"rising"</code> by one and <code>"dipping"</code> by the other.</p></dd>
 
+
+<dt id="arg-start-at-end-at">start_at, end_at<a class="anchor" aria-label="anchor" href="#arg-start-at-end-at"></a></dt>
+<dd><p>Where on the 0-1 time axis to start and stop
+reading each contour. The defaults, 0 and 1, read all of it. <code>start_at</code>
+can be 0 to 0.25 and <code>end_at</code> 0.75 to 1. See Details.</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
@@ -136,14 +144,18 @@ point (see Details).</p></li>
 contour has f0. When <code>t_first</code> is above 0 or <code>t_last</code> is below 1, the
 contour misses that end of the axis. Its onset or offset digit is then
 read from the nearest measured point, held flat, and so are <code>move</code>,
-<code>progress</code> and <code>timing</code>.</p></li>
+<code>progress</code> and <code>timing</code>. With <code>start_at</code> and <code>end_at</code>, this applies when
+<code>t_first</code> is above <code>start_at</code> or <code>t_last</code> is below <code>end_at</code>.</p></li>
 <li><p><code>sample_times</code>, <code>ref_continuous</code>, <code>int_continuous</code>: list columns of
 the per-sample numeric values underlying the digit strings, useful
 for plotting or further analysis. When a turning point is sampled
-these have three values even if a numeral keeps only two digits.</p></li>
-</ul><p>Four attributes are attached to the returned data frame: <code>f0_min</code> and
-<code>f0_max</code>, the lowest and highest points of <code>contour_data</code>, which set
-the range, <code>threshold</code> and <code>shape_from</code>.</p>
+these have three values even if a numeral keeps only two digits. The
+times are on the time axis of <code>contour_data</code>, so the first is
+<code>start_at</code> and the last <code>end_at</code>.</p></li>
+</ul><p>Six attributes are attached to the returned data frame: <code>f0_min</code> and
+<code>f0_max</code>, the lowest and highest points of the contours between
+<code>start_at</code> and <code>end_at</code>, which set the range, <code>threshold</code>, <code>shape_from</code>,
+<code>start_at</code> and <code>end_at</code>.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
@@ -212,6 +224,28 @@ be spotted.</p>
 </div>
 
 <div class="section">
+<h3 id="the-part-of-the-contour-that-is-read">The part of the contour that is read<a class="anchor" aria-label="anchor" href="#the-part-of-the-contour-that-is-read"></a></h3>
+
+
+<p>By default the onset and offset digits are read at the first and last f0,
+0 and 1 on the time axis. The ends of a contour can carry effects of the
+neighbouring consonants and of the voice starting and stopping, so some
+studies leave them out and others keep them. There is no agreed amount.
+<code>start_at</code> and <code>end_at</code> set where reading starts and stops: with 0.05 and
+0.95, the first and last 5% of each contour are left out. The f0 range,
+the turning point (between 10% and 90%) and the timing (at 50%) are then
+all taken from the part between them, as if it were the whole contour. A
+value at <code>start_at</code> or <code>end_at</code> that falls between two time points is
+interpolated.</p>
+<p>At most a quarter can be left out at each end, so the middle half is
+always read. Leaving out more than a tenth can remove part of the tone
+itself, such as the start of a fall. Choose the two values before looking
+at the numerals, use the same ones for all tones, and report them.
+Speaker normalisation and model fitting come before this step, so they
+still use all of the f0.</p>
+</div>
+
+<div class="section">
 <h3 id="timing-of-rises-and-falls">Timing of rises and falls<a class="anchor" aria-label="anchor" href="#timing-of-rises-and-falls"></a></h3>
 
 
@@ -251,9 +285,11 @@ tone pattern and the syllable's place, on the within-syllable time
 syllable's first f0 to its last. Time outside <code>[0, 1]</code> is an error, and
 so are <code><a href="predict_gamm.html">predict_gamm()</a></code> contours across several segments of a sequential
 axis.
-A contour that starts after 0.25 or ends before 0.75 gives a warning. Its
-end digits are read where it starts and stops, but its turning point and
-timing at fixed points of the axis. A contour misses 0 or 1 only on a
+A contour that starts more than a quarter of the way into the part that is
+read (after 0.25 by default), or ends before its last quarter (before 0.75
+by default), gives a warning. An end digit that it does not reach is read
+at its nearest measured point, but its turning point and timing at fixed
+points of the part read. A contour misses 0 or 1 only on a
 time column used as it is (see <code><a href="resolve_time_norm.html">resolve_time_norm()</a></code>): <code>time_prop</code> with
 no f0 at an end point, a 0-1 column made by an older version, or a subset
 taken after a column was made. It is held flat from its first or last
@@ -302,6 +338,17 @@ sources.</p></li>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 4    4      45       55    high level</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 5    5      31       21       falling</span>
 <span class="r-out co"><span class="r-pr">#&gt;</span> 6    6      23       23        rising</span>
+<span class="r-in"><span></span></span>
+<span class="r-in"><span><span class="co"># Leave out the first and last 5% of each contour</span></span></span>
+<span class="r-in"><span><span class="va">chao_mid</span> <span class="op">&lt;-</span> <span class="fu">contour_to_chao</span><span class="op">(</span><span class="va">mc</span>, start_at <span class="op">=</span> <span class="fl">0.05</span>, end_at <span class="op">=</span> <span class="fl">0.95</span><span class="op">)</span></span></span>
+<span class="r-in"><span><span class="va">chao_mid</span><span class="op">[</span>, <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"tone"</span>, <span class="st">"refline"</span>, <span class="st">"interval"</span>, <span class="st">"shape"</span><span class="op">)</span><span class="op">]</span></span></span>
+<span class="r-out co"><span class="r-pr">#&gt;</span>   tone refline interval         shape</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 1    1      22       22 mid-low level</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 2    2      12       12        rising</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 3    3      33       33     mid level</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 4    4      45       45        rising</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 5    5      22       21       falling</span>
+<span class="r-out co"><span class="r-pr">#&gt;</span> 6    6      23       13        rising</span>
 <span class="r-in"><span></span></span>
 <span class="r-in"><span><span class="co"># Semitones also give numerals on a log-frequency scale, but keep each</span></span></span>
 <span class="r-in"><span><span class="co"># speaker's own pitch range.</span></span></span>

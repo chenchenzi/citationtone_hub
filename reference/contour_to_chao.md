@@ -18,7 +18,9 @@ contour_to_chao(
   raw_token = "token",
   raw_f0 = "f0",
   raw_tone = "tone",
-  shape_from = c("interval", "refline")
+  shape_from = c("interval", "refline"),
+  start_at = 0,
+  end_at = 1
 )
 ```
 
@@ -56,6 +58,12 @@ contour_to_chao(
   Which numeral the `shape` name describes: `"interval"` (the default)
   or `"refline"`. The two can differ, so a tone can be `"rising"` by one
   and `"dipping"` by the other.
+
+- start_at, end_at:
+
+  Where on the 0-1 time axis to start and stop reading each contour. The
+  defaults, 0 and 1, read all of it. `start_at` can be 0 to 0.25 and
+  `end_at` 0.75 to 1. See Details.
 
 ## Value
 
@@ -102,16 +110,20 @@ A data frame with one row per tone, containing:
   contour has f0. When `t_first` is above 0 or `t_last` is below 1, the
   contour misses that end of the axis. Its onset or offset digit is then
   read from the nearest measured point, held flat, and so are `move`,
-  `progress` and `timing`.
+  `progress` and `timing`. With `start_at` and `end_at`, this applies
+  when `t_first` is above `start_at` or `t_last` is below `end_at`.
 
 - `sample_times`, `ref_continuous`, `int_continuous`: list columns of
   the per-sample numeric values underlying the digit strings, useful for
   plotting or further analysis. When a turning point is sampled these
-  have three values even if a numeral keeps only two digits.
+  have three values even if a numeral keeps only two digits. The times
+  are on the time axis of `contour_data`, so the first is `start_at` and
+  the last `end_at`.
 
-Four attributes are attached to the returned data frame: `f0_min` and
-`f0_max`, the lowest and highest points of `contour_data`, which set the
-range, `threshold` and `shape_from`.
+Six attributes are attached to the returned data frame: `f0_min` and
+`f0_max`, the lowest and highest points of the contours between
+`start_at` and `end_at`, which set the range, `threshold`, `shape_from`,
+`start_at` and `end_at`.
 
 ## Details
 
@@ -176,6 +188,26 @@ sampled turn too shallow to show is still left out). Any value from 4
 so a tone close to the threshold, whose digit count depends on it, can
 be spotted.
 
+### The part of the contour that is read
+
+By default the onset and offset digits are read at the first and last
+f0, 0 and 1 on the time axis. The ends of a contour can carry effects of
+the neighbouring consonants and of the voice starting and stopping, so
+some studies leave them out and others keep them. There is no agreed
+amount. `start_at` and `end_at` set where reading starts and stops: with
+0.05 and 0.95, the first and last 5% of each contour are left out. The
+f0 range, the turning point (between 10% and 90%) and the timing (at
+50%) are then all taken from the part between them, as if it were the
+whole contour. A value at `start_at` or `end_at` that falls between two
+time points is interpolated.
+
+At most a quarter can be left out at each end, so the middle half is
+always read. Leaving out more than a tenth can remove part of the tone
+itself, such as the start of a fall. Choose the two values before
+looking at the numerals, use the same ones for all tones, and report
+them. Speaker normalisation and model fitting come before this step, so
+they still use all of the f0.
+
 ### Timing of rises and falls
 
 The numerals give pitch levels, not when a contour moves: an early and a
@@ -220,9 +252,11 @@ which runs from each syllable's first f0 to its last. Time outside
 `[0, 1]` is an error, and so are
 [`predict_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm.md)
 contours across several segments of a sequential axis. A contour that
-starts after 0.25 or ends before 0.75 gives a warning. Its end digits
-are read where it starts and stops, but its turning point and timing at
-fixed points of the axis. A contour misses 0 or 1 only on a time column
+starts more than a quarter of the way into the part that is read (after
+0.25 by default), or ends before its last quarter (before 0.75 by
+default), gives a warning. An end digit that it does not reach is read
+at its nearest measured point, but its turning point and timing at fixed
+points of the part read. A contour misses 0 or 1 only on a time column
 used as it is (see
 [`resolve_time_norm()`](https://chenchenzi.github.io/citationtone_hub/reference/resolve_time_norm.md)):
 `time_prop` with no f0 at an end point, a 0-1 column made by an older
@@ -277,6 +311,17 @@ chao[, c("tone", "refline", "interval", "shape")]
 #> 4    4      45       55    high level
 #> 5    5      31       21       falling
 #> 6    6      23       23        rising
+
+# Leave out the first and last 5% of each contour
+chao_mid <- contour_to_chao(mc, start_at = 0.05, end_at = 0.95)
+chao_mid[, c("tone", "refline", "interval", "shape")]
+#>   tone refline interval         shape
+#> 1    1      22       22 mid-low level
+#> 2    2      12       12        rising
+#> 3    3      33       33     mid level
+#> 4    4      45       45        rising
+#> 5    5      22       21       falling
+#> 6    6      23       13        rising
 
 # Semitones also give numerals on a log-frequency scale, but keep each
 # speaker's own pitch range.
