@@ -111,13 +111,21 @@
 #' An item is the word or syllable type that several tokens share. By
 #' default items get a random intercept, `s(item, bs = "re")`: an item can
 #' have a higher or lower f0 overall, and its contour shape is that of the
-#' other items with the same tone. With `random_smooth_item = TRUE`, items
-#' can differ in contour shape too. The model then has `s(time, item, bs =
-#' "fs", m = 1)`, which includes the intercepts, in place of that term.
-#' When more than half of the items occur with two or more tones (a syllable
-#' without its tone, say), it also has the same smooth `by` tone, so that an
-#' item's overall f0 and its shape can differ between its tones. When each
-#' item has one tone (a Chinese character, say), the first smooth is enough.
+#' other items with the same tone. `random_smooth_item` has the options of
+#' `random_smooth`, for items: `"item"`, `"item_tone"`, `"item_by_tone"` and
+#' `"ref_diff"`. Items can then differ in contour shape too. The smooths
+#' include the intercepts, so `s(item, bs = "re")` is left out.
+#'
+#' The choice depends on how many tones an item occurs with. When each item
+#' has one tone (a Chinese character, say), `"item"` is enough, as an item's
+#' smooth covers its one tone, and a message says so. `"item_tone"` is then
+#' the same model. `"item_by_tone"` and `"ref_diff"` only let items vary more
+#' in one tone than in another, which is hard to estimate from few items per
+#' tone. When many items occur with two or more tones (a syllable without
+#' its tone, say),
+#' `"ref_diff"` lets an item's overall f0 and its shape differ between its
+#' tones. With `"item"` alone, such differences count as part of the tones,
+#' and the tone differences can look more certain than they are.
 #'
 #' ## Duration
 #'
@@ -174,9 +182,9 @@
 #'   `ti(time, duration)` interactions by tone (see Duration in Details).
 #'   Needs a `duration` column. Default `FALSE`, which gives `s(duration)`
 #'   alone.
-#' @param random_smooth_item Logical. If `TRUE`, items can differ in contour
-#'   shape, with by-item random smooths in place of the item intercept (see
-#'   Items in Details). Default `FALSE`.
+#' @param random_smooth_item One of `"none"` (default), `"item"`,
+#'   `"item_tone"`, `"item_by_tone"`, or `"ref_diff"`: by-item random smooths
+#'   in place of the item intercept. See Items in Details.
 #'
 #' @return An S3 object of class `"shinytone_gamm"`, a list with:
 #' * `model`: the fitted [mgcv::bam()] object.
@@ -189,10 +197,8 @@
 #'   repeated 1-d smooths of same variable". You can ignore this warning. It
 #'   only indicates that several smooths in the model are over time, in the
 #'   fixed effects and the random effects (Wieling 2025).
-#' * `smooth_type`, `random_smooth`: passed through (needed by
-#'   [predict_gamm()]).
-#' * `random_smooth_item`: passed through. `item_by_tone` is `TRUE` when the
-#'   model has by-item smooths by tone as well.
+#' * `smooth_type`, `random_smooth`, `random_smooth_item`: passed through
+#'   (needed by [predict_gamm()]).
 #' * `col_names`: original column names, for back-mapping.
 #' * `time_prenormalised`: logical; was the time column used as-is
 #'   because it was already normalised (to `[0, 1]`, or as a sequential
@@ -286,18 +292,18 @@ fit_gamm <- function(data,
                      time_normalised          = c("auto", "no", "yes",
                                                   "sequential"),
                      duration_by_tone         = FALSE,
-                     random_smooth_item       = FALSE) {
+                     random_smooth_item       = c("none", "item",
+                                                  "item_tone",
+                                                  "item_by_tone",
+                                                  "ref_diff")) {
 
   smooth_type     <- match.arg(smooth_type)
   random_smooth   <- match.arg(random_smooth)
+  random_smooth_item <- match.arg(random_smooth_item)
   time_normalised <- match.arg(time_normalised)
   if (!is.logical(duration_by_tone) || length(duration_by_tone) != 1 ||
       is.na(duration_by_tone)) {
     stop("`duration_by_tone` must be TRUE or FALSE.", call. = FALSE)
-  }
-  if (!is.logical(random_smooth_item) || length(random_smooth_item) != 1 ||
-      is.na(random_smooth_item)) {
-    stop("`random_smooth_item` must be TRUE or FALSE.", call. = FALSE)
   }
   if (duration_by_tone && is.null(duration)) {
     stop("duration_by_tone = TRUE needs a duration column. Pass one with ",
@@ -369,6 +375,9 @@ fit_gamm <- function(data,
   if (random_smooth == "speaker_tone") {
     dat$.speaker_tone <- interaction(dat$.speaker, dat$.tone, drop = TRUE)
   }
+  if (random_smooth_item == "item_tone") {
+    dat$.item_tone <- interaction(dat$.item, dat$.tone, drop = TRUE)
+  }
 
   # --- Formula construction ------------------------------------------------
   if (smooth_type == "separate") {
@@ -385,41 +394,16 @@ fit_gamm <- function(data,
       tone = if (smooth_type == "difference") ".tone_ord" else ".tone", k = k, bs = bs),
       collapse = " + "))
 
-  random_parts <- character(0)
-  if (random_smooth == "speaker") {
-    random_parts <- sprintf('s(.time_norm, .speaker, bs = "fs", m = 1, k = %d)', k)
-  } else if (random_smooth == "speaker_tone") {
-    random_parts <- sprintf('s(.time_norm, .speaker_tone, bs = "fs", m = 1, k = %d)', k)
-  } else if (random_smooth == "speaker_by_tone") {
-    random_parts <- sprintf('s(.time_norm, .speaker, by = .tone, bs = "fs", m = 1, k = %d)', k)
-  } else if (random_smooth == "ref_diff") {
-    random_parts <- c(
-      sprintf('s(.time_norm, .speaker, bs = "fs", m = 1, k = %d)', k),
-      if (smooth_type == "difference")
-        sprintf('s(.time_norm, .speaker, by = .tone_ord, bs = "fs", m = 1, k = %d)', k)
-      else
-        sprintf('s(.time_norm, .speaker, by = .tone, bs = "fs", m = 1, k = %d)', k)
-    )
-  } else if (random_intercept_speaker) {
-    random_parts <- 's(.speaker, bs = "re")'
-  }
+  # Speaker terms, then item terms. Random smooths include the intercepts.
+  smooths <- function(strategy, group) gamm_random_smooths(
+    strategy, smooth_type, time = ".time_norm", group = group,
+    group_tone = paste0(group, "_tone"), tone = ".tone", tone_ord = ".tone_ord", k = k)
+  random_parts <- c(
+    if (random_smooth != "none") smooths(random_smooth, ".speaker")
+    else if (random_intercept_speaker) 's(.speaker, bs = "re")',
+    if (random_smooth_item != "none") smooths(random_smooth_item, ".item")
+    else if (random_intercept_item) 's(.item, bs = "re")')
   formula_str  <- paste(c(paste0(fixed_part, dur_term), random_parts), collapse = " + ")
-  # The item term comes last. A by-item smooth includes the intercepts.
-  item_by_tone <- FALSE
-  if (random_smooth_item) {
-    # Whether items cross with tones is read off the rows the model fits.
-    vars <- c(intersect(all.vars(stats::as.formula(formula_str)), names(dat)), ".item")
-    rows <- stats::complete.cases(dat[vars])
-    item_by_tone <- gamm_items_cross(dat$.item[rows], dat$.tone[rows])
-    item_parts <- c(
-      sprintf('s(.time_norm, .item, bs = "fs", m = 1, k = %d)', k),
-      if (item_by_tone)
-        sprintf('s(.time_norm, .item, by = %s, bs = "fs", m = 1, k = %d)',
-                if (smooth_type == "difference") ".tone_ord" else ".tone", k))
-    formula_str <- paste(c(formula_str, item_parts), collapse = " + ")
-  } else if (random_intercept_item) {
-    formula_str <- paste0(formula_str, ' + s(.item, bs = "re")')
-  }
 
   # Start-event marker for AR1, on each token's first row that bam() fits.
   # bam() leaves out rows that lack a model variable, such as rows without
@@ -430,6 +414,12 @@ fit_gamm <- function(data,
   first_fit  <- which(fitted_row)
   first_fit  <- first_fit[!duplicated(dat$.token[first_fit])]
   dat$.start_event <- seq_len(nrow(dat)) %in% first_fit
+
+  if (!random_smooth_item %in% c("none", "item") &&
+      !gamm_items_cross(dat$.item[fitted_row], dat$.tone[fitted_row])) {
+    message("Each item in '", item, "' occurs with only one tone, so ",
+            "random_smooth_item = \"item\" is enough.")
+  }
 
   # A sequential axis is predicted across the span bam() fits, so rows
   # without f0 at the edges do not stretch the prediction grid past the data.
@@ -456,7 +446,7 @@ fit_gamm <- function(data,
     f0, time, tone, speaker, item, duration,
     k, bs, random_intercept_speaker, random_intercept_item,
     duration_by_tone = duration_by_tone,
-    random_smooth_item = random_smooth_item, item_by_tone = item_by_tone
+    random_smooth_item = random_smooth_item
   )
 
   # --- Fit -----------------------------------------------------------------
@@ -510,7 +500,6 @@ fit_gamm <- function(data,
       smooth_type         = smooth_type,
       random_smooth       = random_smooth,
       random_smooth_item  = random_smooth_item,
-      item_by_tone        = item_by_tone,
       col_names           = list(f0 = f0, time = time, token = token,
                                  tone = tone, speaker = speaker, item = item,
                                  duration = duration),
@@ -535,15 +524,33 @@ fit_gamm <- function(data,
 }
 
 
-# TRUE when more than half of the items occur with two or more tones, so
-# that by-item smooths by tone have something to tell apart. An item with
-# one tone has its whole contour in the plain by-item smooth, and a few
-# tokens with another tone (relabelled in Curate, say) do not call for many
-# more coefficients. `item` and `tone` are those of the rows the model fits.
-# Internal helper for fit_gamm(); the GAMM tab's R code has the same rule.
+# The random smooths over time for one grouping factor, speaker or item, as
+# formula terms with the names given: `group`, `group_tone` (the factor of
+# the two together), `tone`, and `tone_ord` (the ordered factor of difference
+# smooths). `strategy` is a value of fit_gamm()'s random_smooth or
+# random_smooth_item other than "none". Internal helper for fit_gamm() and
+# build_gamm_display_formula(); the GAMM tab's R code builds the same terms.
+gamm_random_smooths <- function(strategy, smooth_type, time, group, group_tone,
+                                tone, tone_ord, k) {
+  fs <- function(g, by = NULL)
+    sprintf('s(%s, %s, %sbs = "fs", m = 1, k = %d)', time, g,
+            if (is.null(by)) "" else paste0("by = ", by, ", "), k)
+  switch(sub("^(speaker|item)", "group", strategy),
+    group         = fs(group),
+    group_tone    = fs(group_tone),
+    # by the plain tone factor with either smooth type
+    group_by_tone = fs(group, tone),
+    ref_diff      = c(fs(group), fs(group, if (smooth_type == "difference") tone_ord else tone)))
+}
+
+
+# TRUE when an item occurs with two or more tones, so that by-item smooths by
+# tone have something to tell apart. An item with one tone has its whole
+# contour in the plain by-item smooth. `item` and `tone` are those of the rows
+# the model fits. Internal helper for fit_gamm().
 gamm_items_cross <- function(item, tone) {
   pairs <- unique(data.frame(item = as.character(item), tone = as.character(tone)))
-  isTRUE(mean(table(pairs$item) > 1) > 0.5)
+  anyDuplicated(pairs$item) > 0
 }
 
 
@@ -570,7 +577,7 @@ gamm_predictor_keys <- function(dat, model_vars, col_names) {
                 item = ".item", duration = ".duration")
   used <- c(time = TRUE, tone = TRUE,
             speaker  = any(c(".speaker", ".speaker_tone") %in% model_vars),
-            item     = ".item" %in% model_vars,
+            item     = any(c(".item", ".item_tone") %in% model_vars),
             duration = ".duration" %in% model_vars)
   roles <- names(internal)[used]
   stats::setNames(vapply(roles, function(r) gamm_data_key(dat, dat[[internal[[r]]]]), character(1)),
@@ -646,26 +653,16 @@ gamm_tone_durations <- function(dat, prob = 0.5) {
 # duration by tone keeps its duration terms. Internal helper for
 # predict_gamm() and the functions built on it.
 gamm_exclude_terms <- function(gamm_obj) {
-  model         <- gamm_obj$model
-  random_smooth <- gamm_obj$random_smooth
-  labels        <- vapply(model$smooth, function(s) s$label, character(1))
-  exclude_terms <- character(0)
-  if (random_smooth == "speaker")          exclude_terms <- "s(.time_norm,.speaker)"
-  else if (random_smooth == "speaker_tone") exclude_terms <- "s(.time_norm,.speaker_tone)"
-  else if (random_smooth == "speaker_by_tone") exclude_terms <- "s(.time_norm,.speaker)"
-  else if (random_smooth == "ref_diff")    exclude_terms <- "s(.time_norm,.speaker)"
-  else if ("s(.speaker)" %in% labels)
-    exclude_terms <- "s(.speaker)"
-  exclude_terms <- c(exclude_terms,
-                     intersect(c("s(.item)", "s(.time_norm,.item)"), labels))
-  if (!is.null(gamm_obj$col_names$duration) && !isTRUE(gamm_obj$duration_by_tone))
-    exclude_terms <- c(exclude_terms, "s(.duration)")
-  # A by-speaker smooth by tone (Speaker by Tone, and the second part of
-  # Speaker + Speaker by Tone) or a by-item one has one term per tone, such as
+  labels <- vapply(gamm_obj$model$smooth, function(s) s$label, character(1))
+  left_out <- c("s(.speaker)", "s(.item)",
+                "s(.time_norm,.speaker)", "s(.time_norm,.speaker_tone)",
+                "s(.time_norm,.item)", "s(.time_norm,.item_tone)",
+                if (!is.null(gamm_obj$col_names$duration) && !isTRUE(gamm_obj$duration_by_tone))
+                  "s(.duration)")
+  # A smooth by tone has one term per tone, such as
   # s(.time_norm,.speaker):.tone_ordT2. predict() leaves a term out only by
-  # its full name, so each of them is named too.
-  by_tone <- labels[sub(":.*$", "", labels) %in% exclude_terms & !labels %in% exclude_terms]
-  c(exclude_terms, by_tone)
+  # its full name, so each of them is named.
+  labels[sub(":.*$", "", labels) %in% left_out]
 }
 
 
@@ -692,7 +689,8 @@ gamm_newdata <- function(gamm_obj, tone, time, duration = NULL,
   } else {
     nd$.tone_ord <- ordered(rep(tone, n), levels = tone_levels)
     stats::contrasts(nd$.tone_ord) <- "contr.treatment"
-    if (gamm_obj$random_smooth == "speaker_by_tone") {
+    if (gamm_obj$random_smooth == "speaker_by_tone" ||
+        identical(gamm_obj$random_smooth_item, "item_by_tone")) {
       nd$.tone <- factor(rep(tone, n), levels = tone_levels)
     }
   }
@@ -702,6 +700,10 @@ gamm_newdata <- function(gamm_obj, tone, time, duration = NULL,
     # tokens of a tone.
     speaker_tones    <- fit_levels(dat$.speaker_tone)
     nd$.speaker_tone <- factor(rep(speaker_tones[1], n), levels = speaker_tones)
+  }
+  if (identical(gamm_obj$random_smooth_item, "item_tone")) {
+    item_tones    <- fit_levels(dat$.item_tone)
+    nd$.item_tone <- factor(rep(item_tones[1], n), levels = item_tones)
   }
   if (!is.null(gamm_obj$col_names$duration)) {
     nd$.duration <- rep(as.numeric(duration), length.out = n)
@@ -717,8 +719,7 @@ build_gamm_display_formula <- function(smooth_type, random_smooth,
                                        random_intercept_speaker,
                                        random_intercept_item,
                                        duration_by_tone = FALSE,
-                                       random_smooth_item = FALSE,
-                                       item_by_tone = FALSE) {
+                                       random_smooth_item = "none") {
   tone_display <- if (smooth_type == "difference") paste0(tone, ".ord") else tone
 
   if (smooth_type == "separate") {
@@ -734,32 +735,14 @@ build_gamm_display_formula <- function(smooth_type, random_smooth,
       tone = tone_display, k = k, bs = bs), collapse = " + "))
   }
 
-  randoms <- character(0)
-  if (random_smooth == "speaker") {
-    randoms <- sprintf('s(%s, %s, bs = "fs", m = 1, k = %d)', time, speaker, k)
-  } else if (random_smooth == "speaker_tone") {
-    randoms <- sprintf('s(%s, %s.%s, bs = "fs", m = 1, k = %d)', time, speaker, tone, k)
-  } else if (random_smooth == "speaker_by_tone") {
-    # by the plain tone factor with either smooth type, as fit_gamm() fits it
-    randoms <- sprintf('s(%s, %s, by = %s, bs = "fs", m = 1, k = %d)',
-                       time, speaker, tone, k)
-  } else if (random_smooth == "ref_diff") {
-    randoms <- c(
-      sprintf('s(%s, %s, bs = "fs", m = 1, k = %d)', time, speaker, k),
-      sprintf('s(%s, %s, by = %s, bs = "fs", m = 1, k = %d)',
-              time, speaker, tone_display, k)
-    )
-  } else if (random_intercept_speaker) {
-    randoms <- sprintf('s(%s, bs = "re")', speaker)
-  }
-  if (random_smooth_item) {
-    randoms <- c(randoms,
-      sprintf('s(%s, %s, bs = "fs", m = 1, k = %d)', time, item, k),
-      if (item_by_tone)
-        sprintf('s(%s, %s, by = %s, bs = "fs", m = 1, k = %d)', time, item, tone_display, k))
-  } else if (random_intercept_item) {
-    randoms <- c(randoms, sprintf('s(%s, bs = "re")', item))
-  }
+  smooths <- function(strategy, group) gamm_random_smooths(
+    strategy, smooth_type, time = time, group = group,
+    group_tone = paste0(group, ".", tone), tone = tone, tone_ord = tone_display, k = k)
+  randoms <- c(
+    if (random_smooth != "none") smooths(random_smooth, speaker)
+    else if (random_intercept_speaker) sprintf('s(%s, bs = "re")', speaker),
+    if (random_smooth_item != "none") smooths(random_smooth_item, item)
+    else if (random_intercept_item) sprintf('s(%s, bs = "re")', item))
   if (length(randoms) > 0) {
     fixed <- paste0(fixed, " + ", paste(randoms, collapse = " + "))
   }
@@ -1324,19 +1307,21 @@ grouped_acf <- function(res, tok, rho = NULL, max_lag = 40, starts = NULL) {
 # One pass: each internal name is found once and swapped for its column
 # name, and the column names put in are not searched again. So a column
 # named lexical.tone or spk.item stays as it is. A compound name
-# (.tone_ord, .speaker_tone) is tried before its prefix (.tone, .speaker),
+# (.tone_ord, .item_tone) is tried before its prefix (.tone, .item),
 # and a name counts only where a term starts it: at the start, or after
 # "(", ",", ":" or a space. Internal helper for diagnose_gamm(); the GAMM
 # tab has the same rename for its summary tables.
 backmap_gamm_terms <- function(x, col_names) {
   tone    <- col_names$tone
   speaker <- col_names$speaker
+  item    <- col_names$item
   map <- c(time_norm    = col_names$time,
            tone_ord     = if (!is.null(tone)) paste0(tone, ".ord"),
            speaker_tone = if (!is.null(speaker) && !is.null(tone)) paste0(speaker, ".", tone),
+           item_tone    = if (!is.null(item) && !is.null(tone)) paste0(item, ".", tone),
            tone         = tone,
            speaker      = speaker,
-           item         = col_names$item,
+           item         = item,
            duration     = col_names$duration)
   x <- as.character(x)
   ok <- !is.na(x)
@@ -1395,7 +1380,7 @@ gamm_model_r <- function(model, max_rows = 5000) {
 
 # R of the QR decomposition, with the columns kept in their order
 qr_upper <- function(x)
-  if (ncol(x)) qr.R(qr(x, tol = 0, LAPACK = FALSE)) else matrix(0, 0, 0)
+  if (nrow(x) && ncol(x)) qr.R(qr(x, tol = 0, LAPACK = FALSE)) else matrix(0, 0, ncol(x))
 
 # The table of mgcv::concurvity(model, full = TRUE), from gamm_model_r().
 # mgcv works on the whole model matrix, which took 2.3 GB for a fit with
@@ -1473,9 +1458,12 @@ gamm_concurvity <- function(model, tol = 1e-7) {
 #'   [mgcv::k.check()]'s table (k', edf, k-index, p-value) with the term
 #'   names mapped back to the user's columns. A `k_flag` column marks the
 #'   spline smooths where a low k-index together with a small p-value
-#'   suggests `k` is too low and the model should be refitted with a
-#'   larger `k`. Random-effect terms (by-speaker / by-item) are flagged
-#'   `"na"` because the k-index is not a meaningful check for them.
+#'   suggests that `k` may be too low. The p-value comes from random
+#'   shuffles, so the flag can differ between runs, and the check can miss a
+#'   `k` that is too low. The better test is to refit with a larger `k` and
+#'   see whether the curves change. Random-effect terms (by-speaker /
+#'   by-item) are flagged `"na"` because the k-index is not a meaningful
+#'   check for them.
 #' * **Is there leftover temporal autocorrelation?** `acf` is the lag /
 #'   autocorrelation of the residuals with the white-noise band in
 #'   `acf_ci`. Autocorrelation decaying slowly across lags is the signal
@@ -1746,7 +1734,7 @@ diagnose_gamm <- function(gamm_obj) {
 #'                               random_smooth = "ref_diff",
 #'                               use_ar1 = TRUE, ...)
 #' compare_gamm("item intercept" = fit(),
-#'              "item smooths"   = fit(random_smooth_item = TRUE))
+#'              "item smooths"   = fit(random_smooth_item = "ref_diff"))
 #' }
 #' @export
 compare_gamm <- function(..., rho = NULL) {

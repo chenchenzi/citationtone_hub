@@ -49,9 +49,12 @@ observed-vs-fitted plot.
 \code{\link[mgcv:k.check]{mgcv::k.check()}}'s table (k', edf, k-index, p-value) with the term
 names mapped back to the user's columns. A \code{k_flag} column marks the
 spline smooths where a low k-index together with a small p-value
-suggests \code{k} is too low and the model should be refitted with a
-larger \code{k}. Random-effect terms (by-speaker / by-item) are flagged
-\code{"na"} because the k-index is not a meaningful check for them.
+suggests that \code{k} may be too low. The p-value comes from random
+shuffles, so the flag can differ between runs, and the check can miss a
+\code{k} that is too low. The better test is to refit with a larger \code{k} and
+see whether the curves change. Random-effect terms (by-speaker /
+by-item) are flagged \code{"na"} because the k-index is not a meaningful
+check for them.
 \item \strong{Is there leftover temporal autocorrelation?} \code{acf} is the lag /
 autocorrelation of the residuals with the white-noise band in
 \code{acf_ci}. Autocorrelation decaying slowly across lags is the signal

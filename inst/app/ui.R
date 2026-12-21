@@ -118,6 +118,26 @@ ui <- fluidPage(
       /* The Next steps code block, scrolled to from the box's Show R code
          link, clears the fixed navbar. */
       #model_next_code { scroll-margin-top: 80px; }
+      #gamm_compare_ui { scroll-margin-top: 80px; }
+      /* GAMM sidebar: one card for each model in the comparison */
+      .gamm-model-card { position: relative; background: #fff; border: 1px solid #d5d9d7;
+                         border-radius: 6px; margin-bottom: 8px; font-size: 0.82rem; color: #4a4a4a; }
+      .gamm-model-card.lowest { border-left: 4px solid #78c2ad; }
+      .gamm-model-card summary { cursor: pointer; padding: 7px 36px 7px 10px; line-height: 1.5; border-radius: 6px; }
+      .gamm-model-card summary:hover { background: #f6faf9; }
+      .gamm-model-card.lowest summary { padding-left: 7px; }
+      .gamm-model-card.lowest .terms { padding-left: 9px; }
+      .gamm-model-card .name { font-weight: 700; color: #333; }
+      .gamm-model-card .now { background: #e3f3ee; color: #2c5f4f; border-radius: 9px; padding: 1px 8px;
+                              margin-left: 6px; font-size: 0.72rem; font-weight: 600; }
+      .gamm-model-card .aic { padding-left: 15px; }
+      .gamm-model-card .terms { padding: 6px 10px 9px 12px; border-top: 1px solid #e8ebea; }
+      .gamm-model-card .terms div { font-family: monospace; font-size: 0.76rem; line-height: 1.45;
+                                    word-break: break-word; padding-left: 14px; text-indent: -14px; }
+      .gamm-model-card .remove { position: absolute; top: 4px; right: 4px; width: 28px; height: 28px; border: 0;
+                                 border-radius: 50%; background: none; color: #6b6b6b; font-size: 1.15rem;
+                                 line-height: 1; padding: 0; }
+      .gamm-model-card .remove:hover { background: #f3e3e6; color: #8f2f45; }
       /* Small preview tables in a sidebar (Start page and F0 Extraction
          metadata): a wide one scrolls sideways inside the sidebar. The thin
          scrollbar is styled so it stays visible where the system would hide it. */
@@ -2029,10 +2049,12 @@ ui <- fluidPage(
                                                uiOutput("gamm_timenorm_note"),
                                                tags$div(class = "plot-spinner-wrap",
                                                  uiOutput("gamm_summary"),
+                                                 uiOutput("gamm_plot_title"),
                                                  plotOutput("gamm_plot", height = "500px", width = "800px"),
                                                  tags$div(class = "plot-spinner")
                                                ),
                                                uiOutput("gamm_dur_caption"),
+                                               uiOutput("gamm_plot_options"),
                                                uiOutput("gamm_dur_effect_ui"),
                                                uiOutput("gamm_pairs_ui"),
                                                uiOutput("gamm_compare_ui"),

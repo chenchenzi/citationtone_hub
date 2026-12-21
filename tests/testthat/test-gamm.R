@@ -627,8 +627,7 @@ test_that("concurvity is given with by-item smooths, and not moved by the row or
   # tone's smooth are all 0, where mgcv::concurvity() stops
   d <- d[!(d$item == "w1" & d$tone == "T3"), ]
   for (st in c("difference", "separate")) {
-    fit <- item_fit(random_smooth_item = TRUE, random_smooth = "ref_diff", smooth_type = st, data = d)
-    expect_true(fit$item_by_tone)
+    fit <- item_fit(random_smooth_item = "ref_diff", random_smooth = "ref_diff", smooth_type = st, data = d)
     X <- stats::model.matrix(fit$model)
     expect_gt(sum(colSums(X != 0) == 0), 0)
     expect_error(mgcv::concurvity(fit$model, full = TRUE), "singular")
@@ -642,6 +641,23 @@ test_that("concurvity is given with by-item smooths, and not moved by the row or
     set.seed(1)
     other$model <- other$model[sample(nrow(other$model)), ]
     expect_equal(gamm_concurvity(other), ours, tolerance = 1e-6, info = st)
+  }
+})
+
+test_that("concurvity is given for one speaker, when an item lacks a tone", {
+  skip_if_not_installed("mgcv")
+  # Without a speaker term, the only columns outside the item blocks are those
+  # that are all 0
+  d <- make_gamm_data()
+  d <- d[d$speaker == d$speaker[1], ]
+  for (nested in c(FALSE, TRUE)) for (choice in c("item_by_tone", "ref_diff")) {
+    fit <- suppressMessages(item_fit(
+      nested = nested, random_smooth = "none", random_intercept_speaker = FALSE, random_smooth_item = choice,
+      data = d[!(d$item == "w1" & d$tone == "T3"), ]))
+    k <- diagnose_gamm(fit)$concurvity
+    expect_identical(ncol(k), length(fit$model$smooth) + 2L)
+    expect_equal(gamm_concurvity(fit$model), exact_concurvity(fit$model), tolerance = 1e-4,
+                 info = paste(nested, choice))
   }
 })
 
@@ -760,7 +776,7 @@ test_that("duration_by_tone fits with Speaker + Speaker by Tone smooths and AR1"
   expect_false(anyNA(pr$f0_predicted))
   expect_identical(names(attr(pr, "duration_at")), c("T1", "T2", "T3"))
   # The by-speaker smooths by tone are random effects too, each by its name
-  expect_identical(gamm_exclude_terms(fit),
+  expect_setequal(gamm_exclude_terms(fit),
                    c("s(.time_norm,.speaker)", "s(.item)",
                      "s(.time_norm,.speaker):.tone_ordT2", "s(.time_norm,.speaker):.tone_ordT3"))
   # A per-token duration counts once per token, however many rows it has:
@@ -1324,28 +1340,27 @@ test_that("fit_gamm keeps every other warning, each once", {
   expect_true(fit$repeated_smooths)
 })
 
-test_that("random_smooth_item gives items their own contour shapes, by tone when they cross", {
+test_that("random_smooth_item gives items the smooths that random_smooth gives speakers", {
   skip_if_not_installed("mgcv")
   random <- function(fit) {
     sm <- fit$model$smooth
     vapply(sm, function(s) s$label, "")[
       vapply(sm, function(s) inherits(s, c("fs.interaction", "random.effect")), NA)]
   }
-  one <- 's(time, item, bs = "fs", m = 1, k = 5)'
-  for (st in c("difference", "separate")) {
-    by <- if (st == "difference") "tone.ord" else "tone"
-    two <- sprintf('s(time, item, by = %s, bs = "fs", m = 1, k = 5)', by)
-
-    crossed <- item_fit(random_smooth_item = TRUE, smooth_type = st)
-    expect_true(crossed$random_smooth_item)
-    expect_true(crossed$item_by_tone)
-    expect_true(endsWith(crossed$formula_str, paste(one, "+", two)), info = st)
-    nested <- item_fit(nested = TRUE, random_smooth_item = TRUE, smooth_type = st)
-    expect_false(nested$item_by_tone)
-    expect_true(endsWith(nested$formula_str, paste("+", one)), info = st)
-
-    for (fit in list(crossed, nested)) {
-      # The item smooth replaces the item intercept, and the curves leave out
+  for (st in c("difference", "separate")) for (nested in c(FALSE, TRUE)) {
+    by   <- if (st == "difference") "tone.ord" else "tone"
+    one  <- 's(time, item, bs = "fs", m = 1, k = 5)'
+    want <- list(item         = one,
+                 item_tone    = 's(time, item.tone, bs = "fs", m = 1, k = 5)',
+                 item_by_tone = 's(time, item, by = tone, bs = "fs", m = 1, k = 5)',
+                 ref_diff     = c(one, sprintf('s(time, item, by = %s, bs = "fs", m = 1, k = 5)', by)))
+    for (choice in names(want)) {
+      info <- paste(st, nested, choice)
+      fit  <- suppressMessages(item_fit(nested = nested, random_smooth_item = choice, smooth_type = st))
+      expect_identical(fit$random_smooth_item, choice)
+      expect_true(endsWith(fit$formula_str, paste0("k = 5) + ", paste(want[[choice]], collapse = " + "))),
+                  info = info)
+      # The item smooths replace the item intercept, and the curves leave out
       # every random effect
       expect_no_match(fit$formula_str, 'bs = "re"', fixed = TRUE)
       expect_false("s(.item)" %in% random(fit))
@@ -1355,46 +1370,66 @@ test_that("random_smooth_item gives items their own contour shapes, by tone when
       nd <- gamm_newdata(fit, tn, p$time[p$tone == tn])
       nd$.item[] <- levels(nd$.item)[2]
       expect_equal(p$f0_predicted[p$tone == tn],
-                   as.numeric(stats::predict(fit$model, nd, exclude = random(fit))))
+                   as.numeric(stats::predict(fit$model, nd, exclude = random(fit))), info = info)
+      # Tables name the terms by the user's columns, and compare_gamm() sees
+      # the item column
+      expect_false(any(grepl("[(, :][.]", backmap_gamm_terms(random(fit), fit$col_names))), info = info)
+      expect_true("item" %in% names(fit$predictor_keys), info = info)
     }
+  }
+  # The same terms for speakers and items, but for the name
+  for (choice in c("item", "item_tone", "item_by_tone", "ref_diff")) {
+    a <- item_fit(random_smooth = sub("item", "speaker", choice), random_intercept_item = FALSE)
+    b <- item_fit(random_smooth = "none", random_intercept_speaker = FALSE, random_smooth_item = choice)
+    expect_identical(gsub("speaker", "item", a$formula_str), b$formula_str)
   }
 
   # The default keeps the intercept, and the model of before
   fit <- item_fit()
-  expect_false(fit$random_smooth_item)
-  expect_false(fit$item_by_tone)
+  expect_identical(fit$random_smooth_item, "none")
   expect_true(endsWith(fit$formula_str, '+ s(item, bs = "re")'))
   # The item smooth stands without random_intercept_item too
-  expect_match(item_fit(random_smooth_item = TRUE, random_intercept_item = FALSE)$formula_str,
+  expect_match(item_fit(random_smooth_item = "item", random_intercept_item = FALSE)$formula_str,
                one, fixed = TRUE)
-  expect_error(item_fit(random_smooth_item = NA), "`random_smooth_item` must be TRUE or FALSE")
+  expect_error(item_fit(random_smooth_item = "speaker"), "should be one of")
 
   # The diagnostics give no k verdict on an item smooth, as on a speaker one
-  k <- diagnose_gamm(item_fit(random_smooth_item = TRUE))$k_check
-  expect_true(all(k$k_flag[grepl("item", k$Smooth)] == "na"))
-  expect_true(any(grepl("s(time,item)", k$Smooth, fixed = TRUE)))
+  for (choice in c("ref_diff", "item_tone")) {
+    k <- diagnose_gamm(item_fit(random_smooth_item = choice))$k_check
+    expect_true(all(k$k_flag[grepl("item", k$Smooth)] == "na"))
+    expect_true(any(grepl("s(time,item", k$Smooth, fixed = TRUE)))
+  }
 })
 
-test_that("items cross with tones when more than half of them have two or more", {
+test_that("fit_gamm says when items do not need smooths by tone", {
   expect_true(gamm_items_cross(c("a", "a", "b", "b", "c"), c(1, 2, 1, 2, 1)))
-  expect_false(gamm_items_cross(c("a", "a", "b"), c(1, 2, 1)))       # half is not enough
+  expect_true(gamm_items_cross(c("a", "a", "b", "c"), c(1, 2, 1, 1)))
   expect_false(gamm_items_cross(c("a", "b", "c"), c(1, 2, 3)))
   expect_false(gamm_items_cross(c("a", "a", "a"), c(1, 1, 1)))
   expect_true(gamm_items_cross(factor(c("a", "a")), factor(c("x", "y"))))
   expect_false(gamm_items_cross(character(0), character(0)))
 
-  # Only rows the model fits count: an item's second tone without f0 does not
   skip_if_not_installed("mgcv")
+  said <- "Each item in 'item' occurs with only one tone"
+  for (choice in c("item_tone", "item_by_tone", "ref_diff")) {
+    expect_message(item_fit(nested = TRUE, random_smooth = "none", random_smooth_item = choice), said)
+    expect_no_message(item_fit(random_smooth = "none", random_smooth_item = choice), message = said)
+  }
+  for (choice in c("none", "item")) {
+    expect_no_message(item_fit(nested = TRUE, random_smooth = "none", random_smooth_item = choice),
+                      message = said)
+  }
+  # Only rows the model fits count: an item's second tone without f0 does not
   d <- make_gamm_data()
   keep <- d$tone == c("T1", "T2", "T3", "T1")[match(d$item, unique(d$item))]
-  expect_false(item_fit(random_smooth_item = TRUE, random_smooth = "none",
-                        data = transform(d, f0 = ifelse(keep, f0, NA)))$item_by_tone)
+  expect_message(item_fit(random_smooth_item = "ref_diff", random_smooth = "none",
+                          data = transform(d, f0 = ifelse(keep, f0, NA))), said)
 })
 
 test_that("compare_gamm gives each model's AIC at one AR1 value", {
   skip_if_not_installed("mgcv")
   a <- item_fit(use_ar1 = TRUE)
-  b <- item_fit(use_ar1 = TRUE, random_smooth_item = TRUE)
+  b <- item_fit(use_ar1 = TRUE, random_smooth_item = "ref_diff")
   expect_false(isTRUE(all.equal(a$rho, b$rho)))
 
   out <- compare_gamm(a, "item smooths" = b)

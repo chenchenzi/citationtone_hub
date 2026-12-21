@@ -1188,7 +1188,7 @@ test_that("GAMM: the guide says what the analyses show, the curves first", {
   srv <- gamm_c_server(gamm_c_data())
   shiny::testServer(srv$server, {
     html <- gsub("[[:space:]]+", " ", gamm_c_html(output$gamm_guide))
-    expect_match(html, "<strong[^>]*>Analyses:</strong> <ul[^>]*> <li> <strong>Predicted curves:</strong> the average f0 contour")
+    expect_match(html, "<strong[^>]*>Analyses:</strong> <ul[^>]*> <li> <strong>Predicted tone contours:</strong> the average f0 contour")
     expect_match(html, paste0("<strong>How duration changes each tone:</strong> with ",
                               "<strong>Duration \u00d7 tone</strong>, each tone at the 10th"),
                  fixed = TRUE)
@@ -1372,15 +1372,15 @@ test_that("GAMM: the R code explains the repeated-smooths warning for the models
                   rs = c("none", "speaker", "speaker_tone", "speaker_by_tone", "ref_diff"),
                   dur = "none", bt = FALSE, item = "none", stringsAsFactors = FALSE),
       data.frame(st = "difference", rs = "ref_diff", dur = "dur", bt = c(FALSE, TRUE), item = "none"),
-      # By-item smooths, for items with both tones and items with one each
-      expand.grid(st = c("separate", "difference"), rs = c("none", "speaker", "speaker_tone"),
-                  dur = "none", bt = FALSE, item = c("item", "char"), stringsAsFactors = FALSE),
-      data.frame(st = "separate", rs = "none", dur = "dur", bt = TRUE, item = "item"))
+      # Each kind of by-item smooth
+      expand.grid(st = c("separate", "difference"), rs = c("none", "speaker", "speaker_by_tone"),
+                  dur = "none", bt = FALSE, item = c("item", "item_tone", "item_by_tone", "ref_diff"),
+                  stringsAsFactors = FALSE),
+      data.frame(st = "separate", rs = "none", dur = "dur", bt = TRUE, item = "ref_diff"))
     for (i in seq_len(nrow(grid))) {
       g <- grid[i, ]
       session$setInputs(gamm_smooth_type = g$st, gamm_rs_type = g$rs, gamm_dur_var = g$dur,
-                        gamm_rs_item = g$item != "none",
-                        gamm_item_var = if (g$item == "char") "char" else "item",
+                        gamm_rs_item = g$item,
                         gamm_dur_by_tone = g$bt, gamm_button = i)
       said <- grepl('# You can ignore the warning "model has repeated 1-d smooths',
                     gamm_c_code(output$gamm_r_code), fixed = TRUE)
@@ -1391,7 +1391,7 @@ test_that("GAMM: the R code explains the repeated-smooths warning for the models
   })
 })
 
-test_that("GAMM: the Item smooth box fits by-item smooths, and the R code fits the same model", {
+test_that("GAMM: the item options fit by-item smooths, and the R code fits the same model", {
   skip_if_not_installed("mgcv")
   skip_if_not_installed("ggplot2")
   # Items that occur with both tones, as ipa does in the sample data, and
@@ -1411,25 +1411,39 @@ test_that("GAMM: the Item smooth box fits by-item smooths, and the R code fits t
     expect_no_match(guide, "does not fit them", fixed = TRUE)
     ui <- squash(output$ui_gamm)
     expect_match(ui, "Items can differ in overall f0, not in contour shape.", fixed = TRUE)
-    expect_match(ui, '<input id="gamm_rs_item" type="checkbox"', fixed = TRUE)
-    expect_no_match(ui, '<input id="gamm_rs_item" type="checkbox"[^>]*checked')
+    # Set out like the choice for speakers, with None as the default
+    options <- function(id) {
+      part <- regmatches(ui, regexpr(sprintf('<div id="%s".*?</div> </div>', id), ui, perl = TRUE))
+      list(values = gsub('value="|"', "", regmatches(part, gregexpr('value="[^"]*"', part))[[1]]),
+           labels = gsub("<span>|</span>", "", regmatches(part, gregexpr("<span>[^<]*</span>", part))[[1]]))
+    }
+    as_item <- function(x) sub("Speaker", "Item", sub("Speaker", "Item", sub("speaker", "item", x)))
+    expect_identical(options("gamm_rs_item"), lapply(options("gamm_rs_type"), as_item))
+    expect_length(options("gamm_rs_item")$values, 5)
+    expect_match(ui, '<input type="radio" name="gamm_rs_item" value="none" checked', fixed = TRUE)
 
     n <- 0
-    for (item in c("item", "char")) for (st in c("difference", "separate")) {
+    cases <- rbind(expand.grid(item = "item", st = c("difference", "separate"),
+                               choice = c("item", "item_tone", "item_by_tone", "ref_diff"),
+                               stringsAsFactors = FALSE),
+                   data.frame(item = "char", st = "difference", choice = c("item", "ref_diff")))
+    for (i in seq_len(nrow(cases))) {
+      item <- cases$item[i]; st <- cases$st[i]; choice <- cases$choice[i]
       by <- if (st == "difference") "tone.ord" else "tone"
       n  <- n + 1
       do.call(session$setInputs, utils::modifyList(gamm_c_fit_inputs, list(
-        gamm_smooth_type = st, gamm_item_var = item, gamm_rs_item = TRUE, gamm_ri_item = FALSE,
+        gamm_smooth_type = st, gamm_item_var = item, gamm_rs_item = choice, gamm_ri_item = FALSE,
         gamm_rs_type = "speaker", gamm_ri_speaker = FALSE, gamm_ar1 = TRUE,
         dataset_name = sub("[.]csv$", "", csv))))
       suppressWarnings(session$setInputs(gamm_button = n))
       fit <- gamm_fit_obj()
-      expect_true(fit$random_smooth_item)
-      expect_identical(fit$item_by_tone, item == "item")
+      expect_identical(fit$random_smooth_item, choice)
       if (!isTRUE(gamm_code_visible())) session$setInputs(gamm_show_code = 1)
       code <- gamm_c_code(output$gamm_r_code)
-      tail_terms <- paste0(' + s(time_norm, ', item, ', bs = "fs", m = 1, k = 5)',
-        if (item == "item") paste0(' + s(time_norm, item, by = ', by, ', bs = "fs", m = 1, k = 5)'))
+      term <- function(x) paste0(' + s(time_norm, ', x, ', bs = "fs", m = 1, k = 5)')
+      tail_terms <- switch(choice, item = term(item), item_tone = term(paste0(item, ".tone")),
+        item_by_tone = term(paste0(item, ", by = tone")),
+        ref_diff = paste0(term(item), term(paste0(item, ", by = ", by))))
       # In both bam() calls, as the last terms of the formula
       expect_length(gregexpr(paste0(tail_terms, ",\n  data = dat"), code, fixed = TRUE)[[1]], 2)
       expect_no_match(code, 'bs = "re"', fixed = TRUE)
@@ -1440,11 +1454,12 @@ test_that("GAMM: the Item smooth box fits by-item smooths, and the R code fits t
       curves <- gamm_plot_data()
       j <- match(paste(curves$tone, round(curves$time, 10)),
                  paste(run$newdat[[by]], round(run$newdat$time_norm, 10)))
-      expect_equal(run$newdat$fit[j], curves$f0_predicted, tolerance = 1e-5, info = paste(item, st))
+      expect_equal(run$newdat$fit[j], curves$f0_predicted, tolerance = 1e-5,
+                   info = paste(item, st, choice))
     }
 
     # Without any random effect the curves leave nothing out
-    session$setInputs(gamm_rs_item = FALSE, gamm_ri_item = FALSE)
+    session$setInputs(gamm_rs_item = "none", gamm_ri_item = FALSE)
     code <- gamm_c_code(output$gamm_r_code)
     expect_match(code, 'if (any(s$term %in% c("speaker"))) s$label', fixed = TRUE)
     session$setInputs(gamm_rs_type = "none")
@@ -1454,7 +1469,7 @@ test_that("GAMM: the Item smooth box fits by-item smooths, and the R code fits t
   })
 })
 
-test_that("GAMM: Add to comparison lists the models by AIC at one AR1 value", {
+test_that("GAMM: Add this model lists the models by AIC at one AR1 value", {
   skip_if_not_installed("mgcv")
   d  <- gamm_c_dur_data()
   dv <- shiny::reactiveVal(0)
@@ -1468,13 +1483,31 @@ test_that("GAMM: Add to comparison lists the models by AIC at one AR1 value", {
 
     base <- utils::modifyList(gamm_c_fit_inputs, list(
       gamm_smooth_type = "difference", gamm_rs_type = "speaker", gamm_ri_speaker = FALSE,
-      gamm_rs_item = FALSE, gamm_ar1 = TRUE))
+      gamm_rs_item = "none", gamm_ar1 = TRUE))
     do.call(session$setInputs, base)
     suppressWarnings(session$setInputs(gamm_button = 1))
     expect_no_match(squash(output$gamm_compare_add_ui), "disabled", fixed = TRUE)
     one <- gamm_fit_obj()
+    # The sidebar says which model the fit is, and its button is then off
+    text <- function(x) gsub("[[:space:]]+", " ", gsub("<[^>]*>", "", if (is.character(x)) x else gamm_c_html(x)))
+    expect_no_match(squash(output$gamm_compare_add_ui), "gamm-model-card", fixed = TRUE)
+    n_toasts <- length(rec$toasts)
     session$setInputs(gamm_compare_add = 1)
-    expect_match(last()$text, "Added as Model 1.", fixed = TRUE)
+    expect_length(rec$toasts, n_toasts)
+    expect_match(text(output$gamm_compare_add_ui), "The current model is added as Model 1.", fixed = TRUE)
+    expect_match(text(output$gamm_compare_add_ui),
+                 "The section Model comparison on the right shows how the models differ.", fixed = TRUE)
+    expect_match(squash(output$gamm_compare_ui), ">Model comparison</h4>", fixed = TRUE)
+    # Its card has the AIC and each term of the formula
+    cards <- function() regmatches(
+      squash(output$gamm_compare_add_ui),
+      gregexpr("<div class=\"gamm-model-card.*?&times;</button>", squash(output$gamm_compare_add_ui), perl = TRUE))[[1]]
+    expect_length(cards(), 1)
+    expect_match(text(cards()), sprintf("Model 1 current AIC %s f0_corrected ~ tone.ord + s(time, k = 5",
+                                        gamm_aic_text(gamm_comparison()$table$AIC)), fixed = TRUE)
+    expect_identical(gsub("&quot;", "\"", sub(".*(f0_corrected ~ .*?) (&times;|\u00d7).*", "\\1", text(cards()))),
+                     one$formula_str)
+    expect_match(squash(output$gamm_compare_add_ui), "disabled", fixed = TRUE)
     html <- squash(output$gamm_compare_ui)
     expect_match(html, "Change a setting, fit again and add that model to compare the two.", fixed = TRUE)
     expect_match(html, one$formula_str, fixed = TRUE)
@@ -1482,18 +1515,22 @@ test_that("GAMM: Add to comparison lists the models by AIC at one AR1 value", {
 
     # The same model again is not added
     session$setInputs(gamm_compare_add = 2)
-    expect_match(last()$text, "already in the comparison, as Model 1.", fixed = TRUE)
     expect_identical(nrow(gamm_comparison()$table), 1L)
 
     # With item smooths: the terms that differ, and the AIC of compare_gamm()
-    session$setInputs(gamm_rs_item = TRUE)
+    session$setInputs(gamm_rs_item = "ref_diff")
     suppressWarnings(session$setInputs(gamm_button = 2))
     two <- gamm_fit_obj()
+    expect_match(text(output$gamm_compare_add_ui), "Model 1 AIC", fixed = TRUE)
+    expect_no_match(text(output$gamm_compare_add_ui), "current", fixed = TRUE)
+    expect_no_match(squash(output$gamm_compare_add_ui), "disabled", fixed = TRUE)
     n_toasts <- length(rec$toasts)
     session$setInputs(gamm_compare_add = 3)
     said <- vapply(rec$toasts[-seq_len(n_toasts)], function(x) x$text, "")
     expect_match(said[1], "Fitting this model again with the AR1 value of Model 1...", fixed = TRUE)
-    expect_match(last()$text, "Added as Model 2.", fixed = TRUE)
+    expect_match(text(output$gamm_compare_add_ui), "The current model is added as Model 2.", fixed = TRUE)
+    expect_length(cards(), 2)
+    expect_identical(grepl("current", cards(), fixed = TRUE), c(FALSE, TRUE))
     want <- compare_gamm(one, two)
     expect_equal(gamm_comparison()$table$AIC, want$AIC)
     expect_equal(gamm_comparison()$table$df, want$df)
@@ -1506,6 +1543,9 @@ test_that("GAMM: Add to comparison lists the models by AIC at one AR1 value", {
     # One shaded row, the one with the lowest AIC
     rows <- regmatches(html, gregexpr("<tr.*?</tr>", html, perl = TRUE))[[1]][-1]
     expect_identical(grepl("#f0faf6", rows, fixed = TRUE), want$delta_AIC == 0)
+    expect_identical(grepl("gamm-model-card lowest", cards(), fixed = TRUE), want$delta_AIC == 0)
+    expect_identical(grepl("(lowest)", cards(), fixed = TRUE), want$delta_AIC == 0)
+    expect_match(cards()[want$delta_AIC > 0], sprintf("(+%s)", gamm_aic_text(max(want$delta_AIC))), fixed = TRUE)
 
     # The table as a file
     csv <- utils::read.csv(output$gamm_compare_download)
@@ -1535,7 +1575,7 @@ test_that("GAMM: Add to comparison lists the models by AIC at one AR1 value", {
     session$setInputs(gamm_f0_var = "f0")
     suppressWarnings(session$setInputs(gamm_button = 3))
     session$setInputs(gamm_compare_add = 4)
-    expect_match(last()$text, "other f0 values, rows or tokens than Model 1", fixed = TRUE)
+    expect_match(last()$text, "other f0 values, rows or tokens than the models in the comparison", fixed = TRUE)
     expect_identical(last()$type, "warning")
     expect_identical(nrow(gamm_comparison()$table), 2L)
 
@@ -1546,7 +1586,7 @@ test_that("GAMM: Add to comparison lists the models by AIC at one AR1 value", {
     session$setInputs(gamm_ar1 = FALSE)
     suppressWarnings(session$setInputs(gamm_button = 4))
     session$setInputs(gamm_compare_add = 5)
-    expect_match(squash(output$gamm_compare_ui), "Model 1 has no AR1 correction", fixed = TRUE)
+    expect_match(squash(output$gamm_compare_ui), "Model 1, the first one added, has no AR1 correction", fixed = TRUE)
 
     # New rows from the Start page clear the comparison with the fit
     dv(1)
@@ -1582,8 +1622,9 @@ test_that("GAMM: the comparison tells models on relabelled tones apart", {
     expect_identical(utils::read.csv(output$gamm_compare_download, na.strings = NULL)$note,
                      c("", "Other values than in Model 1: tone"))
     # The relabelled one again is a duplicate of Model 2
+    expect_match(gamm_c_html(output$gamm_compare_add_ui), "added as Model 2", fixed = TRUE)
     session$setInputs(gamm_compare_add = 3)
-    expect_match(rec$toasts[[length(rec$toasts)]]$text, "already in the comparison, as Model 2.", fixed = TRUE)
+    expect_identical(nrow(gamm_comparison()$table), 2L)
 
     # A third set of labels is told apart from both, also when Model 1 has
     # another formula
@@ -1598,28 +1639,256 @@ test_that("GAMM: the comparison tells models on relabelled tones apart", {
   })
 })
 
-test_that("GAMM: the R code has the fitted item terms when speakers are missing and not in the model", {
+test_that("GAMM: a model removed from the comparison leaves the others with their numbers", {
   skip_if_not_installed("mgcv")
+  shiny::testServer(gamm_c_server(gamm_c_dur_data())$server, {
+    squash <- function(x) gsub("[[:space:]]+", " ", gamm_c_html(x))
+    do.call(session$setInputs, utils::modifyList(gamm_c_fit_inputs, list(
+      gamm_ri_speaker = FALSE, gamm_ar1 = TRUE)))
+    fits <- list()
+    for (i in 1:3) {
+      session$setInputs(gamm_rs_type = c("speaker", "none", "ref_diff")[i])
+      suppressWarnings(session$setInputs(gamm_button = i))
+      fits[[i]] <- gamm_fit_obj()
+      session$setInputs(gamm_compare_add = i)
+    }
+    full <- gamm_comparison()
+    expect_identical(full$table$id, 1:3)
+
+    # The one in the middle
+    session$setInputs(gamm_compare_remove = 2)
+    cmp <- gamm_comparison()
+    expect_identical(cmp$table$id, c(1L, 3L))
+    expect_equal(cmp$table$AIC, full$table$AIC[c(1, 3)])
+    expect_length(cmp$predictors, 2)
+    expect_match(squash(output$gamm_compare_add_ui), "Remove Model 3", fixed = TRUE)
+    expect_no_match(squash(output$gamm_compare_add_ui), "Remove Model 2", fixed = TRUE)
+    expect_identical(utils::read.csv(output$gamm_compare_download)$model, c("Model 1", "Model 3"))
+
+    # A new one gets a new number, and the AR1 value stays that of Model 1
+    # when Model 1 is gone
+    session$setInputs(gamm_compare_remove = 1)
+    session$setInputs(gamm_rs_type = "none")
+    suppressWarnings(session$setInputs(gamm_button = 4))
+    session$setInputs(gamm_compare_add = 4)
+    cmp <- gamm_comparison()
+    expect_identical(cmp$table$id, 3:4)
+    expect_equal(cmp$rho, fits[[1]]$rho)
+    expect_equal(cmp$table$AIC, full$table$AIC[c(3, 2)])
+    html <- squash(output$gamm_compare_ui)
+    expect_match(html, "Model 3, with these changes:", fixed = TRUE)
+    expect_match(html, sprintf("the first one added (rho = %s)", format(round(fits[[1]]$rho, 4))), fixed = TRUE)
+    # The model on the page can be removed and added again
+    session$setInputs(gamm_compare_remove = 4)
+    expect_no_match(squash(output$gamm_compare_add_ui), "disabled", fixed = TRUE)
+    # Without models, no comparison; the next one starts at Model 1
+    session$setInputs(gamm_compare_remove = 3)
+    expect_null(gamm_comparison())
+    expect_null(output$gamm_compare_ui)
+    # and is closed, also when the last Model 1 was open
+    session$setInputs(gamm_compare_open_1_1 = TRUE)
+    session$setInputs(gamm_compare_add = 5)
+    expect_identical(gamm_comparison()$table$id, 1L)
+    expect_no_match(squash(output$gamm_compare_add_ui), "<details open", fixed = TRUE)
+    session$setInputs(gamm_compare_open_2_1 = TRUE, gamm_rs_type = "speaker")
+    suppressWarnings(session$setInputs(gamm_button = 5))
+    expect_match(squash(output$gamm_compare_add_ui), "<details open", fixed = TRUE)
+
+    # The same terms without AR1 are Model 1 there, and not the current fit
+    session$setInputs(gamm_rs_type = "none", gamm_ar1 = FALSE)
+    suppressWarnings(session$setInputs(gamm_button = 6))
+    html <- squash(output$gamm_compare_add_ui)
+    expect_match(html, "Model 1 has the same terms. The comparison uses one AR1 value", fixed = TRUE)
+    expect_no_match(html, "class=\"now\"", fixed = TRUE)
+    expect_match(html, "disabled", fixed = TRUE)
+
+    # One model in two ways: both have the lowest AIC, to the digit shown
+    expect_identical(gamm_lowest_aic(c(1352.5, 1352.5 + 8e-11, 1352.7)), c(TRUE, TRUE, FALSE))
+  })
+})
+
+test_that("GAMM: a note says when the item option does not suit the items", {
   d <- gamm_c_dur_data()
-  # The rows with a speaker alone have one tone per item
+  d$char <- paste(d$item, d$tone, sep = "_")
+  d$half <- ifelse(d$item == "w1", "x", d$char)   # x has both tones, two others one each
+  # One item in five has both tones
+  d$fifth <- ifelse(d$char == d$char[1] & d$token != d$token[1], "y",
+                    ifelse(d$token == rev(d$token)[1], "y", paste(d$char, d$token)))
+  d$one   <- "ma"
+  srv <- gamm_c_server(d)
+  shiny::testServer(srv$server, {
+    note <- function(...) {
+      session$setInputs(...)
+      x <- output$gamm_item_note
+      if (is.null(x)) "" else gsub("[[:space:]]+", " ", gsub("<[^>]*>", "", gamm_c_html(x)))
+    }
+    do.call(session$setInputs, gamm_c_fit_inputs)
+    # Without item smooths, no note
+    expect_identical(note(gamm_rs_item = "none", gamm_item_var = "char"), "")
+    # Items with one tone each
+    expect_identical(note(gamm_rs_item = "item"), "")
+    for (choice in c("item_tone", "item_by_tone", "ref_diff")) {
+      txt <- note(gamm_rs_item = choice)
+      expect_match(txt, "These items do not need a smooth by tone.", fixed = TRUE)
+      expect_match(txt, "In char, all 4 items occur with only one tone. Item is enough", fixed = TRUE)
+      expect_identical(grepl("gives the same model", txt), choice == "item_tone")
+      expect_identical(grepl("vary more in one tone", txt), choice != "item_tone")
+      # Not when an item has both tones
+      expect_identical(note(gamm_item_var = "half"), "")
+      expect_identical(note(gamm_item_var = "item"), "")
+      note(gamm_item_var = "char")
+    }
+    expect_match(note(gamm_item_var = "half", gamm_rs_item = "item"),
+                 "Consider Item + Item by Tone. In half, 1 of 3 items occurs with two or more tones", fixed = TRUE)
+    share <- tapply(d$tone, d$fifth, function(x) length(unique(x)) > 1)
+    expect_identical(sum(share), 1L)
+    expect_lt(mean(share), 0.25)
+    for (choice in c("item", "ref_diff"))
+      expect_identical(note(gamm_item_var = "fifth", gamm_rs_item = choice), "")
+    # A single item cannot have a random effect, the intercept included
+    for (choice in c("none", "item", "item_tone", "item_by_tone", "ref_diff"))
+      expect_match(note(gamm_item_var = "one", gamm_rs_item = choice, gamm_ri_item = choice == "none"),
+                   "There is only one item. In one, all tokens are the same item.", fixed = TRUE)
+    expect_identical(note(gamm_rs_item = "none", gamm_ri_item = FALSE), "")
+    note(gamm_item_var = "item")
+    txt <- note(gamm_rs_item = "item")
+    expect_match(txt, "Consider Item + Item by Tone. In item, all 2 items occur with two or more tones", fixed = TRUE)
+  })
+
+  # The rows the model fits count: without a speaker term, those that lack a
+  # speaker too
+  d <- gamm_c_dur_data()
   items <- unique(as.character(d$item))
   one   <- stats::setNames(rep(unique(as.character(d$tone)), length.out = length(items)), items)
   d$speaker[as.character(d$tone) != one[as.character(d$item)]] <- NA
-  srv <- gamm_c_server(d)
-  shiny::testServer(srv$server, {
+  shiny::testServer(gamm_c_server(d)$server, {
     do.call(session$setInputs, utils::modifyList(gamm_c_fit_inputs, list(
-      gamm_smooth_type = "difference", gamm_rs_type = "none", gamm_ri_speaker = FALSE,
-      gamm_rs_item = TRUE, gamm_ri_item = FALSE)))
-    suppressWarnings(session$setInputs(gamm_button = 1))
-    session$setInputs(gamm_show_code = 1)
-    expect_true(gamm_fit_obj()$item_by_tone)
-    expect_match(gamm_c_code(output$gamm_r_code), 's(time_norm, item, by = tone.ord, bs = "fs"', fixed = TRUE)
-    # With a by-speaker smooth, the rows without a speaker are not fitted
+      gamm_ri_speaker = FALSE, gamm_rs_item = "ref_diff")))
+    expect_null(output$gamm_item_note)
     session$setInputs(gamm_rs_type = "speaker")
-    suppressWarnings(session$setInputs(gamm_button = 2))
-    expect_identical(gamm_fit_obj()$random_smooth, "speaker")
-    expect_false(gamm_fit_obj()$item_by_tone)
-    expect_no_match(gamm_c_code(output$gamm_r_code), 's(time_norm, item, by = ', fixed = TRUE)
+    expect_match(gamm_c_html(output$gamm_item_note), "only one tone", fixed = TRUE)
+  })
+})
+
+test_that("GAMM: the tone contour plot has a title and, when ticked, a line type for each tone", {
+  d <- gamm_c_dur_data()
+  csv <- tempfile("gamm_lines_", fileext = ".csv")
+  utils::write.csv(d, csv, row.names = FALSE)
+  on.exit(unlink(csv), add = TRUE)
+  shiny::testServer(gamm_c_server(d, plots = TRUE)$server, {
+    expect_error(output$gamm_plot_title, class = "shiny.silent.error")
+    expect_error(output$gamm_plot_options, class = "shiny.silent.error")
+    do.call(session$setInputs, gamm_c_fit_inputs)
+    session$setInputs(gamm_button = 1, gamm_filename = "x", dataset_name = sub("[.]csv$", "", csv))
+    expect_match(gamm_c_html(output$gamm_plot_title), "Predicted tone contours", fixed = TRUE)
+    expect_match(gamm_c_html(output$gamm_plot_options), "Different line type for each tone (for print)", fixed = TRUE)
+    expect_no_match(gamm_c_html(output$gamm_plot_options), "checked", fixed = TRUE)
+
+    expect_no_match(gamm_c_html(output$gamm_plot_options), "repeat after", fixed = TRUE)
+    lines <- function(...) {
+      p   <- gamm_prediction_plot(gamm_plot_data(), gamm_fit_obj(), ...)
+      b   <- ggplot2::ggplot_build(p)
+      geo <- vapply(p$layers, function(l) class(l$geom)[1], "")
+      unique(b$data[[which(geo == "GeomLine")]][c("group", "linetype", "colour")])
+    }
+    tones <- unique(as.character(gamm_plot_data()$tone))
+    expect_gt(length(tones), 1)
+    expect_length(unique(lines()$linetype), 1)
+    typed <- lines(types = TRUE)
+    expect_identical(as.character(typed$linetype), gamm_line_types[seq_along(tones)])
+    # The colours are the same with and without
+    expect_identical(typed$colour, lines()$colour)
+    expect_identical(anyDuplicated(gamm_line_types), 0L)
+    # With more than eight tones they start again, and the page says so
+    many <- do.call(rbind, lapply(1:9, function(i) transform(gamm_plot_data(), tone = paste0("T", i))))
+    old <- gamm_plot_data()
+    gamm_plot_data(many)
+    session$flushReact()
+    expect_identical(as.character(lines(types = TRUE)$linetype), gamm_line_types[c(1:8, 1)])
+    expect_match(gamm_c_html(output$gamm_plot_options), "The line types repeat after the eighth tone.", fixed = TRUE)
+    gamm_plot_data(old)
+    session$flushReact()
+
+    # The download and the R code follow the box, which stays ticked with a
+    # new fit
+    plain <- readBin(output$gamm_download, "raw", 1e7)
+    session$setInputs(gamm_show_code = 1)
+    expect_no_match(gamm_c_code(output$gamm_r_code), "linetype_manual", fixed = TRUE)
+    session$setInputs(gamm_line_by_tone = TRUE)
+    expect_false(identical(plain, readBin(output$gamm_download, "raw", 1e7)))
+    session$setInputs(gamm_k = 4)
+    session$setInputs(gamm_button = 2)
+    expect_match(gamm_c_html(output$gamm_plot_options), "checked", fixed = TRUE)
+    code <- gamm_c_code(output$gamm_r_code)
+    expect_match(code, "geom_line(aes(linetype = tone), linewidth = 1.2)", fixed = TRUE)
+    # The plot of the R code has the app's line types
+    plot_code <- regmatches(code, regexpr("(?s)ggplot\\(newdat.*?\n\n", code, perl = TRUE))
+    b <- ggplot2::ggplot_build(eval(parse(text = plot_code), gamm_c_run(code)))
+    used <- unlist(lapply(b$data, function(x) if (!is.null(x$linetype)) unique(as.character(x$linetype))))
+    expect_true(all(gamm_line_types[seq_along(tones)] %in% used))
+  })
+})
+
+test_that("GAMM: the message under the k check names the flagged smooths and says how to test k", {
+  shiny::testServer(gamm_c_server(gamm_c_dur_data())$server, {
+    msg <- function(low, ...) {
+      all <- c("s(time)", "s(time):tone.ordT2", "s(dur)", "s(dur):tone.ordT2", "ti(dur,time)",
+               "ti(dur,time):tone.ordT2", "s(time,speaker)")
+      kc  <- data.frame(Smooth = all, k_flag = ifelse(all %in% low, "low", "ok"))
+      kc$k_flag[7] <- "na"
+      gsub("[[:space:]]+", " ", gsub("<[^>]*>", "", as.character(gamm_k_message(kc, ...))))
+    }
+    time_advice <- "To test k for time, raise it in the sidebar, refit and compare the contours."
+    dur_advice  <- "the app has no setting for the k of duration."
+    x <- msg(character(0), "dur")
+    expect_match(x, "No smooth is flagged", fixed = TRUE)
+    expect_match(x, "The check can miss a k that is too low.", fixed = TRUE)
+    x <- msg("s(time)", "dur")
+    expect_match(x, "The check flags k for s(time).", fixed = TRUE)
+    expect_match(x, "This can happen by chance.", fixed = TRUE)
+    expect_match(x, time_advice, fixed = TRUE)
+    expect_no_match(x, dur_advice, fixed = TRUE)
+    # k in the sidebar is not that of duration
+    x <- msg(c("s(dur)", "ti(dur,time)"), "dur")
+    expect_match(x, "The check flags k for s(dur) and ti(dur,time).", fixed = TRUE)
+    expect_match(x, dur_advice, fixed = TRUE)
+    expect_no_match(x, time_advice, fixed = TRUE)
+    x <- msg(c("s(time)", "s(dur)", "s(dur):tone.ordT2"), "dur")
+    expect_match(x, "for s(time), s(dur) and s(dur):tone.ordT2.", fixed = TRUE)
+    expect_match(x, time_advice, fixed = TRUE)
+    expect_match(x, dur_advice, fixed = TRUE)
+    x <- msg(c("s(time)", "s(dur)", "s(dur):tone.ordT2", "ti(dur,time)", "ti(dur,time):tone.ordT2"), "dur")
+    expect_match(x, "for s(time), s(dur), s(dur):tone.ordT2 and 2 more.", fixed = TRUE)
+    # Without a duration column
+    expect_no_match(msg("s(time)"), dur_advice, fixed = TRUE)
+
+    # In the diagnostics of a fit
+    do.call(session$setInputs, gamm_c_fit_inputs)
+    session$setInputs(gamm_button = 1, gamm_diagnose = 1)
+    html <- gamm_c_html(output$gamm_diagnostics)
+    low  <- any(gamm_diag_data()$k_check$k_flag == "low")
+    expect_match(html, if (low) "The check flags k for" else "No smooth is flagged", fixed = TRUE)
+    expect_no_match(html, "under-resourced", fixed = TRUE)
+  })
+})
+
+test_that("GAMM: the download of the diagnostic plots is under the plots", {
+  shiny::testServer(gamm_c_server(gamm_c_dur_data(), plots = TRUE)$server, {
+    do.call(session$setInputs, gamm_c_fit_inputs)
+    session$setInputs(gamm_button = 1, gamm_filename = "x")
+    expect_no_match(gamm_c_html(output$gamm_diagnostics), "gamm_diag_download", fixed = TRUE)
+    session$setInputs(gamm_diagnose = 1)
+    html <- gamm_c_html(output$gamm_diagnostics)
+    at   <- function(x) regexpr(x, html, fixed = TRUE)
+    expect_gt(at("gamm_diag_download"), at("gamm_diag_acf_plot"))
+    expect_match(html, "Download diagnostic plots", fixed = TRUE)
+    # One button only: an id must not be on the page twice
+    expect_no_match(gamm_c_html(output$gamm_diagnose_ui), "gamm_diag_download", fixed = TRUE)
+    f <- output$gamm_diag_download
+    expect_identical(basename(f), "x_diagnostics.png")
+    size <- readBin(f, "raw", 24)[17:24]
+    expect_identical(c(sum(as.integer(size[1:4]) * 256^(3:0)), sum(as.integer(size[5:8]) * 256^(3:0))),
+                     c(800, 820) %/% 0.24)   # its size on the page, at 300 dpi
   })
 })
 
@@ -1646,15 +1915,17 @@ test_that("GAMM: only the online app advises the local version, for a large mode
     grid <- rbind(
       expand.grid(st = c("separate", "difference"),
                   rs = c("none", "speaker", "speaker_tone", "speaker_by_tone", "ref_diff"),
-                  dur = "none", bt = FALSE, item = FALSE, stringsAsFactors = FALSE),
+                  dur = "none", bt = FALSE, item = "none", stringsAsFactors = FALSE),
+      expand.grid(st = c("separate", "difference"), rs = "none", dur = "none", bt = FALSE,
+                  item = c("item", "item_tone", "item_by_tone", "ref_diff"), stringsAsFactors = FALSE),
       expand.grid(st = c("separate", "difference"), rs = "none", dur = "dur", bt = c(FALSE, TRUE),
-                  item = c(FALSE, TRUE), stringsAsFactors = FALSE))
+                  item = c("none", "ref_diff"), stringsAsFactors = FALSE))
     for (i in seq_len(nrow(grid))) {
       g <- grid[i, ]
       do.call(session$setInputs, utils::modifyList(gamm_c_fit_inputs, list(
         gamm_smooth_type = g$st, gamm_rs_type = g$rs, gamm_ri_speaker = g$rs == "none",
         gamm_dur_var = g$dur, gamm_dur_by_tone = g$bt, gamm_rs_item = g$item,
-        gamm_ri_item = !g$item, gamm_ar1 = FALSE)))
+        gamm_ri_item = g$item == "none", gamm_ar1 = FALSE)))
       suppressWarnings(session$setInputs(gamm_button = i))
       expect_equal(gamm_model_size(), list(rows = nrow(gamm_model()$model),
                                            coefs = length(stats::coef(gamm_model()))),
@@ -1695,16 +1966,17 @@ test_that("GAMM: the size in the note counts the rows and levels that the fit us
   d$speaker[d$item == "w2" & d$tone == "T2"] <- NA
   shiny::testServer(gamm_c_server(d)$server, {
     i <- 0
-    for (rs in c("none", "speaker_tone", "speaker_by_tone")) for (ri in c(FALSE, TRUE)) {
+    for (rs in c("none", "speaker_tone", "speaker_by_tone")) for (ri in c(FALSE, TRUE))
+    for (item in c("item_tone", "ref_diff")) {
       if (rs != "none" && ri) next
       do.call(session$setInputs, utils::modifyList(gamm_c_fit_inputs, list(
-        gamm_rs_type = rs, gamm_ri_speaker = ri, gamm_rs_item = TRUE, gamm_ri_item = FALSE)))
+        gamm_rs_type = rs, gamm_ri_speaker = ri, gamm_rs_item = item, gamm_ri_item = FALSE)))
       suppressWarnings(session$setInputs(gamm_button = i <- i + 1))
       expect_equal(gamm_model_size(), list(rows = nrow(gamm_model()$model),
                                            coefs = length(stats::coef(gamm_model()))),
-                   info = paste(rs, ri))
+                   info = paste(rs, ri, item))
       expect_identical(gamm_fit_obj()$random_smooth, rs)
-      expect_identical(gamm_fit_obj()$item_by_tone, rs == "none" && !ri)
+      expect_identical(gamm_fit_obj()$random_smooth_item, item)
     }
   })
 })

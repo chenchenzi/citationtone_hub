@@ -238,14 +238,20 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
             tags$code(style = code_style, "s(item, bs = \"re\")"),
             ". Each item can have a higher or lower f0 overall. Its contour shape is taken to be",
             " the same as that of other items with the same tone."),
-          tags$li(tags$strong("Random smooth:"), " ",
+          tags$li(tags$strong("Random smooths:"),
+            " the options for speakers, with the item in place of the speaker, such as ",
             tags$code(style = code_style, "s(time, item, bs = \"fs\", m = 1)"),
-            " in place of the intercept. Items can differ in contour shape too. This is enough when each item has one tone, as ",
-            tags$code(style = code_style, "char"), " does in the sample data. When more than half of the items occur with two or more tones, as ",
-            tags$code(style = code_style, "ipa"), " does, the app also adds ",
-            tags$code(style = code_style, "s(time, item, by = tone.ord, bs = \"fs\", m = 1)"),
-            " (", tags$code(style = code_style, "by = tone", .noWS = "before"), " with separate smooths), so an item's overall f0",
-            " and shape can differ between its tones. The model takes longer to fit.")
+            " for ", tags$strong("Item", .noWS = "after"), ". Items can then differ in contour shape too. The smooths include the",
+            " intercepts, and the model takes longer to fit."),
+          tags$li(tags$strong("Which one:"),
+            " it depends on how many tones an item occurs with. When each item has one tone, as ",
+            tags$code(style = code_style, "char"), " does in the sample data, ", tags$strong("Item"),
+            " is enough. A smooth by tone then only lets items vary more in one tone than in another.",
+            " When many items occur with two or more tones, as ",
+            tags$code(style = code_style, "ipa"), " does, ", tags$strong("Item + Item by Tone"),
+            " lets an item's overall f0 and shape differ between its tones. With ", tags$strong("Item"),
+            " alone, the tone differences can then look more certain than they are.",
+            " A note under the options says when the choice does not suit the items.")
         ),
         tags$strong("Key settings:"),
         tags$ul(style = "margin-bottom: 0; padding-left: 18px;",
@@ -262,10 +268,11 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         ),
         tags$strong(style = "display: block; margin-top: 8px;", "Analyses:"),
         tags$ul(style = "margin-bottom: 0; padding-left: 18px;",
-          tags$li(tags$strong("Predicted curves:"),
+          tags$li(tags$strong("Predicted tone contours:"),
             " the average f0 contour of each tone, with a pointwise 95% confidence interval.",
             " Speaker and item effects are left out, so a curve describes the tone and not one speaker or item.",
-            " Whether two bands overlap is not a test. Use the pairwise differences to compare two tones."),
+            " Whether two bands overlap is not a test. Use the pairwise differences to compare two tones.",
+            " For print, the lines can differ in type as well as colour."),
           tags$li(tags$strong("How duration changes each tone:"),
             " with ", tags$strong("Duration \u00d7 tone", .noWS = "after"), ", each tone at the 10th, 50th and 90th",
             " percentile of its own token durations, one panel per tone. The heatmaps below them show",
@@ -275,7 +282,8 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
             " Where the interval excludes 0 (red), the two tones differ. Each time point is",
             " tested on its own, so with many pairs some short red stretches come by chance."),
           tags$li(tags$strong("Model comparison:"),
-            " fit a model and click ", tags$strong("Add to comparison", .noWS = "after"), ", then change a setting, fit again and add that model too.",
+            " fit a model and click ", tags$strong("Add this model", .noWS = "after"), ", then change a setting, fit again and add that model too.",
+            " Each one gets a card in the sidebar. Click it to see its terms, or its cross to remove it.",
             " The table compares them by AIC. All of them use the AR1 value of the first model,",
             " because a different value changes AIC on its own. AIC is a guide. It can favour a larger model",
             " when there is no effect, as the note under the table explains.")),
@@ -565,12 +573,19 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
                        "Speaker + Speaker by Tone" = "ref_diff"
                      ),
                      selected = "ref_diff"),
-        tags$strong("Random smooth (item):"),
-        checkboxInput("gamm_rs_item", "Item", value = FALSE),
+        tags$strong("Random smooths (item):"),
+        radioButtons("gamm_rs_item", NULL,
+                     choices = list(
+                       "None" = "none",
+                       "Item" = "item",
+                       "Item \u00d7 Tone" = "item_tone",
+                       "Item by Tone" = "item_by_tone",
+                       "Item + Item by Tone" = "ref_diff"
+                     ),
+                     selected = "none"),
         tags$p(style = "font-size: 0.8rem; color: #888; margin: -6px 0 8px;",
-          "Items can differ in contour shape too. If most items occur with two or",
-          "more tones, their f0 and shape can also differ between tones. Takes",
-          "longer to fit."),
+          "Items can differ in contour shape too. Takes longer to fit."),
+        uiOutput("gamm_item_note"),
         tags$hr(),
         tags$strong("Autocorrelation:"),
         checkboxInput("gamm_ar1", "Include AR1 correction", value = TRUE),
@@ -604,10 +619,11 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     }
   })
 
-  # The same for items: a by-item smooth includes the intercepts. Without it
+  # The same for items: a by-item smooth includes the intercepts. With "None"
   # the default comes back, so the model does not lose its item term.
+  gamm_item_smooths <- function() if (is.null(input$gamm_rs_item)) "none" else input$gamm_rs_item
   observeEvent(input$gamm_rs_item, {
-    updateCheckboxInput(session, "gamm_ri_item", value = !isTRUE(input$gamm_rs_item))
+    updateCheckboxInput(session, "gamm_ri_item", value = gamm_item_smooths() == "none")
   }, ignoreInit = TRUE)
 
   # The rows that a fit with these columns uses, or NULL without data or one
@@ -623,19 +639,55 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     d[ok, , drop = FALSE]
   }
 
-  # TRUE when the by-item smooths go by tone as well: more than half of the
-  # items in the fitted rows `d` occur with two or more tones. The rule of
-  # gamm_items_cross() in R/gamm.R, which the app cannot call.
-  gamm_item_by_tone <- function(d, item, tone) {
-    if (is.null(d)) return(FALSE)
-    pairs <- unique(d[c(item, tone)])
-    isTRUE(mean(table(as.character(pairs[[1]])) > 1) > 0.5)
-  }
+  # Under the item options, a note when the choice does not suit the items:
+  # smooths by tone when each item has one tone, none by tone when a quarter
+  # of the items or more have several, or any random effect for a single item.
+  # In between, a few items with a second tone (relabelled in Curate, say) do
+  # not call for many more coefficients, and there is no note. Items are
+  # counted on the rows the model fits.
+  output$gamm_item_note <- renderUI({
+    choice <- gamm_item_smooths()
+    if (choice == "none" && !isTRUE(input$gamm_ri_item)) return(NULL)
+    item <- input$gamm_item_var
+    tone <- input$gamm_tone_var
+    dur  <- input$gamm_dur_var
+    has_speaker <- !identical(input$gamm_rs_type, "none") || isTRUE(input$gamm_ri_speaker)
+    req(item, tone, input$gamm_f0_var, input$gamm_time_var)
+    d <- gamm_fitted_data(c(input$gamm_time_var, tone, item, if (has_speaker) input$gamm_speaker_var,
+                            if (!is.null(dur) && dur != "none") dur), input$gamm_f0_var)
+    if (is.null(d) || !nrow(d)) return(NULL)
+    tones   <- table(as.character(unique(d[c(item, tone)])[[1]]))   # tones per item
+    n_items <- length(tones)
+    several <- sum(tones > 1)
+    count   <- function(n, with) paste0(
+      if (n == n_items) paste("all", n, "items") else paste(n, "of", n_items, "items"),
+      if (n == 1) " occurs with " else " occur with ", with)
+    note <- if (n_items == 1) tagList(
+        tags$strong("There is only one item."), " In ", tags$code(item, .noWS = "after"),
+        ", all tokens are the same item. A random effect needs at least two. Choose ",
+        tags$strong("None"), " here and untick ", tags$strong("Item"), " under the random intercepts.")
+      else if (!choice %in% c("none", "item") && several == 0) tagList(
+        tags$strong("These items do not need a smooth by tone."), " In ", tags$code(item, .noWS = "after"),
+        paste0(", ", count(n_items, "only one tone"), ". "), tags$strong("Item"),
+        if (choice == "item_tone") " is enough, and gives the same model."
+        else paste(" is enough. A smooth by tone only lets items vary more in one tone than in another,",
+                   "which is hard to estimate from few items per tone."))
+      else if (choice == "item" && several / n_items >= 0.25) tagList(
+        tags$strong("Consider Item + Item by Tone."), " In ", tags$code(item, .noWS = "after"),
+        paste0(", ", count(several, "two or more tones"),
+               ", and an item's f0 and shape can differ between them. With "), tags$strong("Item"),
+        " alone, the tone differences can look more certain than they are.")
+    if (is.null(note)) return(NULL)
+    tags$div(class = "gamm-item-note", role = "status",
+      style = paste("background-color: #fff8e1; border-left: 4px solid #e0a800; border-radius: 4px;",
+                    "padding: 8px 10px; margin: 0 0 10px; font-size: 0.8rem; line-height: 1.45; color: #5c4a00;"),
+      note)
+  })
 
   # The rows and coefficients of the model that the sidebar describes, or
   # NULL when they cannot be counted yet. A smooth has k - 1 coefficients, a
-  # random smooth k per speaker or item (or per speaker and tone that occur
-  # together), and a ti() (k - 1) x 4 (see gamm_duration_terms(), R/gamm.R).
+  # random smooth k per speaker or item (or per pair with a tone that occurs),
+  # and a ti() (k - 1) x 4 (see gamm_duration_terms(), R/gamm.R).
   # Reference and difference smooths by tone come to the same number as
   # separate ones.
   gamm_model_size <- function() {
@@ -644,10 +696,10 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
                speaker = input$gamm_speaker_var, item = input$gamm_item_var)
     if (length(k) != 1 || is.na(k) || length(roles) != 5) return(NULL)
     rs      <- if (is.null(input$gamm_rs_type)) "none" else input$gamm_rs_type
-    rs_item <- isTRUE(input$gamm_rs_item)
+    rs_item <- gamm_item_smooths()
     dur     <- if (!is.null(input$gamm_dur_var) && input$gamm_dur_var != "none") input$gamm_dur_var
     has_speaker <- rs != "none" || isTRUE(input$gamm_ri_speaker)
-    has_item    <- rs_item || isTRUE(input$gamm_ri_item)
+    has_item    <- rs_item != "none" || isTRUE(input$gamm_ri_item)
     d <- gamm_fitted_data(c(roles[c("time", "tone")], if (has_speaker) roles["speaker"],
                             if (has_item) roles["item"], dur), roles[["f0"]])
     if (is.null(d) || !all(roles %in% names(d))) return(NULL)
@@ -656,14 +708,14 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     # A smooth, and the same by tone: with difference smooths, the first tone
     # has none of the latter
     and_by_tone <- k * (tones + identical(input$gamm_smooth_type, "separate"))
-    speakers <- if (!has_speaker) 0 else switch(rs,
-      none         = n("speaker"),
-      speaker      = n("speaker") * k,
-      speaker_tone = n(c("speaker", "tone")) * k,
-      ref_diff     = n("speaker") * and_by_tone,
-      n("speaker") * k * tones)
-    items <- if (!has_item) 0 else n("item") *
-      (if (!rs_item) 1 else if (gamm_item_by_tone(d, roles[["item"]], roles[["tone"]])) and_by_tone else k)
+    random <- function(role, strategy) switch(sub("^(speaker|item)", "group", strategy),
+      none       = n(role),   # intercepts
+      group      = n(role) * k,
+      group_tone = n(c(role, "tone")) * k,
+      ref_diff   = n(role) * and_by_tone,
+      n(role) * k * tones)
+    speakers <- if (has_speaker) random("speaker", rs) else 0
+    items    <- if (has_item) random("item", rs_item) else 0
     duration <- if (is.null(dur)) 0 else
       if (isTRUE(input$gamm_dur_by_tone)) tones * (9 + 4 * (k - 1)) else 9
     list(rows = nrow(d), coefs = tones * k + speakers + items + duration)
@@ -698,7 +750,7 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
                            tags$br(), tags$code("shinytone::run_app()"), tags$br())))
     }
     # Estimate complexity
-    is_complex_rs <- isTRUE(input$gamm_rs_item) ||
+    is_complex_rs <- gamm_item_smooths() != "none" ||
       (!is.null(rs_type) && rs_type %in% c("speaker_tone", "speaker_by_tone", "ref_diff"))
     is_large <- n_rows > 5000
     is_very_large <- n_rows > 20000
@@ -749,10 +801,13 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
   gamm_fitting <- reactiveVal(FALSE)
   gamm_diag_data <- reactiveVal(NULL)  # NULL until the user clicks "Run model diagnostics"
   # The models added to the comparison: a list of `table` (one row per model,
-  # from compare_gamm()), the `rho` they share, the `key` of their f0 values
-  # and `predictors`, a list with the keys of each model's predictors. No
-  # models, which are large.
+  # from compare_gamm(), with the model's number `id`), the `rho` they share,
+  # which is that of Model 1, the `key` of their f0 values, `predictors`, a
+  # list with the keys of each model's predictors, `last`, the last number
+  # given, and `no`, which tells this comparison from earlier ones. A model
+  # keeps its number when others are removed. No models, which are large.
   gamm_comparison <- reactiveVal(NULL)
+  gamm_comparison_no <- 0
   # A new file, or new rows from the Start page (data_version: its boxes or
   # columns, discarded tokens, metadata or duration columns), clears the old
   # fit, which was fitted on rows the tab no longer has.
@@ -770,12 +825,14 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
   gamm_user_names <- function(x, cols) {
     tone    <- cols$tone
     speaker <- cols$speaker
+    item    <- cols$item
     map <- c(time_norm    = cols$time,
              tone_ord     = if (!is.null(tone)) paste0(tone, ".ord"),
              speaker_tone = if (!is.null(speaker) && !is.null(tone)) paste0(speaker, ".", tone),
+             item_tone    = if (!is.null(item) && !is.null(tone)) paste0(item, ".", tone),
              tone         = tone,
              speaker      = speaker,
-             item         = cols$item,
+             item         = item,
              duration     = cols$duration)
     x <- as.character(x)
     ok <- !is.na(x)
@@ -840,7 +897,7 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         random_smooth            = rs_for_pkg,
         use_ar1                  = isTRUE(input$gamm_ar1),
         duration_by_tone         = use_dur && isTRUE(input$gamm_dur_by_tone),
-        random_smooth_item       = isTRUE(input$gamm_rs_item)
+        random_smooth_item       = gamm_item_smooths()
       ),
       error = function(e) {
         showNotification(paste("Model fitting error:", e$message),
@@ -905,19 +962,82 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
   # the AR1 value of the first model in the table, which means a refit when
   # the model's own value differs.
   # ==========================================================================
+  # The number of this fit's model in the comparison, or NULL. The same terms
+  # with other tone labels, say, are another model.
+  gamm_compared_as <- function(fit, cmp) {
+    if (is.null(fit) || is.null(cmp) || !identical(fit$data_key, cmp$key)) return(NULL)
+    same <- which(cmp$table$formula == fit$formula_str &
+                    vapply(cmp$predictors, identical, NA, fit$predictor_keys))
+    if (length(same)) cmp$table$id[same[1]]
+  }
+  gamm_formula_terms <- function(f) strsplit(sub("^.*? ~ ", "", f, perl = TRUE), " + ", fixed = TRUE)[[1]]
+  gamm_aic_text <- function(x) formatC(x, format = "f", digits = 1, big.mark = ",")
+  # To the digit shown: one model written in two ways has two AICs that differ
+  # by rounding error
+  gamm_lowest_aic <- function(aic) round(aic - min(aic), 1) == 0
+
+  # One card for each model in the comparison: its AIC, a cross to remove it,
+  # and its terms on a click. `now` is the number of the model on the page.
+  gamm_model_cards <- function(cmp, now) {
+    tab    <- cmp$table
+    delta  <- tab$AIC - min(tab$AIC)
+    lowest <- gamm_lowest_aic(tab$AIC)
+    notes  <- gamm_comparison_notes(cmp)
+    lapply(seq_len(nrow(tab)), function(i) {
+      id    <- tab$id[i]
+      terms <- gamm_formula_terms(tab$formula[i])
+      open  <- paste("gamm_compare_open", cmp$no, id, sep = "_")
+      tags$div(class = paste("gamm-model-card", if (nrow(tab) > 1 && lowest[i]) "lowest"),
+        tags$details(
+          # An opened card stays open when the cards are drawn again
+          open = if (isTRUE(isolate(input[[open]]))) NA,
+          ontoggle = sprintf("Shiny.setInputValue('%s', this.open)", open),
+          tags$summary(
+            tags$span(class = "name", paste("Model", id)),
+            if (identical(id, now)) tags$span(class = "now", "current"),
+            tags$div(class = "aic", paste("AIC", gamm_aic_text(tab$AIC[i])),
+              if (nrow(tab) > 1) if (lowest[i]) "(lowest)" else sprintf("(+%s)", gamm_aic_text(delta[i])))),
+          tags$div(class = "terms",
+            tags$div(paste(sub(" ~ .*$", "", tab$formula[i]), "~", terms[1])),
+            lapply(terms[-1], function(x) tags$div(paste("+", x))),
+            lapply(notes[[i]], function(x) tags$p(style = "margin: 6px 0 0; color: #8a6d00;", x)))),
+        tags$button(type = "button", class = "remove", title = "Remove",
+          `aria-label` = paste("Remove Model", id),
+          onclick = sprintf("Shiny.setInputValue('gamm_compare_remove', %d, {priority: 'event'})", id),
+          HTML("&times;")))
+    })
+  }
+
   output$gamm_compare_add_ui <- renderUI({
-    button <- actionButton("gamm_compare_add", "Add to comparison", icon = icon("scale-balanced"))
+    fit <- gamm_fit_obj()
+    cmp <- gamm_comparison()
+    now <- gamm_compared_as(fit, cmp)
+    # The fit on the page has AR1 and the comparison has none, or the reverse
+    other_ar1 <- !is.null(now) && (is.null(fit$rho) || fit$rho == 0) != (cmp$rho == 0)
+    button <- actionButton("gamm_compare_add", "Add this model", icon = icon("plus"))
+    if (is.null(fit) || !is.null(now)) button <- tagAppendAttributes(button, disabled = NA)
     tagList(
       tags$hr(),
       h5("Model comparison"),
       tags$p(style = "font-size: 0.8rem; color: #555; margin: 4px 0 8px;",
         "Add this model, change a setting, fit again and add that model too.",
-        "The table under the plots compares them by AIC."),
-      if (!is.null(gamm_fit_obj())) button
-      else tagList(
-        tagAppendAttributes(button, disabled = NA),
-        tags$p(style = "font-size: 0.8rem; color: #888; margin-top: 4px;",
-          "Fit a model first to compare models."))
+        if (is.null(cmp)) tagList("The section ", tags$strong("Model comparison"),
+                                  " on the right then compares them by AIC.")
+        else tagList(
+          "Click a model to see its terms. The section ",
+          tags$a(href = "#", style = "color: #2c5f4f; text-decoration: underline;",
+                 onclick = paste0("document.getElementById('gamm_compare_ui').scrollIntoView(",
+                                  "{behavior: 'smooth', block: 'start'}); return false;"),
+                 "Model comparison"),
+          " on the right shows how the models differ.")),
+      if (!is.null(cmp)) gamm_model_cards(cmp, if (!other_ar1) now),
+      button,
+      if (is.null(fit) || !is.null(now))
+        tags$p(style = "font-size: 0.8rem; color: #6b6b6b; margin-top: 4px;", role = "status",
+          if (is.null(fit)) "Fit a model first to compare models."
+          else if (other_ar1) sprintf(paste("Model %d has the same terms. The comparison uses one AR1 value for all",
+                                            "models, so the AR1 setting makes no difference there."), now)
+          else sprintf("The current model is added as Model %d.", now))
     )
   })
 
@@ -929,17 +1049,12 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       showNotification(text, type = type, duration = duration)
     if (!is.null(cmp)) {
       if (!identical(fit$data_key, cmp$key)) {
-        say(paste("This model is fitted to other f0 values, rows or tokens than Model 1, so AIC",
-                  "cannot compare them. Clear the comparison to start a new one."), "warning", 10)
+        say(paste("This model is fitted to other f0 values, rows or tokens than the models in the",
+                  "comparison, so AIC cannot compare them. Clear the comparison to start a new one."),
+            "warning", 10)
         return()
       }
-      # The same terms with other tone labels, say, are another model
-      same <- which(cmp$table$formula == fit$formula_str &
-                      vapply(cmp$predictors, identical, NA, fit$predictor_keys))
-      if (length(same)) {
-        say(sprintf("This model is already in the comparison, as Model %d.", same[1]))
-        return()
-      }
+      if (!is.null(gamm_compared_as(fit, cmp))) return()   # the sidebar says so
     }
     own   <- if (is.null(fit$rho)) 0 else fit$rho
     rho   <- if (is.null(cmp)) own else cmp$rho
@@ -962,22 +1077,33 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         NULL
       })
     if (is.null(row)) return()
-    tab <- rbind(cmp$table, row[c("formula", "df", "AIC")])
-    gamm_comparison(list(table = tab, rho = rho, key = fit$data_key,
+    if (is.null(cmp)) gamm_comparison_no <<- gamm_comparison_no + 1
+    id  <- if (is.null(cmp)) 1L else cmp$last + 1L
+    tab <- rbind(cmp$table, cbind(id = id, row[c("formula", "df", "AIC")]))
+    gamm_comparison(list(table = tab, rho = rho, key = fit$data_key, last = id, no = gamm_comparison_no,
                          predictors = c(cmp$predictors, list(fit$predictor_keys))))
-    say(sprintf("Added as Model %d. The comparison is under the plots.", nrow(tab)))
+  })
+
+  # The cross on a model's card
+  observeEvent(input$gamm_compare_remove, {
+    cmp  <- gamm_comparison()
+    keep <- !cmp$table$id %in% input$gamm_compare_remove
+    if (!any(keep)) return(gamm_comparison(NULL))
+    cmp$table      <- cmp$table[keep, , drop = FALSE]
+    cmp$predictors <- cmp$predictors[keep]
+    gamm_comparison(cmp)
   })
 
   observeEvent(input$gamm_compare_clear, gamm_comparison(NULL))
 
-  # What a model adds to Model 1 and leaves out, as two sets of terms. NULL
-  # when the f0 column or more than half of Model 1's terms differ, as with
-  # another k or smooth type: the whole formula then says more.
+  # What a model adds to the first model in the table and leaves out, as two
+  # sets of terms. NULL when the f0 column or more than half of the first
+  # model's terms differ, as with another k or smooth type: the whole formula
+  # then says more.
   gamm_formula_change <- function(formula, first) {
     f0    <- function(f) sub(" ~ .*$", "", f)
-    terms <- function(f) strsplit(sub("^.*? ~ ", "", f, perl = TRUE), " + ", fixed = TRUE)[[1]]
-    a <- terms(first)
-    b <- terms(formula)
+    a <- gamm_formula_terms(first)
+    b <- gamm_formula_terms(formula)
     # A term is in the formula twice when Speaker and Item are one column
     minus  <- function(x, y) x[!make.unique(x) %in% make.unique(y)]
     change <- list(added = minus(b, a), removed = minus(a, b))
@@ -991,8 +1117,8 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     both[keys[both] != first[both]]
   }
 
-  # For each model, the columns whose values differ from Model 1 or from a
-  # model above with the same formula
+  # For each model, the columns whose values differ from the first model in
+  # the table or from a model above with the same formula
   gamm_comparison_notes <- function(cmp) {
     formula <- cmp$table$formula
     lapply(seq_along(formula), function(i) {
@@ -1000,7 +1126,7 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       unlist(lapply(refs, function(j) {
         cols <- gamm_values_change(cmp$predictors[[i]], cmp$predictors[[j]])
         if (length(cols))
-          sprintf("Other values than in Model %d: %s", j, paste(cols, collapse = ", "))
+          sprintf("Other values than in Model %d: %s", cmp$table$id[j], paste(cols, collapse = ", "))
       }))
     })
   }
@@ -1012,7 +1138,7 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       req(cmp)
       tab <- cmp$table
       write.csv(data.frame(
-        model     = paste("Model", seq_len(nrow(tab))),
+        model     = paste("Model", tab$id),
         formula   = tab$formula,
         df        = tab$df,
         AIC       = tab$AIC,
@@ -1031,24 +1157,25 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     tab   <- cmp$table
     notes <- gamm_comparison_notes(cmp)
     delta <- tab$AIC - min(tab$AIC)
+    lowest <- gamm_lowest_aic(tab$AIC)
     code  <- "font-family: monospace; font-size: 0.8rem; white-space: normal; word-break: break-word;"
     th    <- function(..., align = "right") tags$th(
       style = sprintf("padding: 4px 10px; border-bottom: 2px solid #ddd; text-align: %s;", align), ...)
     td    <- function(..., align = "right") tags$td(
       style = sprintf("padding: 6px 10px; border-bottom: 1px solid #eee; vertical-align: top; text-align: %s;", align), ...)
-    number <- function(x) formatC(x, format = "f", digits = 1, big.mark = ",")
+    number <- gamm_aic_text
     body  <- lapply(seq_len(nrow(tab)), function(i) {
       change <- if (i > 1) gamm_formula_change(tab$formula[i], tab$formula[1])
       other  <- lapply(notes[[i]], function(x)
         tags$div(style = "font-size: 0.8rem; color: #8a6d00;", x))
       what <- if (is.null(change)) tagList(tags$div(style = code, tab$formula[i]), other)
               else tagList(
-                tags$div(style = "font-size: 0.8rem; color: #666;", "Model 1, with these changes:"),
+                tags$div(style = "font-size: 0.8rem; color: #666;", sprintf("Model %d, with these changes:", tab$id[1])),
                 lapply(change$removed, function(x) tags$div(style = paste(code, "color: #a94452;"), paste("\u2212", x))),
                 lapply(change$added,   function(x) tags$div(style = paste(code, "color: #2f7f69;"), paste("+", x))),
                 other)
-      tags$tr(style = if (nrow(tab) > 1 && delta[i] == 0) "background: #f0faf6; font-weight: 600;",
-        td(align = "left", tags$span(style = "white-space: nowrap;", paste("Model", i))),
+      tags$tr(style = if (nrow(tab) > 1 && lowest[i]) "background: #f0faf6; font-weight: 600;",
+        td(align = "left", tags$span(style = "white-space: nowrap;", paste("Model", tab$id[i]))),
         td(align = "left", what), td(number(tab$df[i])), td(number(tab$AIC[i])), td(number(delta[i])))
     })
     tagList(
@@ -1062,10 +1189,11 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         paste(c(
           if (nrow(tab) == 1) "Change a setting, fit again and add that model to compare the two.",
           if (cmp$rho == 0)
-            paste("Model 1 has no AR1 correction, so every model here is compared without one. To compare",
-                  "them with it, clear the comparison and start with a model that has it.")
-          else sprintf(paste("Every model here uses the AR1 value of Model 1 (rho = %s), because a different",
-                             "value changes AIC on its own."), format(round(cmp$rho, 4))),
+            paste("Model 1, the first one added, has no AR1 correction, so every model here is compared",
+                  "without one. To compare them with it, clear the comparison and start with a model that",
+                  "has it.")
+          else sprintf(paste("Every model here uses the AR1 value of Model 1, the first one added (rho = %s),",
+                             "because a different value changes AIC on its own."), format(round(cmp$rho, 4))),
           "Lower AIC is better (shaded). \u0394AIC is the difference from the lowest, and df is the effective",
           "degrees of freedom."), collapse = " ")),
       tags$p(style = "font-size: 0.82rem; color: #777; margin: 0 0 8px; max-width: 800px;",
@@ -1124,10 +1252,6 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
           tags$p(style = "font-size: 0.8rem; color: #888; margin-top: 4px;",
             "Fit a model first to enable diagnostics.")
         )
-      },
-      if (!is.null(gamm_diag_data())) {
-        div(style = "margin-top: 6px;",
-          downloadButton("gamm_diag_download", "Download diagnostics"))
       }
     )
   })
@@ -1157,10 +1281,14 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
 
   # --- Shared ggplot builders (used by both the on-screen plots and the
   #     downloaded image) ---
+  # No complete theme, as in gamm_prediction_plot(): with theme_bw() here,
+  # thematic shrank the tick labels until they could not be read.
+  gamm_diag_theme <- function()
+    theme(plot.title = element_text(size = 14), axis.title = element_text(size = 13),
+          axis.text = element_text(size = 11))
   gamm_diag_resid_grobs <- function(diag) {
     rdf <- diag$resid_df
-    base_theme <- theme_bw(base_size = 12) +
-      theme(plot.title = element_text(face = "bold", size = 12))
+    base_theme <- gamm_diag_theme()
     pt_col <- "#2c6e91"; line_col <- "#c0392b"
 
     p_qq <- ggplot(rdf, aes(sample = residual)) +
@@ -1203,8 +1331,7 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       geom_hline(yintercept = 0, colour = "#888", linewidth = 0.5) +
       geom_segment(aes(xend = lag, yend = 0), colour = "#2c6e91", linewidth = 0.8) +
       labs(title = title, x = "Lag", y = "ACF") +
-      theme_bw(base_size = 12) +
-      theme(plot.title = element_text(face = "bold", size = 12))
+      gamm_diag_theme()
     if (!is.na(ci)) {
       p <- p + geom_hline(yintercept = c(-ci, ci), linetype = "dashed",
                           colour = "#c0392b", linewidth = 0.6)
@@ -1212,11 +1339,16 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     p
   }
 
+  # The new page comes first, for the font (gamm_draw_aligned() says why)
+  gamm_draw_diag <- function(plots, ...) {
+    grid::grid.newpage()
+    gridExtra::grid.arrange(grobs = plots, ..., newpage = FALSE)
+  }
+
   # --- Residual panel (2x2 grid) ---
   output$gamm_diag_resid_plot <- renderPlot({
     req(gamm_diag_data())
-    gridExtra::grid.arrange(grobs = gamm_diag_resid_grobs(gamm_diag_data()),
-                            ncol = 2)
+    gamm_draw_diag(gamm_diag_resid_grobs(gamm_diag_data()), ncol = 2)
   }, width = 800, height = 560)
 
   # --- Residual ACF ---
@@ -1224,6 +1356,38 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     req(gamm_diag_data())
     gamm_diag_acf_ggplot(gamm_diag_data())
   }, width = 800, height = 260)
+
+  # What the k check says, under its table: `kc` is the table and `duration`
+  # the name of the duration column. The p-value of mgcv::k.check() comes from
+  # random shuffles. On the sample data with k = 10, where a higher k hardly
+  # changes the contours, a duration term was flagged in some runs of one
+  # model and not in others, and k = 5, which is too low, was mostly missed.
+  # So the text asks for a refit with a higher k, and k for duration, which
+  # the sidebar does not set, has advice of its own.
+  gamm_k_message <- function(kc, duration = NULL) {
+    low  <- as.character(kc$Smooth[kc$k_flag %in% "low"])
+    args <- strsplit(sub("^[a-z]+[(](.*)[)].*$", "\\1", low), ",", fixed = TRUE)
+    dur  <- vapply(args, function(x) any(trimws(x) %in% duration), NA)
+    box  <- function(border, fill, ...) tags$div(role = "status",
+      style = sprintf(paste("background-color: %s; border: 1px solid %s; padding: 6px 10px; border-radius: 4px;",
+                            "margin-top: 8px; font-size: 0.84rem;"), fill, border), ...)
+    if (!length(low)) return(box("#b7e4c7", "#eafaf1", icon("check"),
+      " No smooth is flagged: none has a k-index below 1 with a p-value below 0.05. The check can miss a k that",
+      " is too low. If in doubt, raise k in the sidebar, refit and see whether the contours change."))
+    shown <- if (length(low) > 4) low[1:3] else low
+    named <- lapply(seq_along(shown), function(i)
+      tagList(if (i > 1) if (i == length(low)) " and " else ", ", tags$code(shown[i], .noWS = "outside")))
+    box("#ecd48a", "#fff8e1", icon("circle-info"),
+      tags$strong(" The check flags k for ", named,
+                  if (length(low) > length(shown)) sprintf(" and %d more.", length(low) - length(shown)) else "."),
+      " The k-index is below 1 and the p-value is below 0.05. This can happen by chance. The check shuffles the",
+      " residuals at random, so another run can give another result.",
+      if (any(!dur)) paste(" To test k for time, raise it in the sidebar, refit and compare the contours.",
+                           "If they hardly change, k was high enough."),
+      if (any(dur)) paste(" The k in the sidebar is for time, and the app has no setting for the k of duration.",
+                          "If the edf of a duration term is well below k', its k is most likely high enough.",
+                          "Otherwise, raise it in the code from Show R code."))
+  }
 
   # --- Diagnostics main-panel container (tables + plot slots + guide) ---
   output$gamm_diagnostics <- renderUI({
@@ -1284,24 +1448,13 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
             else tags$span(style = "color: #bbb;", "–"))
         )
       })
-      any_low <- any(kc$k_flag == "low", na.rm = TRUE)
       tagList(
         tags$table(
           style = "margin-top: 6px; border-collapse: collapse; font-size: 0.86rem; width: 100%;",
           tags$thead(header),
           tags$tbody(body)
         ),
-        if (any_low) {
-          tags$div(
-            style = "background-color: #fdecea; border: 1px solid #e6a9a1; padding: 6px 10px; border-radius: 4px; margin-top: 8px; font-size: 0.84rem;",
-            icon("triangle-exclamation"),
-            HTML(" One or more time smooths look under-resourced: a <strong>k-index below 1</strong> with a <strong>small p-value</strong> means the basis dimension <em>k</em> may be too low. Raise <em>k</em> in the sidebar and refit, then diagnose again."))
-        } else {
-          tags$div(
-            style = "background-color: #eafaf1; border: 1px solid #b7e4c7; padding: 6px 10px; border-radius: 4px; margin-top: 8px; font-size: 0.84rem;",
-            icon("check"),
-            HTML(" Basis dimensions look adequate: no time smooth combines a k-index below 1 with a significant p-value."))
-        }
+        gamm_k_message(kc, gamm_fit_obj()$col_names$duration)
       )
     }
 
@@ -1369,11 +1522,11 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       guide_box("How to read these diagnostics",
         tags$ul(style = "margin-bottom: 0; padding-left: 18px;",
           tags$li(tags$strong("Basis dimension (k):"),
-            " the key check. If a time smooth has a k-index below 1 and a small p-value, its ",
-            tags$em("k"), " is likely too low, most convincingly when its ",
-            tags$em("edf"), " is also close to ", tags$em("k'"),
-            ". Raise ", tags$em("k"),
-            " and refit. Random-effect terms (by-speaker / by-item) are not checked this way."),
+            " a k-index below 1 with a small p-value hints that the ", tags$em("k"), " of a smooth is too low,",
+            " most of all when its ", tags$em("edf"), " is also close to ", tags$em("k'", .noWS = "after"),
+            ". It is not proof. The p-value comes from random shuffles, so the flag can come and go, and the check can",
+            " miss a ", tags$em("k"), " that is too low. The better test is to raise ", tags$em("k", .noWS = "after"),
+            ", refit and see whether the contours change. Random-effect terms (by-speaker / by-item) are not checked this way."),
           tags$li(tags$strong("Q–Q plot:"),
             " residuals should fall along the red line. Systematic curvature at the tails signals non-normal residuals."),
           tags$li(tags$strong("Residuals vs fitted:"),
@@ -1401,33 +1554,12 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         plotOutput("gamm_diag_acf_plot", height = "260px", width = "800px"),
         tags$div(class = "plot-spinner")
       ),
+      tags$div(style = "margin: 6px 0 12px;",
+        downloadButton("gamm_diag_download", "Download diagnostic plots")),
 
       conc_block
     )
   })
-
-  # --- Download handler (diagnostics image: 4 residual panels + ACF) ---
-  output$gamm_diag_download <- downloadHandler(
-    filename = function() {
-      base <- if (!is.null(input$gamm_filename) && nzchar(input$gamm_filename))
-                input$gamm_filename else "gamm"
-      paste0(base, "_diagnostics.png")
-    },
-    content = function(file) {
-      req(gamm_diag_data())
-      diag  <- gamm_diag_data()
-      grobs <- gamm_diag_resid_grobs(diag)
-      acf_p <- gamm_diag_acf_ggplot(diag)
-      grDevices::png(file, width = 9, height = 11, units = "in", res = 200)
-      on.exit(grDevices::dev.off(), add = TRUE)
-      gridExtra::grid.arrange(
-        grobs = c(grobs, list(acf_p)),
-        layout_matrix = rbind(c(1, 2), c(3, 4), c(5, 5)),
-        heights = c(1, 1, 0.8)
-      )
-      showNotification("Diagnostics image saved.", type = "message", duration = 4)
-    }
-  )
 
   # The lab notes that say the repeated-smooths warning can be ignored
   gamm_wieling_url <- "https://www.let.rug.nl/wieling/Statistics/GAM-Intro/lab/#comparing-faith-and-fate"
@@ -1642,7 +1774,11 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
   # keeps its 0-to-n scale, with a dashed line at each boundary (1, 2, ...:
   # on _tseq where one segment's f0 ends and the next begins, on _tbound the
   # TextGrid boundary), and each segment named.
-  gamm_prediction_plot <- function(pdat, fit) {
+  # With `types`, each tone has its own line type as well as its colour, for
+  # print and for readers who do not see the colours apart. gamm_line_types
+  # starts again after its eighth.
+  gamm_line_types <- c("solid", "22", "11", "4212", "72", "421212", "44", "7212")
+  gamm_prediction_plot <- function(pdat, fit, types = FALSE) {
     cn       <- if (!is.null(fit)) fit$col_names else list()
     f0_var   <- if (!is.null(cn$f0))   cn$f0   else input$gamm_f0_var
     tone_var <- if (!is.null(cn$tone)) cn$tone else input$gamm_tone_var
@@ -1673,7 +1809,7 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       geom_ribbon(aes(ymin = f0_predicted - 1.96 * se,
                       ymax = f0_predicted + 1.96 * se),
                   alpha = 0.2, colour = NA) +
-      geom_line(linewidth = 1.2) +
+      (if (types) geom_line(aes(linetype = tone), linewidth = 1.2) else geom_line(linewidth = 1.2)) +
       labs(
         x = gamm_x_label(time_var, seq_axis),
         # Same axis title as the other tabs: f₀ with its scale, not the raw
@@ -1682,6 +1818,12 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         colour = tone_var,
         fill = tone_var
       )
+    if (types) {
+      # A long key, to show the whole pattern
+      p <- p + labs(linetype = tone_var) +
+        scale_linetype_manual(values = rep_len(gamm_line_types, nlevels(pdat$tone))) +
+        theme(legend.key.width = grid::unit(2.6, "lines"))
+    }
     if (seq_axis) {
       p <- p + scale_x_continuous(limits = c(0, n_seg), breaks = seq(0, n_seg, by = 0.5))
     }
@@ -1695,8 +1837,21 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
 
   output$gamm_plot <- renderPlot({
     req(gamm_plot_data())
-    gamm_prediction_plot(gamm_plot_data(), gamm_fit_obj())
+    gamm_prediction_plot(gamm_plot_data(), gamm_fit_obj(), isTRUE(input$gamm_line_by_tone))
   }, width = 800, height = 500)
+
+  output$gamm_plot_title <- renderUI({
+    req(gamm_plot_data())
+    tags$h4(style = "margin-top: 18px;", "Predicted tone contours")
+  })
+  output$gamm_plot_options <- renderUI({
+    req(gamm_plot_data())
+    tagList(
+      checkboxInput("gamm_line_by_tone", "Different line type for each tone (for print)",
+                    value = isTRUE(isolate(input$gamm_line_by_tone)), width = "100%"),
+      if (length(unique(gamm_plot_data()$tone)) > length(gamm_line_types))
+        tags$p(style = "font-size: 0.8rem; color: #6b6b6b;", "The line types repeat after the eighth tone."))
+  })
 
   # Three significant digits, trailing zeros kept (0.250, 12.0, 231)
   gamm_sig3 <- function(x)
@@ -2046,6 +2201,12 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     gamm_figure_download("_duration.png", gamm_draw_dur_effect, gamm_dur_curves_height)
   output$gamm_dur_map_download <-
     gamm_figure_download("_heatmaps.png", gamm_draw_dur_map, gamm_dur_map_height)
+  # The diagnostic plots in one image: the four residual panels and the ACF
+  output$gamm_diag_download <- gamm_figure_download("_diagnostics.png", function() {
+    diag <- req(gamm_diag_data())
+    gamm_draw_diag(c(gamm_diag_resid_grobs(diag), list(gamm_diag_acf_ggplot(diag))),
+                   layout_matrix = rbind(c(1, 2), c(3, 4), c(5, 5)), heights = c(280, 280, 260))
+  }, function() 820)
 
   # --- Pairwise tone differences (any fit) ---
   # Later tone minus earlier tone, or each tone against one tone, with a
@@ -2177,7 +2338,7 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     },
     content = function(file) {
       req(gamm_plot_data())
-      p   <- gamm_prediction_plot(gamm_plot_data(), gamm_fit_obj())
+      p   <- gamm_prediction_plot(gamm_plot_data(), gamm_fit_obj(), isTRUE(input$gamm_line_by_tone))
       cap <- gamm_png_caption(gamm_dur_caption_text(gamm_plot_data(), gamm_fit_obj()))
       # Each line of the caption makes the image a little taller
       extra <- if (is.null(cap)) 0 else 0.25 * length(strsplit(cap$caption, "\n")[[1]])
@@ -2222,14 +2383,15 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     bs_type     <- input$gamm_bs
     ri_speaker  <- input$gamm_ri_speaker
     ri_item     <- input$gamm_ri_item
-    rs_item     <- isTRUE(input$gamm_rs_item)
-    has_item    <- rs_item || isTRUE(ri_item)
+    rs_item     <- gamm_item_smooths()
+    has_item    <- rs_item != "none" || isTRUE(ri_item)
     rs_type     <- input$gamm_rs_type
     use_ar1     <- input$gamm_ar1
     smooth_type <- input$gamm_smooth_type
     dur_var     <- input$gamm_dur_var
     use_dur     <- !is.null(dur_var) && dur_var != "none"
     dur_by_tone <- use_dur && isTRUE(input$gamm_dur_by_tone)
+    line_types  <- isTRUE(input$gamm_line_by_tone)
     # The columns in the model besides time: rows without one of them are not
     # fitted
     model_cols  <- c(f0_var, tone_var,
@@ -2265,41 +2427,29 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       }
       formula_display <- paste0(formula_display, ' + ', paste(dur_terms, collapse = ' + '))
     }
-    random_parts <- c()
     tone_code_var <- if (smooth_type == "separate") tone_var else paste0(tone_var, ".ord")
-    # "Speaker by Tone" smooths go by the plain tone factor with either
-    # smooth type, as in fit_gamm(). Only "Reference + difference" uses the
-    # ordered factor of difference smooths. With difference smooths, the
-    # code then makes both factors.
-    plain_tone_too <- rs_type == "speaker_by_tone" && smooth_type != "separate"
-    if (rs_type == "speaker") {
-      random_parts <- c(random_parts,
-        paste0('s(time_norm, ', speaker_var, ', bs = "fs", m = 1, k = ', k_val, ')'))
-    } else if (rs_type == "speaker_tone") {
-      random_parts <- c(random_parts,
-        paste0('s(time_norm, ', speaker_var, '.', tone_var, ', bs = "fs", m = 1, k = ', k_val, ')'))
-    } else if (rs_type == "speaker_by_tone") {
-      random_parts <- c(random_parts,
-        paste0('s(time_norm, ', speaker_var, ', by = ', tone_var, ', bs = "fs", m = 1, k = ', k_val, ')'))
-    } else if (rs_type == "ref_diff") {
-      random_parts <- c(random_parts,
-        paste0('s(time_norm, ', speaker_var, ', bs = "fs", m = 1, k = ', k_val, ')'))
-      random_parts <- c(random_parts,
-        paste0('s(time_norm, ', speaker_var, ', by = ', tone_code_var, ', bs = "fs", m = 1, k = ', k_val, ')'))
-    } else if (ri_speaker) {
-      random_parts <- c(random_parts, paste0('s(', speaker_var, ', bs = "re")'))
+    # "Speaker by Tone" and "Item by Tone" smooths go by the plain tone factor
+    # with either smooth type, as in fit_gamm(). Only the options with a
+    # reference smooth use the ordered factor of difference smooths. With
+    # difference smooths, the code then makes both factors.
+    plain_tone_too <- smooth_type != "separate" &&
+      (rs_type == "speaker_by_tone" || rs_item == "item_by_tone")
+    # The terms of gamm_random_smooths() in R/gamm.R, which the app cannot call
+    smooth_terms <- function(strategy, group) {
+      fs <- function(g, by = NULL)
+        paste0('s(time_norm, ', g, if (!is.null(by)) paste0(', by = ', by),
+               ', bs = "fs", m = 1, k = ', k_val, ')')
+      switch(sub("^(speaker|item)", "group", strategy),
+        group         = fs(group),
+        group_tone    = fs(paste0(group, '.', tone_var)),
+        group_by_tone = fs(group, tone_var),
+        ref_diff      = c(fs(group), fs(group, tone_code_var)))
     }
-    # By-item smooths, by tone as well when the items occur with several tones
-    item_by_tone <- rs_item &&
-      gamm_item_by_tone(gamm_fitted_data(c(time_var, model_cols), f0_var), item_var, tone_var)
-    if (rs_item) {
-      random_parts <- c(random_parts,
-        paste0('s(time_norm, ', item_var, ', bs = "fs", m = 1, k = ', k_val, ')'),
-        if (item_by_tone)
-          paste0('s(time_norm, ', item_var, ', by = ', tone_code_var, ', bs = "fs", m = 1, k = ', k_val, ')'))
-    } else if (isTRUE(ri_item)) {
-      random_parts <- c(random_parts, paste0('s(', item_var, ', bs = "re")'))
-    }
+    random_parts <- c(
+      if (rs_type != "none") smooth_terms(rs_type, speaker_var)
+      else if (isTRUE(ri_speaker)) paste0('s(', speaker_var, ', bs = "re")'),
+      if (rs_item != "none") smooth_terms(rs_item, item_var)
+      else if (isTRUE(ri_item)) paste0('s(', item_var, ', bs = "re")'))
     if (length(random_parts) > 0) {
       formula_display <- paste0(formula_display, ' + ', paste(random_parts, collapse = ' + '))
     }
@@ -2310,9 +2460,10 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     # in the formula. predict() leaves a term out only by its full name, and a
     # smooth by tone has one term per tone.
     re_groups <- c(
-      if (rs_type == "speaker_tone") paste0(speaker_var, '.', tone_var)
-      else if (rs_type != "none" || isTRUE(ri_speaker)) speaker_var,
-      if (has_item) item_var)
+      if (rs_type != "none" || isTRUE(ri_speaker)) speaker_var,
+      if (rs_type == "speaker_tone") paste0(speaker_var, '.', tone_var),
+      if (has_item) item_var,
+      if (rs_item == "item_tone") paste0(item_var, '.', tone_var))
     re_code <- if (length(re_groups)) paste0(
       '# Random effects to leave out of the curves: every smooth with\n',
       '# ', paste(re_groups, collapse = ' or '), ' in it\n',
@@ -2458,24 +2609,30 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
                          to = paste0(tone_var, '.ord')), '\n',
         'contrasts(dat$', tone_var, '.ord) <- "contr.treatment"\n',
         if (plain_tone_too) paste0(
-          '# The Speaker by Tone smooths go by the plain tone factor\n',
+          '# The ', paste(c(if (rs_type == "speaker_by_tone") 'Speaker by Tone',
+                            if (rs_item == "item_by_tone") 'Item by Tone'), collapse = ' and '),
+          ' smooths go by the plain tone factor\n',
           tone_factor_code(tone_var, tone_now), '\n'))
     }
     if (rs_type == "speaker_tone") {
       code_text <- paste0(code_text,
         'dat$', speaker_var, '.', tone_var, ' <- interaction(dat$', speaker_var, ', dat$', tone_var, ', drop = TRUE)\n')
     }
+    if (rs_item == "item_tone") {
+      code_text <- paste0(code_text,
+        'dat$', item_var, '.', tone_var, ' <- interaction(dat$', item_var, ', dat$', tone_var, ', drop = TRUE)\n')
+    }
     code_text <- paste0(code_text, '\n')
 
     # bam() warns in R too, where fit_gamm() is not there to set the message
-    # apart. It does so when a by-speaker or by-item smooth shares its time
-    # variable (and its `by` tone factor) with a fixed smooth or with each
-    # other, unless the model has a ti().
+    # apart. It does so when two of the smooths, fixed or random, are over
+    # time with the same `by` tone factor (or both without one), unless the
+    # model has a ti().
+    by_factors <- function(strategy) switch(sub("^(speaker|item)", "group", strategy),
+      group = , group_tone = "", group_by_tone = tone_var, ref_diff = c("", tone_code_var))
     repeated_smooths <- !dur_by_tone &&
-      (rs_type == "ref_diff" || item_by_tone ||
-       (rs_item && (smooth_type != "separate" || rs_type != "none")) ||
-       (smooth_type == "separate" && rs_type == "speaker_by_tone") ||
-       (smooth_type != "separate" && rs_type %in% c("speaker", "speaker_tone")))
+      anyDuplicated(c(if (smooth_type == "separate") tone_var else c("", tone_code_var),
+                      by_factors(rs_type), by_factors(rs_item))) > 0
     if (repeated_smooths) code_text <- paste0(code_text,
       '# You can ignore the warning "model has repeated 1-d smooths of same\n',
       '# variable". It only indicates that several smooths in the model are over\n',
@@ -2551,7 +2708,7 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       '# histogram, response vs fitted) and basis-dimension (k) adequacy.\n',
       'par(mfrow = c(2, 2))\n',
       'gam.check(model)\n',
-      'k.check(model)                 # k-index < 1 with small p-value => raise k, refit\n',
+      'k.check(model)                 # k-index < 1 with small p-value => raise k, refit, compare the curves\n',
       '# Smooth-term collinearity (0 = independent, 1 = confounded). It stops with\n',
       '# "singular matrix" when a speaker or an item never occurs with a tone that\n',
       '# its smooths go by. The app still shows the table then\n',
@@ -2589,9 +2746,13 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       code_text <- paste0(code_text,
         'newdat$', speaker_var, '.', tone_var, ' <- levels(dat$', speaker_var, '.', tone_var, ')[1]\n')
     }
+    if (rs_item == "item_tone") {
+      code_text <- paste0(code_text,
+        'newdat$', item_var, '.', tone_var, ' <- levels(dat$', item_var, '.', tone_var, ')[1]\n')
+    }
     if (plain_tone_too) {
-      # The Speaker by Tone smooths read the plain tone factor, as
-      # predict_gamm() gives it.
+      # The Speaker by Tone and Item by Tone smooths read the plain tone
+      # factor, as predict_gamm() gives it.
       code_text <- paste0(code_text,
         'newdat$', tone_var, ' <- factor(as.character(newdat$', tone_var, '.ord), levels = levels(dat$',
         tone_var, '))\n')
@@ -2631,12 +2792,19 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       '  geom_ribbon(aes(ymin = fit - 1.96 * se,\n',
       '                  ymax = fit + 1.96 * se),\n',
       '             alpha = 0.2, colour = NA) +\n',
-      '  geom_line(linewidth = 1.2) +\n',
+      if (line_types) paste0(
+      '  geom_line(aes(linetype = ', tone_var_pred, '), linewidth = 1.2) +\n',
+      '  # a line type for each tone, for print (they repeat after the eighth)\n',
+      '  scale_linetype_manual(values = rep_len(c(', paste0('"', gamm_line_types, '"', collapse = ', '), '),\n',
+      '                                         length(tone_levels))) +\n')
+      else '  geom_line(linewidth = 1.2) +\n',
       '  labs(x = "', x_lab, '",\n',
       '       y = "Predicted ', f0_axis_label(f0_var), '",\n',
-      '       colour = "', tone_var, '", fill = "', tone_var, '") +\n',
+      '       colour = "', tone_var, '", fill = "', tone_var, '"',
+      if (line_types) paste0(', linetype = "', tone_var, '"'), ') +\n',
       '  theme_bw(base_size = 14) +\n',
-      '  theme(legend.position = "bottom")\n\n')
+      '  theme(legend.position = "bottom"',
+      if (line_types) ', legend.key.width = grid::unit(2.6, "lines")', ')\n\n')
 
     # The small-panel plots below get a dashed line at each boundary of a
     # sequential axis too, as in the app

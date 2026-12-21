@@ -84,7 +84,7 @@ fit <- function(...) fit_gamm(normed, f0 = "f0_st", time = "time",
                               random_smooth = "ref_diff",
                               use_ar1 = TRUE, ...)
 compare_gamm("item intercept" = fit(),
-             "item smooths"   = fit(random_smooth_item = TRUE))
+             "item smooths"   = fit(random_smooth_item = "ref_diff"))
 }
 }
 \references{

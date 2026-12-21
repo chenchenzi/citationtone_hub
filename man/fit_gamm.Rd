@@ -22,7 +22,7 @@ fit_gamm(
   use_ar1 = FALSE,
   time_normalised = c("auto", "no", "yes", "sequential"),
   duration_by_tone = FALSE,
-  random_smooth_item = FALSE
+  random_smooth_item = c("none", "item", "item_tone", "item_by_tone", "ref_diff")
 )
 }
 \arguments{
@@ -70,9 +70,9 @@ tone's contour. The model then adds duration smooths by tone and
 Needs a \code{duration} column. Default \code{FALSE}, which gives \code{s(duration)}
 alone.}
 
-\item{random_smooth_item}{Logical. If \code{TRUE}, items can differ in contour
-shape, with by-item random smooths in place of the item intercept (see
-Items in Details). Default \code{FALSE}.}
+\item{random_smooth_item}{One of \code{"none"} (default), \code{"item"},
+\code{"item_tone"}, \code{"item_by_tone"}, or \code{"ref_diff"}: by-item random smooths
+in place of the item intercept. See Items in Details.}
 }
 \value{
 An S3 object of class \code{"shinytone_gamm"}, a list with:
@@ -87,10 +87,8 @@ fitting, each once, as a character vector. The warning in
 repeated 1-d smooths of same variable". You can ignore this warning. It
 only indicates that several smooths in the model are over time, in the
 fixed effects and the random effects (Wieling 2025).
-\item \code{smooth_type}, \code{random_smooth}: passed through (needed by
-\code{\link[=predict_gamm]{predict_gamm()}}).
-\item \code{random_smooth_item}: passed through. \code{item_by_tone} is \code{TRUE} when the
-model has by-item smooths by tone as well.
+\item \code{smooth_type}, \code{random_smooth}, \code{random_smooth_item}: passed through
+(needed by \code{\link[=predict_gamm]{predict_gamm()}}).
 \item \code{col_names}: original column names, for back-mapping.
 \item \code{time_prenormalised}: logical; was the time column used as-is
 because it was already normalised (to \verb{[0, 1]}, or as a sequential
@@ -218,12 +216,21 @@ Refer to Sóskuthy (2021) for guidance on choosing between these.
 An item is the word or syllable type that several tokens share. By
 default items get a random intercept, \code{s(item, bs = "re")}: an item can
 have a higher or lower f0 overall, and its contour shape is that of the
-other items with the same tone. With \code{random_smooth_item = TRUE}, items
-can differ in contour shape too. The model then has \code{s(time, item, bs = "fs", m = 1)}, which includes the intercepts, in place of that term.
-When more than half of the items occur with two or more tones (a syllable
-without its tone, say), it also has the same smooth \code{by} tone, so that an
-item's overall f0 and its shape can differ between its tones. When each
-item has one tone (a Chinese character, say), the first smooth is enough.
+other items with the same tone. \code{random_smooth_item} has the options of
+\code{random_smooth}, for items: \code{"item"}, \code{"item_tone"}, \code{"item_by_tone"} and
+\code{"ref_diff"}. Items can then differ in contour shape too. The smooths
+include the intercepts, so \code{s(item, bs = "re")} is left out.
+
+The choice depends on how many tones an item occurs with. When each item
+has one tone (a Chinese character, say), \code{"item"} is enough, as an item's
+smooth covers its one tone, and a message says so. \code{"item_tone"} is then
+the same model. \code{"item_by_tone"} and \code{"ref_diff"} only let items vary more
+in one tone than in another, which is hard to estimate from few items per
+tone. When many items occur with two or more tones (a syllable without
+its tone, say),
+\code{"ref_diff"} lets an item's overall f0 and its shape differ between its
+tones. With \code{"item"} alone, such differences count as part of the tones,
+and the tone differences can look more certain than they are.
 }
 
 \subsection{Duration}{
