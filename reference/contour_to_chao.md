@@ -20,7 +20,8 @@ contour_to_chao(
   raw_tone = "tone",
   shape_from = c("interval", "refline"),
   start_at = 0,
-  end_at = 1
+  end_at = 1,
+  turn_margin = 0.1
 )
 ```
 
@@ -65,6 +66,13 @@ contour_to_chao(
   defaults, 0 and 1, read all of it. `start_at` can be 0 to 0.25 and
   `end_at` 0.75 to 1. See Details.
 
+- turn_margin:
+
+  The share of the part read (the whole contour unless `start_at` or
+  `end_at` is set) left out of the turning-point search at each end,
+  from 0 to 0.2. Default 0.1, a search from 10% to 90% of it. See
+  Details.
+
 ## Value
 
 A data frame with one row per tone, containing:
@@ -91,12 +99,12 @@ A data frame with one row per tone, containing:
   [`classify_contour()`](https://chenchenzi.github.io/citationtone_hub/reference/classify_contour.md)
   applied to the numeral chosen in `shape_from`.
 
-- `dip`, `peak`: how far the lowest (highest) point between 10% and 90%
-  of the time axis lies below (above) both endpoints, in Chao units on
-  the reference-line scale; zero or negative when the contour has no dip
-  (peak). The larger of the two is sampled as a turning point when it
-  exceeds `threshold`; it adds a middle digit where that digit shows the
-  turn (see Details).
+- `dip`, `peak`: how far the lowest (highest) point between
+  `turn_margin` and `1 - turn_margin` of the part read lies below
+  (above) both endpoints, in Chao units on the reference-line scale;
+  zero or negative when the contour has no dip (peak). The larger of the
+  two is sampled as a turning point when it exceeds `threshold`; it adds
+  a middle digit where that digit shows the turn (see Details).
 
 - `move`: the change from onset to offset, in Chao units on the
   reference-line scale (positive for a rise, negative for a fall).
@@ -120,10 +128,10 @@ A data frame with one row per tone, containing:
   are on the time axis of `contour_data`, so the first is `start_at` and
   the last `end_at`.
 
-Six attributes are attached to the returned data frame: `f0_min` and
+Seven attributes are attached to the returned data frame: `f0_min` and
 `f0_max`, the lowest and highest points of the contours between
 `start_at` and `end_at`, which set the range, `threshold`, `shape_from`,
-`start_at` and `end_at`.
+`start_at`, `end_at` and `turn_margin`.
 
 ## Details
 
@@ -165,11 +173,23 @@ tab converts raw f0 to LZ by speaker automatically.
 
 For each tone, the function samples the contour either at its two
 endpoints or at the two endpoints plus one interior turning point. The
-turning point is the lowest point between 10% and 90% of the time axis
-if it lies below both endpoints (a *dip*), or the highest point if it
-lies above both (a *peak*), whichever goes further, and it is sampled
-when it goes more than `threshold` Chao units beyond the nearer
-endpoint.
+turning point is the lowest point in the search window (by default from
+10% to 90% of the part read; see below) if it lies below both endpoints
+(a *dip*), or the highest point if it lies above both (a *peak*),
+whichever goes further, and it is sampled when it goes more than
+`threshold` Chao units beyond the nearer endpoint.
+
+The search window leaves out `turn_margin` at each end of the part read,
+by default 0.1 (10%), so that a bend right next to the onset or offset
+does not become a middle digit. It can be set from 0 to 0.2. A wider
+margin can miss real turns near the ends. On the sample data (LZ mean
+contours), margins from 0 to 0.1 gave the same numerals, for all
+speakers together and for each of the 13 speakers alone. All speakers
+together gave the same numerals up to 0.2. For single speakers, wider
+margins changed one tone (from 0.125) or two (at 0.2) of the 78, because
+a peak at 85% to 90% fell outside the search. The limits of the window
+are rounded to a grid of 200 points, so they can differ from the margin
+by up to one grid step (1/199).
 
 Each scale then keeps the middle digit only if it differs from both
 endpoint digits. A middle digit that repeats an endpoint digit merges
@@ -196,10 +216,10 @@ effects of neighbouring consonants and of voicing starting or stopping,
 so some studies leave them out. There is no agreed amount. `start_at`
 and `end_at` set where reading starts and stops: with 0.05 and 0.95, the
 first and last 5% of each contour are left out. The f0 range, the
-turning point (between 10% and 90%) and the timing (at 50%) are then all
-taken from the part between them, as if it were the whole contour. A
-value at `start_at` or `end_at` that falls between two time points is
-interpolated.
+turning point (between 10% and 90% by default) and the timing (at 50%)
+are then all taken from the part between them, as if it were the whole
+contour. A value at `start_at` or `end_at` that falls between two time
+points is interpolated.
 
 At most a quarter can be left out at each end, so the middle half is
 always read. Leaving out too much can remove part of the tone itself,

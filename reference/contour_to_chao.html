@@ -70,7 +70,8 @@ them (Xu &amp; Zhang 2024).</p>
 <span>  raw_tone <span class="op">=</span> <span class="st">"tone"</span>,</span>
 <span>  shape_from <span class="op">=</span> <span class="fu"><a href="https://rdrr.io/r/base/c.html" class="external-link">c</a></span><span class="op">(</span><span class="st">"interval"</span>, <span class="st">"refline"</span><span class="op">)</span>,</span>
 <span>  start_at <span class="op">=</span> <span class="fl">0</span>,</span>
-<span>  end_at <span class="op">=</span> <span class="fl">1</span></span>
+<span>  end_at <span class="op">=</span> <span class="fl">1</span>,</span>
+<span>  turn_margin <span class="op">=</span> <span class="fl">0.1</span></span>
 <span><span class="op">)</span></span></code></pre></div>
     </div>
 
@@ -114,6 +115,13 @@ contours themselves.</p></dd>
 reading each contour. The defaults, 0 and 1, read all of it. <code>start_at</code>
 can be 0 to 0.25 and <code>end_at</code> 0.75 to 1. See Details.</p></dd>
 
+
+<dt id="arg-turn-margin">turn_margin<a class="anchor" aria-label="anchor" href="#arg-turn-margin"></a></dt>
+<dd><p>The share of the part read (the whole contour unless
+<code>start_at</code> or <code>end_at</code> is set) left out of the turning-point search at
+each end, from 0 to 0.2. Default 0.1, a search from 10% to 90% of it.
+See Details.</p></dd>
+
 </dl></div>
     <div class="section level2">
     <h2 id="value">Value<a class="anchor" aria-label="anchor" href="#value"></a></h2>
@@ -128,8 +136,8 @@ reference-line and interval-based numerals.</p></li>
 <li><p><code>interval</code>: interval-based numeral, e.g. <code>"45"</code>.</p></li>
 <li><p><code>shape</code>: shape name from <code><a href="classify_contour.html">classify_contour()</a></code> applied to the numeral
 chosen in <code>shape_from</code>.</p></li>
-<li><p><code>dip</code>, <code>peak</code>: how far the lowest (highest) point between 10% and
-90% of the time axis lies below (above) both endpoints, in Chao units
+<li><p><code>dip</code>, <code>peak</code>: how far the lowest (highest) point between <code>turn_margin</code>
+and <code>1 - turn_margin</code> of the part read lies below (above) both endpoints, in Chao units
 on the reference-line scale; zero or negative when the contour has no
 dip (peak). The larger of the two is sampled as a turning point when
 it exceeds <code>threshold</code>; it adds a middle digit where that digit shows
@@ -152,10 +160,10 @@ for plotting or further analysis. When a turning point is sampled
 these have three values even if a numeral keeps only two digits. The
 times are on the time axis of <code>contour_data</code>, so the first is
 <code>start_at</code> and the last <code>end_at</code>.</p></li>
-</ul><p>Six attributes are attached to the returned data frame: <code>f0_min</code> and
+</ul><p>Seven attributes are attached to the returned data frame: <code>f0_min</code> and
 <code>f0_max</code>, the lowest and highest points of the contours between
 <code>start_at</code> and <code>end_at</code>, which set the range, <code>threshold</code>, <code>shape_from</code>,
-<code>start_at</code> and <code>end_at</code>.</p>
+<code>start_at</code>, <code>end_at</code> and <code>turn_margin</code>.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
@@ -201,10 +209,22 @@ tab converts raw f0 to LZ by speaker automatically.</p>
 
 <p>For each tone, the function samples the contour either at its two
 endpoints or at the two endpoints plus one interior turning point. The
-turning point is the lowest point between 10% and 90% of the time axis if
+turning point is the lowest point in the search window (by default from
+10% to 90% of the part read; see below) if
 it lies below both endpoints (a <em>dip</em>), or the highest point if it lies
 above both (a <em>peak</em>), whichever goes further, and it is sampled when it
 goes more than <code>threshold</code> Chao units beyond the nearer endpoint.</p>
+<p>The search window leaves out <code>turn_margin</code> at each end of the part read,
+by default 0.1 (10%), so that a bend right next to the onset or offset
+does not become a middle digit. It can be set from 0 to 0.2. A wider
+margin can miss real turns near the ends. On the sample data (LZ mean
+contours), margins from 0 to 0.1 gave the same numerals, for all speakers
+together and for each of the 13 speakers alone. All speakers together
+gave the same numerals up to 0.2. For single speakers, wider margins
+changed one tone (from 0.125) or two (at 0.2) of the 78, because a peak at
+85% to 90% fell outside the search. The limits of the window are rounded
+to a grid of 200 points, so they can differ from the margin by up to one
+grid step (1/199).</p>
 <p>Each scale then keeps the middle digit only if it differs from both
 endpoint digits. A middle digit that repeats an endpoint digit merges
 into it, since the turn is too shallow to show at five levels: <code>23</code>, not
@@ -233,7 +253,7 @@ effects of neighbouring consonants and of voicing starting or stopping, so
 some studies leave them out. There is no agreed amount.
 <code>start_at</code> and <code>end_at</code> set where reading starts and stops: with 0.05 and
 0.95, the first and last 5% of each contour are left out. The f0 range,
-the turning point (between 10% and 90%) and the timing (at 50%) are then
+the turning point (between 10% and 90% by default) and the timing (at 50%) are then
 all taken from the part between them, as if it were the whole contour. A
 value at <code>start_at</code> or <code>end_at</code> that falls between two time points is
 interpolated.</p>

@@ -96,6 +96,15 @@
   above the table explains the colours.
 - Summarise: the note on the data source and the guide now say that the
   predictions of a GCA or GAMM are the best choice, and why.
+- Summarise: *Turning-point search* sets the margin left out of the
+  search for a turning point at each end of the part read. The default,
+  10%, gives a search from 10% to 90% as before, and the margin can be
+  set from 0% to 20%. A wider margin can miss real turns near the ends.
+  On the sample data, margins from 0% to 10% gave the same numerals, for
+  all speakers together and for each speaker alone. Wider margins
+  changed one or two tones of single speakers. In R, use `turn_margin`
+  in
+  [`contour_to_chao()`](https://chenchenzi.github.io/citationtone_hub/reference/contour_to_chao.md).
 
 ## shinytone 1.1.0
 
