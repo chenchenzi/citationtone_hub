@@ -324,7 +324,7 @@ reduces per-tone mean (or model-predicted) contours into Chao numerals,
 5-level digit strings like `55`, `35`, or `214`. Give it
 speaker-normalised f0, here the semitone mean contours from above:
 averaging Hz over speakers would mix higher and lower voices. (The app’s
-Chao tab converts raw f0 to LZ by speaker before converting.)
+Summarise tab converts raw f0 to LZ by speaker before converting.)
 
 ``` r
 
@@ -337,6 +337,24 @@ chao[, c("tone", "refline", "interval", "shape")]
 #> 4    4      45       55    high level
 #> 5    5      31       21       falling
 #> 6    6      23       23        rising
+```
+
+By default the numerals are read from the two ends of each contour. To
+leave out effects of neighbouring consonants and of voicing starting or
+stopping, read a shorter part with `start_at` and `end_at`, here without
+the first and last 5%:
+
+``` r
+
+chao_mid <- contour_to_chao(mean_contour, start_at = 0.05, end_at = 0.95)
+chao_mid[, c("tone", "refline", "interval")]
+#>   tone refline interval
+#> 1    1      22       22
+#> 2    2      12       12
+#> 3    3      33       33
+#> 4    4      45       45
+#> 5    5      22       21
+#> 6    6      23       13
 ```
 
 Two conversion methods in one pass, both on the range between the lowest
