@@ -331,7 +331,7 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
             numericInput("sum_end_at", "End at (%):",
                          value = keep_num("sum_end_at", 100), min = 75, max = 100, step = 5))),
         tags$div(style = "font-size: 0.75rem; color: #888; margin: -8px 0 10px 0;",
-                 "0 and 100 are the two ends of each contour as extracted. To leave out the edges, try 5 and 95."),
+                 "0 and 100 are the two ends of each contour as extracted."),
         uiOutput("sum_read_note"),
 
         # --- Fuzzy boundary threshold ---
