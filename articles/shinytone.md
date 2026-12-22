@@ -254,7 +254,10 @@ is a convenience wrapper around
 defaults for tone-shape modelling: orthogonal polynomials on per-token
 normalised time, plus conventional random effects on speaker and item,
 and on each speaker’s tones (`speaker:tone`, with 3 or more speakers).
-For non-standard model structures, call
+For items that occur with more than one tone, such as `ipa` in the
+sample data, `random_slope_item_tone = TRUE` adds a random intercept and
+slopes for each item and tone pair (`ipa:tone`). For non-standard model
+structures, call
 [`lme4::lmer()`](https://rdrr.io/pkg/lme4/man/lmer.html) directly.
 
 ``` r

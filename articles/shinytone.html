@@ -312,9 +312,12 @@ inverted-U)</li>
 <code><a href="https://rdrr.io/pkg/lme4/man/lmer.html" class="external-link">lme4::lmer()</a></code> with sensible defaults for tone-shape
 modelling: orthogonal polynomials on per-token normalised time, plus
 conventional random effects on speaker and item, and on each speaker’s
-tones (<code>speaker:tone</code>, with 3 or more speakers). For
-non-standard model structures, call <code><a href="https://rdrr.io/pkg/lme4/man/lmer.html" class="external-link">lme4::lmer()</a></code>
-directly.</p>
+tones (<code>speaker:tone</code>, with 3 or more speakers). For items
+that occur with more than one tone, such as <code>ipa</code> in the
+sample data, <code>random_slope_item_tone = TRUE</code> adds a random
+intercept and slopes for each item and tone pair
+(<code>ipa:tone</code>). For non-standard model structures, call
+<code><a href="https://rdrr.io/pkg/lme4/man/lmer.html" class="external-link">lme4::lmer()</a></code> directly.</p>
 <div class="sourceCode" id="cb9"><pre class="downlit sourceCode r">
 <code class="sourceCode R"><span><span class="co"># (Skipped on package build for speed; uncomment to run locally.)</span></span>
 <span><span class="va">gca</span> <span class="op">&lt;-</span> <span class="fu"><a href="../reference/fit_gca.html">fit_gca</a></span><span class="op">(</span><span class="va">normed</span>,</span>
