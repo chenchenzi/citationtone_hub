@@ -385,10 +385,23 @@ chao_to_letters <- function(x) {
 #'
 #' For each tone, the function samples the contour either at its two
 #' endpoints or at the two endpoints plus one interior turning point. The
-#' turning point is the lowest point between 10% and 90% of the time axis if
+#' turning point is the lowest point in the search window (by default from
+#' 10% to 90% of the part read; see below) if
 #' it lies below both endpoints (a *dip*), or the highest point if it lies
 #' above both (a *peak*), whichever goes further, and it is sampled when it
 #' goes more than `threshold` Chao units beyond the nearer endpoint.
+#'
+#' The search window leaves out `turn_margin` at each end of the part read,
+#' by default 0.1 (10%), so that a bend right next to the onset or offset
+#' does not become a middle digit. It can be set from 0 to 0.2. A wider
+#' margin can miss real turns near the ends. On the sample data (LZ mean
+#' contours), margins from 0 to 0.1 gave the same numerals, for all speakers
+#' together and for each of the 13 speakers alone. All speakers together
+#' gave the same numerals up to 0.2. For single speakers, wider margins
+#' changed one tone (from 0.125) or two (at 0.2) of the 78, because a peak at
+#' 85% to 90% fell outside the search. The limits of the window are rounded
+#' to a grid of 200 points, so they can differ from the margin by up to one
+#' grid step (1/199).
 #'
 #' Each scale then keeps the middle digit only if it differs from both
 #' endpoint digits. A middle digit that repeats an endpoint digit merges
@@ -416,7 +429,7 @@ chao_to_letters <- function(x) {
 #' some studies leave them out. There is no agreed amount.
 #' `start_at` and `end_at` set where reading starts and stops: with 0.05 and
 #' 0.95, the first and last 5% of each contour are left out. The f0 range,
-#' the turning point (between 10% and 90%) and the timing (at 50%) are then
+#' the turning point (between 10% and 90% by default) and the timing (at 50%) are then
 #' all taken from the part between them, as if it were the whole contour. A
 #' value at `start_at` or `end_at` that falls between two time points is
 #' interpolated.
@@ -493,6 +506,10 @@ chao_to_letters <- function(x) {
 #' @param shape_from Which numeral the `shape` name describes: `"interval"`
 #'   (the default) or `"refline"`. The two can differ, so a tone can be
 #'   `"rising"` by one and `"dipping"` by the other.
+#' @param turn_margin The share of the part read (the whole contour unless
+#'   `start_at` or `end_at` is set) left out of the turning-point search at
+#'   each end, from 0 to 0.2. Default 0.1, a search from 10% to 90% of it.
+#'   See Details.
 #' @param start_at,end_at Where on the 0-1 time axis to start and stop
 #'   reading each contour. The defaults, 0 and 1, read all of it. `start_at`
 #'   can be 0 to 0.25 and `end_at` 0.75 to 1. See Details.
@@ -509,8 +526,8 @@ chao_to_letters <- function(x) {
 #' * `interval`: interval-based numeral, e.g. `"45"`.
 #' * `shape`: shape name from [classify_contour()] applied to the numeral
 #'   chosen in `shape_from`.
-#' * `dip`, `peak`: how far the lowest (highest) point between 10% and
-#'   90% of the time axis lies below (above) both endpoints, in Chao units
+#' * `dip`, `peak`: how far the lowest (highest) point between `turn_margin`
+#'   and `1 - turn_margin` of the part read lies below (above) both endpoints, in Chao units
 #'   on the reference-line scale; zero or negative when the contour has no
 #'   dip (peak). The larger of the two is sampled as a turning point when
 #'   it exceeds `threshold`; it adds a middle digit where that digit shows
@@ -534,10 +551,10 @@ chao_to_letters <- function(x) {
 #'   times are on the time axis of `contour_data`, so the first is
 #'   `start_at` and the last `end_at`.
 #'
-#' Six attributes are attached to the returned data frame: `f0_min` and
+#' Seven attributes are attached to the returned data frame: `f0_min` and
 #' `f0_max`, the lowest and highest points of the contours between
 #' `start_at` and `end_at`, which set the range, `threshold`, `shape_from`,
-#' `start_at` and `end_at`.
+#' `start_at`, `end_at` and `turn_margin`.
 #'
 #' @seealso
 #' * [compute_mean_contour()] for one common upstream step.
@@ -595,7 +612,8 @@ contour_to_chao <- function(contour_data,
                             raw_tone  = "tone",
                             shape_from = c("interval", "refline"),
                             start_at  = 0,
-                            end_at    = 1) {
+                            end_at    = 1,
+                            turn_margin = 0.1) {
 
   shape_from <- match.arg(shape_from)
   required <- c(tone_col, time_col, f0_col)
@@ -614,6 +632,12 @@ contour_to_chao <- function(contour_data,
     stop("`start_at` must be a single number from 0 to 0.25, and `end_at` one ",
          "from 0.75 to 1.", call. = FALSE)
   }
+  if (!one_in(turn_margin, 0, 0.2)) {
+    stop("`turn_margin` must be a single number from 0 to 0.2.", call. = FALSE)
+  }
+  # The grid points of the turning-point search: from turn_margin to
+  # 1 - turn_margin, starting one grid step early (20:180 for 0.1, as before)
+  search <- max(1, ceiling(turn_margin * 199 - 1e-9)):(floor((1 - turn_margin) * 199 + 1e-9) + 1)
   if (!is.null(raw_data) || !missing(raw_token) || !missing(raw_f0) ||
       !missing(raw_tone)) {
     warning("`raw_data`, `raw_token`, `raw_f0` and `raw_tone` are deprecated ",
@@ -732,8 +756,8 @@ contour_to_chao <- function(contour_data,
 
     fine_time <- seq(0, 1, length.out = 200)
     fine_ref  <- interp_ref(fine_time)
-    interior_min_idx <- which.min(fine_ref[20:180]) + 19
-    interior_max_idx <- which.max(fine_ref[20:180]) + 19
+    interior_min_idx <- search[which.min(fine_ref[search])]
+    interior_max_idx <- search[which.max(fine_ref[search])]
     interior_min <- fine_ref[interior_min_idx]
     interior_max <- fine_ref[interior_max_idx]
 
@@ -831,5 +855,6 @@ contour_to_chao <- function(contour_data,
   attr(out, "shape_from") <- shape_from
   attr(out, "start_at") <- start_at
   attr(out, "end_at") <- end_at
+  attr(out, "turn_margin") <- turn_margin
   out
 }

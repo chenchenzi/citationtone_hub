@@ -174,10 +174,13 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
                      "Set the values before looking at the numerals, and report them."))
         ),
         tags$p(style = note_style,
-          HTML(paste("<strong>Turning points:</strong> a dip or peak (between 10% and 90% of the part read) that goes more than the",
+          HTML(paste("<strong>Turning points:</strong> a dip or peak in the search window (by default between 10% and 90% of the part read) that goes more than the",
                      "<em>turning-point threshold</em> (default 0.5) beyond both endpoints adds a middle digit, e.g. 214 rather than 24,",
                      "if that digit differs from both endpoint digits. A middle digit that repeats an endpoint digit merges into it",
-                     "(23, not 223). <em>Dip / peak</em> sizes near the threshold are in <span style='color:#d9534f; font-weight:bold;'>red</span>."))
+                     "(23, not 223). <em>Dip / peak</em> sizes near the threshold are in <span style='color:#d9534f; font-weight:bold;'>red</span>.",
+                     "The window leaves out a margin at each end, so that a bend next to the onset or offset is not taken for a turn.",
+                     "A wider margin can miss real turns near the ends. On the sample data, margins from 0% to 10% give the same numerals,",
+                     "for all speakers together and for each speaker alone. Wider margins changed one or two tones of single speakers."))
         ),
         tags$p(style = note_style,
           HTML(paste("<strong>Timing:</strong> the digits do not show when a tone moves. For a rise or fall of at least 0.5",
@@ -341,6 +344,11 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         tags$div(style = "font-size: 0.75rem; color: #888; margin: -8px 0 10px 0;",
                  "A dip or peak beyond both endpoints larger than this can add a middle digit (reference-line scale)."),
 
+        # --- Turning-point search: the margin left out at each end ---
+        numericInput("sum_turn_margin", "Turning-point search, margin at each end (%):",
+                     value = keep_num("sum_turn_margin", 10), min = 0, max = 20, step = 2.5),
+        uiOutput("sum_margin_note"),
+
         # --- Which method's numeral the shape name describes ---
         selectInput("sum_shape_from", "Shape name based on:",
                     choices = c("Interval numeral" = "interval",
@@ -406,6 +414,24 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     if (in_range(v[[1]], 0, 25) && in_range(v[[2]], 75, 100)) c(v[[1]], v[[2]]) / 100
   }
   read_limits <- "Start at takes a number from 0 to 25, and End at a number from 75 to 100."
+
+  # The turning-point search margin as a proportion: NULL when the box is
+  # empty or outside 0 to 20 (a typed value can go past the box's limits).
+  turn_margin <- function() {
+    m <- input$sum_turn_margin
+    if (is.null(m)) return(0.1)          # not drawn yet
+    if (is.numeric(m) && length(m) == 1 && !is.na(m) && m >= 0 && m <= 20) m / 100
+  }
+  margin_limits <- "The turning-point search margin takes a number from 0 to 20."
+  output$sum_margin_note <- renderUI({
+    m <- turn_margin()
+    if (is.null(m))
+      tags$div(style = "font-size: 0.75rem; border-radius: 4px; padding: 5px 8px; margin: -6px 0 10px 0; color: #a94442; background: #fdf1f0;",
+               icon("triangle-exclamation"), " ", margin_limits)
+    else
+      tags$div(style = "font-size: 0.75rem; color: #888; margin: -8px 0 10px 0;",
+               paste0("Turns are searched from ", pct(m), " to ", pct(1 - m), " of the part read."))
+  })
   pct <- function(x) paste0(round(100 * x, 2), "%")
 
   # Under the two boxes: the limits when a value is outside them, and a
@@ -487,6 +513,12 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     part <- read_part()
     if (is.null(part)) {
       showNotification(paste(read_limits, "Nothing was converted."), type = "warning", duration = 8)
+      clear_result()
+      return()
+    }
+    margin <- turn_margin()
+    if (is.null(margin)) {
+      showNotification(paste(margin_limits, "Nothing was converted."), type = "warning", duration = 8)
       clear_result()
       return()
     }
@@ -618,14 +650,14 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       contour_data,
       tone_col  = "tone", time_col = "time", f0_col = "f0_predicted",
       threshold = turn_th, shape_from = shape_from,
-      start_at = part[1], end_at = part[2]
+      start_at = part[1], end_at = part[2], turn_margin = margin
     ), "Chao conversion failed")
     if (is.null(chao)) return()
     # The numerals of the whole contours, to list those that the choice of
     # Start at and End at changes. Its warnings would repeat those above.
     whole <- if (part[1] > 0 || part[2] < 1) suppressWarnings(
       contour_to_chao(contour_data, tone_col = "tone", time_col = "time",
-                      f0_col = "f0_predicted", threshold = turn_th))
+                      f0_col = "f0_predicted", threshold = turn_th, turn_margin = margin))
     # Tones with a numeral from the whole contour, but too little f0 in the part read
     lost <- if (!is.null(whole)) as.data.frame(whole)[!whole$tone %in% chao$tone,
                                                       c("tone", "refline", "interval"), drop = FALSE]
@@ -687,7 +719,7 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
           contour_to_chao(contour_data, tone_col = "tone", time_col = "time",
                           f0_col = "f0_predicted",
                           threshold = max(0, if (n_samples == 3) size + 1e-6 else size - 1e-6),
-                          start_at = part[1], end_at = part[2]))
+                          start_at = part[1], end_at = part[2], turn_margin = margin))
         a <- a[a$tone == r$tone, , drop = FALSE]
         if (nrow(a) == 1) alt <- paste0(a$refline, " / ", a$interval)
         # Flag only when the other side of the threshold changes the numerals
@@ -770,6 +802,7 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       cols         = mean_cols,
       boundary_tol = boundary_tol,
       turn_threshold = turn_th,
+      turn_margin  = margin,
       shape_from   = shape_from,
       start_at     = part[1],
       end_at       = part[2],
@@ -1030,6 +1063,8 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
           tags$li(HTML(paste0("f0 range (lowest and highest points of ", if (trimmed) "this part" else "the contours", "): ", round(params$f0_min, 2), " \u2013 ", round(params$f0_max, 2),
                               f0_unit,
                               " &nbsp;(\u0394 = ", round(params$f0_max - params$f0_min, 2), ")"))),
+          tags$li(paste0("Turning points searched from ", pct(params$turn_margin), " to ",
+                         pct(1 - params$turn_margin), " of the part read")),
           tags$li(paste0("Turning-point threshold: ", params$turn_threshold,
                          " Chao units (reference-line scale)"))
         ),
@@ -1155,6 +1190,7 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       export$`Share done at 50%` <- round(result$progress, 3)
       export$Timing <- result$timing
       export$`Turning-point threshold` <- sum_params()$turn_threshold
+      export$`Turning-point search margin (%)` <- round(100 * sum_params()$turn_margin, 2)
       export$`Read from (%)` <- round(100 * sum_params()$start_at, 2)
       export$`Read to (%)` <- round(100 * sum_params()$end_at, 2)
       write.csv(export, file, row.names = FALSE)
@@ -1302,10 +1338,12 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       '  pred$chao_int <- (pred$f0_predicted - f0_min) / (f0_max - f0_min) * 5\n',
       '}\n',
       '\n# Step 3: Per tone, sample the onset, the offset and any turning point, then convert\n',
-      '# A turning point is the lowest (dip) or highest (peak) point between 10% and 90%\n',
-      '# of the time axis on the reference-line scale, whichever lies further beyond both\n',
-      '# endpoints. It is sampled when it lies more than `threshold` Chao units beyond them.\n',
+      '# A turning point is the lowest (dip) or highest (peak) point in the search window,\n',
+      '# from `margin` to 1 - `margin` of the time axis, on the reference-line scale,\n',
+      '# whichever lies further beyond both endpoints. It is sampled when it lies more\n',
+      '# than `threshold` Chao units beyond them.\n',
       'threshold <- ', if (is.null(params$turn_threshold)) 0.5 else params$turn_threshold, '\n',
+      'margin <- ', params$turn_margin, '\n',
       'tone_levels <- unique(pred$tone)\n',
       'results <- lapply(tone_levels, function(tone_val) {\n',
       '  td <- pred[pred$tone == tone_val & !is.na(pred$chao_ref) & !is.na(pred$time), ]\n',
@@ -1315,7 +1353,8 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       '  fn_int <- approxfun(td$time, td$chao_int, rule = 2)\n\n',
       '  fine_time <- seq(0, 1, length.out = 200)\n',
       '  fine_ref  <- fn_ref(fine_time)\n',
-      '  inner <- 20:180   # skip the first and last 10%\n',
+      '  # the grid points from margin to 1 - margin (starting one step early)\n',
+      '  inner <- max(1, ceiling(margin * 199 - 1e-9)):(floor((1 - margin) * 199 + 1e-9) + 1)\n',
       '  i_min <- inner[which.min(fine_ref[inner])]\n',
       '  i_max <- inner[which.max(fine_ref[inner])]\n',
       '  onset <- fine_ref[1]; offset <- fine_ref[200]\n',

@@ -16,7 +16,8 @@ contour_to_chao(
   raw_tone = "tone",
   shape_from = c("interval", "refline"),
   start_at = 0,
-  end_at = 1
+  end_at = 1,
+  turn_margin = 0.1
 )
 }
 \arguments{
@@ -44,6 +45,11 @@ contours themselves.}
 \item{start_at, end_at}{Where on the 0-1 time axis to start and stop
 reading each contour. The defaults, 0 and 1, read all of it. \code{start_at}
 can be 0 to 0.25 and \code{end_at} 0.75 to 1. See Details.}
+
+\item{turn_margin}{The share of the part read (the whole contour unless
+\code{start_at} or \code{end_at} is set) left out of the turning-point search at
+each end, from 0 to 0.2. Default 0.1, a search from 10\% to 90\% of it.
+See Details.}
 }
 \value{
 A data frame with one row per tone, containing:
@@ -59,8 +65,8 @@ reference-line and interval-based numerals.
 \item \code{interval}: interval-based numeral, e.g. \code{"45"}.
 \item \code{shape}: shape name from \code{\link[=classify_contour]{classify_contour()}} applied to the numeral
 chosen in \code{shape_from}.
-\item \code{dip}, \code{peak}: how far the lowest (highest) point between 10\% and
-90\% of the time axis lies below (above) both endpoints, in Chao units
+\item \code{dip}, \code{peak}: how far the lowest (highest) point between \code{turn_margin}
+and \code{1 - turn_margin} of the part read lies below (above) both endpoints, in Chao units
 on the reference-line scale; zero or negative when the contour has no
 dip (peak). The larger of the two is sampled as a turning point when
 it exceeds \code{threshold}; it adds a middle digit where that digit shows
@@ -85,10 +91,10 @@ times are on the time axis of \code{contour_data}, so the first is
 \code{start_at} and the last \code{end_at}.
 }
 
-Six attributes are attached to the returned data frame: \code{f0_min} and
+Seven attributes are attached to the returned data frame: \code{f0_min} and
 \code{f0_max}, the lowest and highest points of the contours between
 \code{start_at} and \code{end_at}, which set the range, \code{threshold}, \code{shape_from},
-\code{start_at} and \code{end_at}.
+\code{start_at}, \code{end_at} and \code{turn_margin}.
 }
 \description{
 Summarises per-tone contours as Chao tone numerals (Chao 1930): 5-level
@@ -137,10 +143,23 @@ tab converts raw f0 to LZ by speaker automatically.
 
 For each tone, the function samples the contour either at its two
 endpoints or at the two endpoints plus one interior turning point. The
-turning point is the lowest point between 10\% and 90\% of the time axis if
+turning point is the lowest point in the search window (by default from
+10\% to 90\% of the part read; see below) if
 it lies below both endpoints (a \emph{dip}), or the highest point if it lies
 above both (a \emph{peak}), whichever goes further, and it is sampled when it
 goes more than \code{threshold} Chao units beyond the nearer endpoint.
+
+The search window leaves out \code{turn_margin} at each end of the part read,
+by default 0.1 (10\%), so that a bend right next to the onset or offset
+does not become a middle digit. It can be set from 0 to 0.2. A wider
+margin can miss real turns near the ends. On the sample data (LZ mean
+contours), margins from 0 to 0.1 gave the same numerals, for all speakers
+together and for each of the 13 speakers alone. All speakers together
+gave the same numerals up to 0.2. For single speakers, wider margins
+changed one tone (from 0.125) or two (at 0.2) of the 78, because a peak at
+85\% to 90\% fell outside the search. The limits of the window are rounded
+to a grid of 200 points, so they can differ from the margin by up to one
+grid step (1/199).
 
 Each scale then keeps the middle digit only if it differs from both
 endpoint digits. A middle digit that repeats an endpoint digit merges
@@ -169,7 +188,7 @@ effects of neighbouring consonants and of voicing starting or stopping, so
 some studies leave them out. There is no agreed amount.
 \code{start_at} and \code{end_at} set where reading starts and stops: with 0.05 and
 0.95, the first and last 5\% of each contour are left out. The f0 range,
-the turning point (between 10\% and 90\%) and the timing (at 50\%) are then
+the turning point (between 10\% and 90\% by default) and the timing (at 50\%) are then
 all taken from the part between them, as if it were the whole contour. A
 value at \code{start_at} or \code{end_at} that falls between two time points is
 interpolated.

@@ -547,6 +547,57 @@ test_that("contours that miss part of what is read are held flat, warned about o
                "No tone has f0 at two or more time points from 0.2 to 1", fixed = TRUE)
 })
 
+# A level tone at 4 with a dip of 2 units centred on `at`, between a high and a
+# low level tone that set the range from 1 to 5.
+dip_at <- function(at) {
+  t <- seq(0, 1, length.out = 201)
+  data.frame(tone = rep(c("dip", "hi", "lo"), each = 201), time = rep(t, 3),
+             f0_predicted = c(4 - pmax(0, 2 - 2 * abs(t - at) / 0.04), rep(5, 201), rep(1, 201)))
+}
+
+test_that("turn_margin sets how far from the ends a turning point is searched", {
+  d <- dip_at(0.3)
+  expect_identical(contour_to_chao(d), contour_to_chao(d, turn_margin = 0.1))
+  expect_identical(attr(contour_to_chao(d), "turn_margin"), 0.1)
+  # A dip at 6%: sampled with no margin, not with the default 10%
+  near <- dip_at(0.06)
+  expect_identical(contour_to_chao(near, turn_margin = 0)$refline[1], "424")
+  expect_identical(contour_to_chao(near, turn_margin = 0.05)$refline[1], "424")
+  expect_identical(contour_to_chao(near)$refline[1], "44")
+  expect_lt(abs(contour_to_chao(near, turn_margin = 0)$sample_times[[1]][2] - 0.06), 0.006)
+  # A dip at 15% is missed from a margin of 0.2, one at 30% is not
+  expect_identical(contour_to_chao(dip_at(0.15), turn_margin = 0.2)$refline[1], "44")
+  expect_identical(contour_to_chao(dip_at(0.15), turn_margin = 0.1)$refline[1], "424")
+  expect_identical(contour_to_chao(dip_at(0.3), turn_margin = 0.2)$refline[1], "424")
+  # The margin is a share of the part read: from 5% to 95%, a margin of 0.1
+  # searches from 14% to 86% of the axis, so a dip from 5% to 13% is missed
+  # and one from 15% to 23% is not
+  expect_identical(contour_to_chao(dip_at(0.09), start_at = 0.05, end_at = 0.95)$refline[1], "44")
+  expect_identical(contour_to_chao(dip_at(0.09))$refline[1], "424")
+  expect_identical(contour_to_chao(dip_at(0.19), start_at = 0.05, end_at = 0.95)$refline[1], "424")
+  for (bad in list(-0.01, 0.25, NA, "0.1", c(0, 0.1), NULL))
+    expect_error(contour_to_chao(d, turn_margin = bad), "from 0 to 0.2", fixed = TRUE)
+})
+
+test_that("on the sample data, margins from 0 to 0.1 give the same numerals, as the help says", {
+  lz <- normalise_f0(sample_f0, f0 = "f0_Hz", speaker = "speaker", tone = "tone", method = "lz")
+  nums <- function(d, m) {
+    mc <- suppressMessages(compute_mean_contour(d, token = "token", f0 = "f0_lz", time = "time", tone = "tone"))
+    a <- suppressWarnings(contour_to_chao(mc, turn_margin = m))
+    paste(a$refline, a$interval)
+  }
+  sets <- split(lz, lz$speaker)
+  expect_length(sets, 13)
+  base <- lapply(sets, nums, m = 0.1)
+  changed <- function(m) sum(mapply(function(d, b) sum(nums(d, m) != b), sets, base))
+  for (m in c(0, 0.025, 0.05, 0.075)) expect_identical(changed(m), 0L)
+  expect_identical(changed(0.125), 1L)
+  expect_identical(changed(0.2), 2L)
+  # All speakers together: the same numerals up to 0.2
+  all_base <- nums(lz, 0.1)
+  for (m in c(0, 0.05, 0.15, 0.2)) expect_identical(nums(lz, m), all_base)
+})
+
 test_that("contour_to_chao is linear in the units of the input", {
   contour <- data.frame(
     tone         = rep(c("lo", "mid", "hi"), each = 11),

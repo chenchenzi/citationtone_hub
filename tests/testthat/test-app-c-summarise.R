@@ -707,6 +707,49 @@ test_that("Summarise says when a tone has no numeral in the part read", {
   })
 })
 
+test_that("Summarise sets the turning-point search margin, with its limits", {
+  env <- sum_app_env()
+  t <- seq(0, 1, length.out = 201)
+  near <- data.frame(tone = rep(c("dip", "hi", "lo"), each = 201), time = rep(t, 3),
+                     f0_predicted = c(4 - pmax(0, 2 - 2 * abs(t - 0.06) / 0.04), rep(5, 201), rep(1, 201)))
+  shiny::testServer(sum_bind(env, gca_pred_data = shiny::reactiveVal(near)), {
+    session$setInputs(sum_source = "gca", sum_filename = "x", sum_button = 1, sum_show_code = 1)
+    ui <- sum_html(output$ui_summarise)
+    expect_match(ui, 'id="sum_turn_margin"[^>]*value="10"[^>]*min="0" max="20"')
+    expect_match(sum_html(output$sum_margin_note), "searched from 10% to 90% of the part read", fixed = TRUE)
+    tab <- function() utils::read.csv(output$sum_download_csv, check.names = FALSE, colClasses = "character")
+    expect_identical(tab()$`Ref Numeral`[1], "44")
+    expect_identical(unique(tab()$`Turning-point search margin (%)`), "10")
+    expect_match(sum_html(output$summarise_summary), "Turning points searched from 10% to 90% of the part read", fixed = TRUE)
+    # No margin: the dip at 6% is sampled, as in contour_to_chao()
+    session$setInputs(sum_turn_margin = 0, sum_button = 2)
+    expect_identical(tab()$`Ref Numeral`, contour_to_chao(near, turn_margin = 0)$refline)
+    expect_identical(tab()$`Ref Numeral`[1], "424")
+    expect_match(sum_html(output$sum_margin_note), "from 0% to 100%", fixed = TRUE)
+    # The R code reads the same window
+    code <- sum_code(output$summarise_r_code)
+    expect_match(code, "margin <- 0\n", fixed = TRUE)
+    lines <- strsplit(code, "\n", fixed = TRUE)[[1]]
+    lines <- lines[-seq_len(grep("^# Step 0", lines)[1] - 1)]   # from Step 0: no file to read
+    lines <- sub("^# pred <- shinytone::predict_gca.*$", "pred <- near", lines)
+    run <- new.env(parent = environment())
+    run$near <- near
+    utils::capture.output(eval(parse(text = lines), envir = run))
+    expect_identical(run$chao_summary$refline, tab()$`Ref Numeral`)
+    # Past the limits, or empty: a message, and no numerals
+    for (bad in list(25, -5, NA)) {
+      session$setInputs(sum_turn_margin = 5, sum_button = input$sum_button + 1)
+      expect_false(is.null(sum_result()))
+      session$setInputs(sum_turn_margin = bad)
+      expect_match(sum_html(output$sum_margin_note), "takes a number from 0 to 20", fixed = TRUE)
+      env$toasts <- list()
+      session$setInputs(sum_button = input$sum_button + 1)
+      expect_match(paste(unlist(env$toasts), collapse = " "), "Nothing was converted", fixed = TRUE)
+      expect_null(sum_result())
+    }
+  })
+})
+
 test_that("Summarise outlines a numeral that two tones share by the same method", {
   env <- sum_app_env()
   t <- seq(0, 1, length.out = 11)
