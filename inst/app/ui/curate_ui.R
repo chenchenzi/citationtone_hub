@@ -629,25 +629,45 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
     list(col = fc, n = n, cols = cols, rows = ceiling(n / cols))
   })
 
-  # The plot's width in the page, as Shiny last reported it, for the
-  # pixel height ggplotly() lays the panels out at (facet_plot_px()). Not
-  # a dependency: the browser keeps the panels' shape as the window
-  # changes (facet_plot_css()), so a new width needs no new plot.
-  plot_width <- function() {
-    w <- isolate(session$clientData$output_curate_plot_width)
-    if (is.numeric(w) && length(w) == 1 && w >= 300) w else 1000
-  }
+  # The plot's width in the page, as Shiny reports it (Shiny waits until
+  # a window has stopped being resized). The pixel height ggplotly() lays
+  # the panels out at follows from it (facet_plot_px()). The browser keeps
+  # the panels' shape as the window changes (facet_plot_css()), but the
+  # gaps between panels are fractions of the old size, while the strips
+  # and tick labels keep their size in pixels: on a narrower plot the
+  # strips would run into the panel above. So a faceted plot is drawn
+  # again at a new width, keeping its zoom and selection. Shiny reports no
+  # width for a hidden plot; anything but a positive width is left out.
+  plot_width_now <- reactiveVal(NULL)
+  observe({
+    w <- session$clientData$output_curate_plot_width
+    if (is.numeric(w) && length(w) == 1 && is.finite(w) && w > 0) plot_width_now(w)
+  }, priority = 2)
+  plot_width <- function() plot_width_now() %||% 1000
+
+  # The panels' rows and columns (NULL for a single panel), set only when
+  # they change. The holder is drawn again only then: each time it is
+  # drawn it makes a new plot element, which plotly then draws twice.
+  holder_shape <- reactiveVal("not yet")
+  observe({
+    fs <- facet_shape()
+    holder_shape(if (!is.null(fs)) fs[c("rows", "cols")])
+  }, priority = 1)
 
   # A faceted plot's height follows its width, so each panel stays 1.5
   # times as wide as it is tall, however many panels there are and however
-  # wide the window is (up to 400 pixels tall, see facet_plot_px()). A
-  # single panel keeps a fixed height.
+  # wide the window is (from 30 to 400 pixels tall, see facet_plot_px()).
+  # data-height is that height, which the page adds to when a wrapped
+  # legend takes more room (window.curatePlot). A single panel keeps a
+  # fixed height.
   output$curate_plot_holder <- renderUI({
-    fs <- facet_shape()
+    fs <- holder_shape(); req(!identical(fs, "not yet"))
     if (is.null(fs)) return(plotly::plotlyOutput("curate_plot", height = "520px"))
+    css <- facet_plot_css(fs$rows, fs$cols)
     tags$div(style = "container-type: inline-size;",
-      tags$div(style = paste0("height:", facet_plot_px(plot_width(), fs$rows, fs$cols), "px;",
-                              "height:", facet_plot_css(fs$rows, fs$cols), ";"),
+      tags$div(class = "curate-plot-box", `data-height` = css,
+               style = paste0("height:", facet_plot_px(isolate(plot_width()), fs$rows, fs$cols),
+                              "px;height:", css, ";"),
         plotly::plotlyOutput("curate_plot", height = "100%")))
   })
 
@@ -712,21 +732,17 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
     # Else one panel per speaker or item if Facet by asks for it.
     fs <- facet_shape()
     faceted <- !is.null(fs)
-    # ggplotly() keeps less room above a panel than its strip takes, so the
-    # extra space between rows keeps each strip clear of the panel above.
     if (faceted)
       p <- p + ggplot2::facet_wrap(ggplot2::vars(.data[[fs$col]]), scales = "free_y",
-                                   ncol = fs$cols) +
-        ggplot2::theme(panel.spacing.y = grid::unit(14, "pt"))
+                                   ncol = fs$cols)
 
     # ggplotly() lays the panels out for the height it is given, the one
     # the holder gives the plot at this width (see facet_plot_px()). The
     # plot then takes its width and height from the page.
-    gg <- if (faceted) {
-      w <- plot_width()
-      plotly::ggplotly(p, tooltip = "text", width = w,
-                       height = facet_plot_px(w, fs$rows, fs$cols))
-    } else plotly::ggplotly(p, tooltip = "text")
+    w <- if (faceted) plot_width()
+    h <- if (faceted) facet_plot_px(w, fs$rows, fs$cols)
+    gg <- if (faceted) plotly::ggplotly(p, tooltip = "text", width = w, height = h) else
+      plotly::ggplotly(p, tooltip = "text")
     # A horizontal legend at the top sits exactly where facet-strip labels are
     # drawn, hiding the first row of panel headings. When faceted, drop the
     # legend to the bottom edge of the plot (yref = "container", so it stays
@@ -747,7 +763,9 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
     gg$x$source <- "curate_plot"
     gg <- plotly::plotly_build(gg)
     gg$x$layout$width <- NULL; gg$x$layout$height <- NULL
-    if (faceted) gg <- plotly_even_facets(gg)
+    # Panels of one size, and gaps with room for the tick labels and the
+    # strips at the size the plot is laid out for
+    if (faceted) gg <- plotly_even_facets(gg, width = w, height = h)
     for (i in seq_along(gg$x$data))
       if (identical(gg$x$data[[i]]$name, "excluded") && grepl("lines", gg$x$data[[i]]$mode %||% ""))
         gg$x$data[[i]]$line$dash <- "dot"
@@ -763,10 +781,12 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
     view <- paste(input$curate_view_tone, input$curate_view_speaker %||% "",
                   input$curate_facet_by %||% "", input$curate_item_var %||% "",
                   v$token, v$tone, v$speaker, v$f0, active_source(), data_key(), sep = "|")
+    # The height in pixels goes too, for browsers without container units
+    # (window.curatePlot)
     htmlwidgets::onRender(gg, "
       function(el, x, data) {
-        if (window.curatePlot) window.curatePlot.bind(el, data.view);
-      }", data = list(view = view))
+        if (window.curatePlot) window.curatePlot.bind(el, data.view, data.height);
+      }", data = list(view = view, height = h))
   })
 
   # The plot's page side: keeps the zoom and the box / lasso choice across
@@ -855,9 +875,81 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
         'stroke-linecap=\"round\" stroke-linejoin=\"round\" opacity=\"0.85\"/>';
     }
     function cursor(el, c) { el.querySelectorAll('.nsewdrag').forEach(function(n) { n.style.cursor = c; }); }
+    // A faceted plot's box is as tall as its panels need with 90 pixels
+    // below them for the x axis and the legend (data-height, see
+    // facet_plot_css()). plotly makes that margin as tall as the x axis's
+    // share plus the legend, so when the legend wraps onto more lines on a
+    // narrow plot, the margin grows and the panels would get shorter. The
+    // box grows by the extra pixels instead, so the panels keep their
+    // shape. plotly also cuts a legend there to the height of the panels
+    // (with a scrollbar if the legend is taller by even a fraction of a
+    // pixel); on a very narrow plot with one row of panels the legend can
+    // be the taller, so the box then grows until the panels are 2 pixels
+    // taller than the legend. Both come from the legend's full height and
+    // the x axis's share, which follow from the width: the new height is
+    // reached in one step and stays on the next draw. plotly can draw more
+    // than once before its margins settle, and the legend can wrap
+    // differently in an early draw, so this runs once, after the last of
+    // them (fitSoon). The plot is told its new height with relayout:
+    // Plots.resize does nothing once htmlwidgets has set the size.
+    // A new plot wraps its legend for the panels' width as it was before
+    // the margins settled, and keeps that wrap until a relayout wraps it
+    // again for the final width: a pixel's difference can move an entry to
+    // another row. When it could, plotly wraps it again first (once per
+    // draw), so the box is fitted to the legend that stays.
+    function fit(el) {
+      var box = el.parentElement, fl = el._fullLayout;
+      if (!el.isConnected || !box || !box.getAttribute('data-height') || !fl || !fl._size ||
+          !fl.margin || !fl.legend) return;
+      var lg = fl.legend, aw = fl._size.w;
+      if (window.Plotly && !el._curRewrapped && el.clientHeight > 0 &&
+          lg._maxWidth > 0 && Math.abs(lg._maxWidth - aw) > 0.5 &&
+          (lg._maxWidth < aw || lg._width >= aw - 1)) {
+        el._curRewrapped = true;
+        var same = Math.abs(fl.height - el.clientHeight) <= 0.01;
+        Plotly.relayout(el, {height: same ? fl.height + 0.01 : el.clientHeight});
+        return;
+      }
+      var pm = fl._pushmargin && fl._pushmargin['x.automargin'];
+      var axis = (pm && pm.b && pm.b.size) || 0;
+      var legend = fl.showlegend === false ? 0 : (fl.legend._height || 0);
+      var applied = Number(box.getAttribute('data-extra') || 0);
+      var base = box.getBoundingClientRect().height - applied;   // the height data-height gives
+      var panels = base - fl._size.t - fl.margin.b;              // the panels' height in it
+      var lack = legend > 0 ? Math.max(0, legend + 2 - panels) : 0;
+      var extra = Math.ceil(Math.max(0, axis + legend - fl.margin.b) + lack);
+      if (box.hasAttribute('data-extra') && Math.abs(extra - applied) <= 1) return;
+      box.setAttribute('data-extra', String(extra));
+      var h = box.getAttribute('data-height');
+      box.style.height = extra ? 'calc(' + h + ' + ' + extra + 'px)' : h;
+      if (window.Plotly && el.clientHeight > 0 && Math.abs(fl.height - el.clientHeight) > 0.5)
+        Plotly.relayout(el, {height: el.clientHeight});
+    }
+    function fitSoon(el) {
+      if (el._curFitTimer) return;
+      el._curFitTimer = setTimeout(function() { el._curFitTimer = null; fit(el); }, 0);
+    }
+    // A browser without container units (cqw) drops data-height's calc(),
+    // so the box would keep the height in pixels it was first given while
+    // the plot is drawn again for each new width. Each draw brings the
+    // height in pixels for its width (facet_plot_px()), which such a
+    // browser then uses as data-height, with the legend's extra pixels
+    // kept until fit() has measured again.
+    var cqw = !!(window.CSS && CSS.supports && CSS.supports('height', '1cqw'));
+    function pxHeight(el, height) {
+      var box = el.parentElement;
+      if (cqw || !(height > 0) || !box || !box.getAttribute('data-height')) return;
+      var h = height + 'px';
+      if (box.getAttribute('data-height') === h) return;
+      box.setAttribute('data-height', h);
+      var extra = Number(box.getAttribute('data-extra') || 0);
+      box.style.height = extra ? 'calc(' + h + ' + ' + extra + 'px)' : h;
+    }
     return {
       dropBox: dropBox,
-      bind: function(el, view) {
+      bind: function(el, view, height) {
+        el._curRewrapped = false;
+        pxHeight(el, height);
         var old = el.querySelector('svg.cur-hl');
         if (old && old.parentNode) old.parentNode.removeChild(old); else clear(el);
         if (st.view === view) {
@@ -885,6 +977,8 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
           draw(el, p.customdata, p.xaxis._name, p.yaxis._name);
         });
         el.on('plotly_unhover', function() { cursor(el, ''); clear(el); });
+        el.on('plotly_afterplot', function() { fitSoon(el); });
+        fitSoon(el);
         el.on('plotly_selected', function(d) {
           // A drag has a range (box) or lasso points; plotly's own events
           // without (a plain click, or dropBox's echo) are left alone

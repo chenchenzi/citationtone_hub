@@ -642,7 +642,7 @@ test_that("Curate's plot sends no hover events and binds window.curatePlot with 
     expect_identical(w$x$source, "curate_plot")
     hooks <- w$jsHooks$render
     expect_length(hooks, 1)
-    expect_match(hooks[[1]]$code, "window.curatePlot.bind(el, data.view)", fixed = TRUE)
+    expect_match(hooks[[1]]$code, "window.curatePlot.bind(el, data.view, data.height)", fixed = TRUE)
     view <- function() widget()$jsHooks$render[[1]]$data$view
     v0 <- view()
     # tone shown | speaker shown | facet | item column | token, tone, speaker
@@ -786,9 +786,9 @@ test_that("Curate's faceted plot keeps one panel shape: equal panels, a height t
     c(w = (w - f$left - f$right - (cols - 1) * f$col_gap) / cols,
       h = (h - f$top - f$bottom - (rows - 1) * f$row_gap) / rows)
   }
-  for (w in c(600, 1000, 1600)) for (rc in list(c(5, 3), c(2, 2), c(1, 3), c(3, 3), c(1, 1))) {
+  for (w in c(300, 600, 1000, 1600)) for (rc in list(c(5, 3), c(2, 2), c(1, 3), c(3, 3), c(1, 1))) {
     p <- panel(w, rc[1], rc[2])
-    expect_lt(abs(p[["h"]] - min(p[["w"]] / 1.5, 400)), 1)
+    expect_lt(abs(p[["h"]] - min(max(p[["w"]] / 1.5, 30), 400)), 1)
   }
   expect_equal(panel(1000, 5, 3)[["w"]] / panel(1000, 5, 3)[["h"]], 1.5, tolerance = 0.01)
   expect_lt(abs(panel(1600, 1, 1)[["h"]] - 400), 1)
@@ -796,17 +796,22 @@ test_that("Curate's faceted plot keeps one panel shape: equal panels, a height t
   css <- env$facet_plot_css(5, 3)
   expect_match(css, "^calc\\(.*100cqw.*\\)$")
   num <- as.numeric(regmatches(css, gregexpr("[0-9.]+", css))[[1]])
-  # calc(A px + rows * min(k * (100cqw - B px), cap px))
-  at <- function(w) num[1] + num[2] * min(num[3] * (w - num[5]), num[6])
-  for (w in c(600, 1000, 1600, 2600))
+  # calc(A px + rows * clamp(min px, k * (100cqw - B px), max px))
+  at <- function(w) num[1] + num[2] * min(max(num[4] * (w - num[6]), num[3]), num[7])
+  for (w in c(200, 600, 1000, 1600, 2600))
     expect_lt(abs(at(w) - env$facet_plot_px(w, 5, 3)), 1)
+  # A very narrow plot still gets panels 30 pixels tall
+  expect_identical(env$facet_plot_px(100, 2, 3), 42 + 90 + 45 + 2 * 30)
 
-  # 7 items: 3 rows of up to 3. ggplotly() gives the edge rows and columns
-  # more room; after plotly_even_facets() every panel is the same size.
-  mk <- function(tok, item, base) data.frame(
-    token = tok, time = round(0.005 + 0.01 * (0:5), 4), f0 = base + 0:5, speaker = "S1",
+  # 15 items: 5 rows of 3. ggplotly() gives the edge rows and columns more
+  # room; after plotly_even_facets() every panel is the same size. With 5
+  # rows, a plot laid out at ggplotly()'s own size (640 x 480) would have
+  # wide gaps and flat panels, so the shape and the gaps in pixels show
+  # that it was laid out at the size it is drawn.
+  mk <- function(tok, item, base, speaker = "S1") data.frame(
+    token = tok, time = round(0.005 + 0.01 * (0:5), 4), f0 = base + 0:5, speaker = speaker,
     item = item, tone = "T6", stringsAsFactors = FALSE)
-  items <- paste0("w", 1:7)
+  items <- paste0("w", 1:15)
   d <- do.call(rbind, unlist(lapply(seq_along(items), function(i) lapply(1:2, function(j)
     mk(sprintf("S1_%s_%d", items[i], j), items[i], 100 * i + 10 * j))), recursive = FALSE))
   d <- suppressMessages(drop_rows_without_f0(d))
@@ -815,21 +820,27 @@ test_that("Curate's faceted plot keeps one panel shape: equal panels, a height t
     session$setInputs(curate_facet_by = "__item__", curate_item_var = "item")
     w <- jsonlite::fromJSON(output$curate_plot, simplifyVector = FALSE)$x
     b <- dp_panel_boxes(output$curate_plot)
-    expect_identical(nrow(b), 7L)
+    expect_identical(nrow(b), 15L)
     expect_lt(diff(range(b$x1 - b$x0)), 1e-6)
     expect_lt(diff(range(b$y1 - b$y0)), 1e-6)
     xs <- unique(round(b[order(b$x0), c("x0", "x1")], 9)); ys <- unique(round(b[order(b$y0), c("y0", "y1")], 9))
-    expect_identical(c(nrow(xs), nrow(ys)), c(3L, 3L))
+    expect_identical(c(nrow(xs), nrow(ys)), c(3L, 5L))
     expect_lt(diff(range(xs$x0[-1] - xs$x1[-3])), 1e-6)   # the gaps stay equal
-    expect_lt(diff(range(ys$y0[-1] - ys$y1[-3])), 1e-6)
-    expect_equal(c(xs$x0[1], xs$x1[3], ys$y0[1], ys$y1[3]), c(0, 1, 0, 1), tolerance = 1e-6)
+    expect_lt(diff(range(ys$y0[-1] - ys$y1[-5])), 1e-6)
+    expect_equal(c(xs$x0[1], xs$x1[3], ys$y0[1], ys$y1[5]), c(0, 1, 0, 1), tolerance = 1e-6)
     # The panels' shape at the width the plot was laid out for (the width
     # Shiny reports, else 1000): about 1.5
     W <- shiny::isolate(session$clientData$output_curate_plot_width)
-    if (!(is.numeric(W) && length(W) == 1 && W >= 300)) W <- 1000
-    m <- w$layout$margin; H <- env$facet_plot_px(W, 3, 3)
+    if (!(is.numeric(W) && length(W) == 1 && W > 0)) W <- 1000
+    m <- w$layout$margin; H <- env$facet_plot_px(W, 5, 3)
     ratio <- (b$x1[1] - b$x0[1]) * (W - m$l - m$r) / ((b$y1[1] - b$y0[1]) * (H - m$t - m$b))
-    expect_gt(ratio, 1.35); expect_lt(ratio, 1.65)
+    expect_gt(ratio, 1.4); expect_lt(ratio, 1.6)
+    # The gaps in pixels, at the size the plot is laid out for less the
+    # margins ggplotly() set: facet_px's between rows (ggplotly() means less
+    # for the strip), at least facet_px's between columns (more if the y
+    # tick labels need it)
+    expect_equal((ys$y0[2] - ys$y1[1]) * (H - m$t - m$b), f$row_gap, tolerance = 1e-6)
+    expect_gte((xs$x0[2] - xs$x1[1]) * (W - m$l - m$r), f$col_gap - 1e-6)
     # The size comes from the page, not from the plot
     expect_null(w$layout$width); expect_null(w$layout$height)
     # The legend sits at the bottom edge at any height
@@ -837,23 +848,158 @@ test_that("Curate's faceted plot keeps one panel shape: equal panels, a height t
     # Strips and their labels moved with their panels: each strip sits on
     # top of a panel and spans it; each label is centred over a panel
     strips <- Filter(function(s) identical(s$ysizemode, "pixel"), w$layout$shapes)
-    expect_length(strips, 7L)
+    expect_length(strips, 15L)
     for (s in strips) {
       hit <- abs(b$y1 - s$yanchor) < 1e-6 & abs(b$x0 - s$x0) < 1e-6 & abs(b$x1 - s$x1) < 1e-6
       expect_true(any(hit))
     }
     labs <- Filter(function(a) a$text %in% items, w$layout$annotations)
-    expect_length(labs, 7L)
+    expect_length(labs, 15L)
     for (a in labs) expect_true(any(abs((b$x0 + b$x1) / 2 - a$x) < 1e-6 & abs(b$y1 - a$y) < 1e-6))
     # The holder: a box whose width the height follows, and a pixel height
     # before it for browsers without container units
     html <- as.character(output$curate_plot_holder$html)
     expect_match(html, "container-type: inline-size", fixed = TRUE)
-    expect_match(html, paste0("height:", H, "px;height:", env$facet_plot_css(3, 3), ";"), fixed = TRUE)
+    expect_match(html, paste0("height:", H, "px;height:", env$facet_plot_css(5, 3), ";"), fixed = TRUE)
+    expect_match(html, paste0('data-height="', env$facet_plot_css(5, 3), '"'), fixed = TRUE)
 
     # One panel without Facet by: a fixed height, as before
     session$setInputs(curate_facet_by = "__none__")
     expect_match(as.character(output$curate_plot_holder$html), "height:520px", fixed = TRUE)
+  }))
+
+  # 6 items: 2 rows of 3. ggplotly() makes a gap a fraction of the whole
+  # height, margins included, so on its own the gap between 2 rows would be
+  # smaller than the strip; it keeps facet_px's size
+  dp_quiet(shiny::testServer(dp_curate(env, d[d$item %in% items[1:6], ]), {
+    dp_curate_view(session, tone = "T6")
+    session$setInputs(curate_facet_by = "__item__", curate_item_var = "item")
+    b <- dp_panel_boxes(output$curate_plot)
+    expect_identical(nrow(b), 6L)
+    W <- shiny::isolate(session$clientData$output_curate_plot_width)
+    if (!(is.numeric(W) && length(W) == 1 && W > 0)) W <- 1000
+    H <- env$facet_plot_px(W, 2, 3)
+    m <- jsonlite::fromJSON(output$curate_plot, simplifyVector = FALSE)$x$layout$margin
+    ys <- unique(round(b[order(b$y0), c("y0", "y1")], 9))
+    expect_identical(nrow(ys), 2L)
+    expect_equal((ys$y0[2] - ys$y1[1]) * (H - m$t - m$b), f$row_gap, tolerance = 1e-6)
+    expect_lt(diff(range(b$y1 - b$y0)), 1e-6)
+  }))
+})
+
+test_that("plotly_even_facets() gives each gap the pixels ggplotly() meant, and at least facet_px's", {
+  env <- dp_env()
+  f <- env$facet_px
+  # A layout like ggplotly()'s: 3 columns and 2 rows, with gaps of `gx` of
+  # the whole width and `gy` of the whole height
+  fake <- function(gx, gy) {
+    pw <- (1 - 2 * gx) / 3; ph <- (1 - gy) / 2
+    lay <- list(shapes = list(), annotations = list())
+    for (i in 1:3) lay[[paste0("xaxis", if (i > 1) i)]] <- list(domain = list((i - 1) * (pw + gx), (i - 1) * (pw + gx) + pw))
+    for (j in 1:2) lay[[paste0("yaxis", if (j > 1) j)]] <- list(domain = list((j - 1) * (ph + gy), (j - 1) * (ph + gy) + ph))
+    list(x = list(layout = lay))
+  }
+  gaps <- function(gg) {
+    lay <- gg$x$layout
+    x <- t(sapply(lay[c("xaxis", "xaxis2", "xaxis3")], function(a) unlist(a$domain)))
+    y <- t(sapply(lay[c("yaxis", "yaxis2")], function(a) unlist(a$domain)))
+    c(x = unname(x[2, 1] - x[1, 2]), y = unname(y[2, 1] - y[1, 2]), w = diff(range(x[, 2] - x[, 1])))
+  }
+  W <- 1000; H <- 500
+  # Wide gaps (80 and 60 pixels meant): kept in pixels, so a larger share
+  # of the panels' part than of the whole
+  g <- gaps(env$plotly_even_facets(fake(0.08, 0.12), width = W, height = H))
+  expect_equal(g[["x"]], 0.08 * W / (W - f$left - f$right), tolerance = 1e-9)
+  expect_equal(g[["y"]], 0.12 * H / (H - f$top - f$bottom), tolerance = 1e-9)
+  expect_lt(g[["w"]], 1e-9)
+  # Narrow gaps (20 and 10 pixels meant): facet_px's instead
+  g <- gaps(env$plotly_even_facets(fake(0.02, 0.02), width = W, height = H))
+  expect_equal(g[["x"]], f$col_gap / (W - f$left - f$right), tolerance = 1e-9)
+  expect_equal(g[["y"]], f$row_gap / (H - f$top - f$bottom), tolerance = 1e-9)
+  # Without a size, the gaps stay as they are
+  g <- gaps(env$plotly_even_facets(fake(0.02, 0.05)))
+  expect_equal(unname(g[c("x", "y")]), c(0.02, 0.05), tolerance = 1e-9)
+})
+
+test_that("Curate draws a faceted plot again at a new width, in the same holder", {
+  skip_if_not_installed("plotly")
+  env <- dp_env()
+  f <- env$facet_px
+  n <- 0L
+  real <- plotly::plotlyOutput
+  testthat::local_mocked_bindings(plotlyOutput = function(...) { n <<- n + 1L; real(...) },
+                                  .package = "plotly")
+  mk <- function(tok, item, base) data.frame(
+    token = tok, time = round(0.005 + 0.01 * (0:5), 4), f0 = base + 0:5, speaker = "S1",
+    item = item, tone = "T6", stringsAsFactors = FALSE)
+  items <- paste0("w", 1:6)
+  d <- do.call(rbind, unlist(lapply(seq_along(items), function(i) lapply(1:2, function(j)
+    mk(sprintf("S1_%s_%d", items[i], j), items[i], 100 * i + 10 * j))), recursive = FALSE))
+  d <- suppressMessages(drop_rows_without_f0(d))
+  dp_quiet(shiny::testServer(dp_curate(env, d), {
+    # A width that can change, as in the browser
+    session$clientData <- shiny::reactiveValues(output_curate_plot_width = 600)
+    dp_curate_view(session, tone = "T6")
+    session$setInputs(curate_facet_by = "__item__", curate_item_var = "item")
+    row_gap <- function(W) {
+      b <- dp_panel_boxes(output$curate_plot)
+      m <- jsonlite::fromJSON(output$curate_plot, simplifyVector = FALSE)$x$layout$margin
+      ys <- unique(round(b[order(b$y0), c("y0", "y1")], 9))
+      (ys$y0[2] - ys$y1[1]) * (env$facet_plot_px(W, 2, 3) - m$t - m$b)
+    }
+    height <- function() jsonlite::fromJSON(output$curate_plot, simplifyVector = FALSE)$jsHooks$render[[1]]$data$height
+    expect_equal(row_gap(600), f$row_gap, tolerance = 1e-6)
+    expect_equal(height(), env$facet_plot_px(600, 2, 3))
+    holders <- n
+    # A wider window: the plot is laid out again for the new width (the gap
+    # between rows stays 45 pixels), and the holder stays
+    session$clientData$output_curate_plot_width <- 900
+    session$flushReact()
+    expect_equal(row_gap(900), f$row_gap, tolerance = 1e-6)
+    expect_equal(height(), env$facet_plot_px(900, 2, 3))
+    expect_identical(n, holders)
+    # A width of 0 is left out
+    session$clientData$output_curate_plot_width <- 0
+    session$flushReact()
+    expect_equal(height(), env$facet_plot_px(900, 2, 3))
+  }))
+})
+
+test_that("Curate draws the plot holder again only when the panels' rows or columns change", {
+  skip_if_not_installed("plotly")
+  env <- dp_env()
+  # Only the holder calls plotlyOutput(); each call makes a new plot
+  # element, which plotly then draws twice
+  n <- 0L
+  real <- plotly::plotlyOutput
+  testthat::local_mocked_bindings(plotlyOutput = function(...) { n <<- n + 1L; real(...) },
+                                  .package = "plotly")
+  # 3 speakers, 2 tones; every speaker says every item
+  mk <- function(spk, item, tone, j) data.frame(
+    token = sprintf("%s_%s_%d", spk, item, j), time = round(0.005 + 0.01 * (0:5), 4),
+    f0 = 100 + 10 * j + 0:5, speaker = spk, item = item, tone = tone, stringsAsFactors = FALSE)
+  d <- do.call(rbind, unlist(lapply(c("S1", "S2", "S3"), function(s)
+    lapply(1:2, function(j) rbind(mk(s, "a", "T1", j), mk(s, "b", "T2", j)))), recursive = FALSE))
+  d <- suppressMessages(drop_rows_without_f0(d))
+  dp_quiet(shiny::testServer(dp_curate(env, d), {
+    holder <- function() invisible(output$curate_plot_holder)
+    # All tones: 2 panels, for all speakers and for each one
+    dp_curate_view(session); holder(); n0 <- n
+    expect_gt(n0, 0L)
+    for (s in c("S1", "S2", "__all__")) { session$setInputs(curate_view_speaker = s); holder() }
+    expect_identical(n, n0)
+    # One tone, one panel: drawn once, then not again for each speaker
+    session$setInputs(curate_view_tone = "T1"); holder()
+    n1 <- n; expect_identical(n1, n0 + 1L)
+    for (s in c("S1", "S2", "__all__")) { session$setInputs(curate_view_speaker = s); holder() }
+    expect_identical(n, n1)
+    # Facet by speaker: 3 panels for all speakers, 1 for one speaker
+    session$setInputs(curate_facet_by = "__speaker__"); holder()
+    n2 <- n; expect_identical(n2, n1 + 1L)
+    session$setInputs(curate_view_speaker = "S1"); holder()
+    expect_identical(n, n2 + 1L)
+    session$setInputs(curate_view_speaker = "S2"); holder()   # still 1 panel
+    expect_identical(n, n2 + 1L)
   }))
 })
 

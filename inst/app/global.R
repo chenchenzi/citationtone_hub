@@ -825,35 +825,38 @@ plotly_facet_ncol <- function(n, max_cols = 3) {
 # The height of a faceted ggplot that plotly draws, so that each panel keeps
 # one shape at any page width: `ratio` times as wide as it is tall, up to
 # `max_panel` pixels tall (so that one or two panels on a wide page do not
-# run off the screen). The height is the fixed parts (margins, gaps between
-# rows) plus the panels, whose height follows their width. These are the sizes in pixels that
-# ggplotly() gives the app's facet plots with the legend below: margins of
-# 42 at the top, 90 at the bottom (axis and legend), about 58 on the left
-# and 11 on the right, about 48 between columns (the y tick labels) and 45
-# between rows (the strip, and the space the plot adds so that a strip is
-# clear of the panel above). The left margin and the gap between columns
-# grow with the width of the y tick labels, so the shape is close to
-# `ratio`, not exact. plotly_even_facets() (below) makes
-# all panels the same size.
+# run off the screen) and at least `min_panel` (so that a very narrow plot
+# still has room for its panels). The height is the fixed parts (margins and
+# the gaps between rows) plus the panels, whose height follows their width.
+# facet_px holds those fixed parts in pixels, as ggplotly() draws the app's
+# facet plots with the legend below: margins of 42 at the top, 90 at the
+# bottom (axis and legend), about 58 on the left and 11 on the right, 48
+# between columns (the y tick labels) and 45 between rows (the strip, and
+# room so that a strip is clear of the panel above). plotly_even_facets()
+# (below) makes the gaps at least these sizes, and wider where the y tick
+# labels need more room. The left margin also grows with the width of the
+# y tick labels, so the shape is close to `ratio`, not exact.
 # facet_plot_css() is the height as a CSS calc() on the width of the box
 # the plot sits in (100cqw), so the browser keeps the shape as the window
-# changes. That box needs container-type: inline-size.
-# facet_plot_px() is the height at one width. ggplotly() needs it: it turns
-# the gaps into fractions of the height it is given, so given a height far
-# from the one drawn, the gaps grow and the panels shrink. It is also the
-# height in browsers without cqw.
+# changes. That box needs container-type: inline-size. A legend that wraps
+# onto more lines needs a taller bottom margin than 90, and on a very
+# narrow plot it can be taller than the panels; the page then makes the
+# box taller (window.curatePlot in curate_ui.R).
+# facet_plot_px() is the height at one width: ggplotly() lays the plot out
+# for it, and it is the height in browsers without cqw.
 # ---------------------------------------------------------------------------
 facet_px <- list(top = 42, bottom = 90, left = 58, right = 11, col_gap = 48, row_gap = 45)
-facet_plot_px <- function(width, rows, cols, ratio = 1.5, max_panel = 400) {
+facet_plot_px <- function(width, rows, cols, ratio = 1.5, min_panel = 30, max_panel = 400) {
   f <- facet_px
   panel_w <- (width - f$left - f$right - (cols - 1) * f$col_gap) / cols
-  round(f$top + f$bottom + (rows - 1) * f$row_gap + rows * min(panel_w / ratio, max_panel))
+  panel_h <- min(max(panel_w / ratio, min_panel), max_panel)
+  round(f$top + f$bottom + (rows - 1) * f$row_gap + rows * panel_h)
 }
-facet_plot_css <- function(rows, cols, ratio = 1.5, max_panel = 400) {
+facet_plot_css <- function(rows, cols, ratio = 1.5, min_panel = 30, max_panel = 400) {
   f <- facet_px
-  sprintf("calc(%gpx + %d * min(%.5f * (100cqw - %gpx), %gpx))",
-          f$top + f$bottom + (rows - 1) * f$row_gap, as.integer(rows), 1 / (cols * ratio),
-          f$left + f$right + (cols - 1) * f$col_gap, max_panel)
+  sprintf("calc(%gpx + %d * clamp(%gpx, %.5f * (100cqw - %gpx), %gpx))",
+          f$top + f$bottom + (rows - 1) * f$row_gap, as.integer(rows), min_panel,
+          1 / (cols * ratio), f$left + f$right + (cols - 1) * f$col_gap, max_panel)
 }
 
 # ---------------------------------------------------------------------------
@@ -861,17 +864,28 @@ facet_plot_css <- function(rows, cols, ratio = 1.5, max_panel = 400) {
 # plotly_build() result). ggplotly() takes half a gap off each side of a
 # panel but none at the edges of the plot, so the panels in the first and
 # last column come out wider than those between them, and those in the
-# first and last row taller. This keeps the gaps and gives every column the
-# same width and every row the same height. What is placed by its fraction
-# of the plot's width or height (the strips, panel backgrounds and labels)
-# moves with its panel; nothing outside the panels moves.
+# first and last row taller. This gives every column the same width and
+# every row the same height. Given the `width` and `height` ggplotly() laid
+# the plot out for, it also puts the gaps right. ggplotly() works out the
+# room a gap needs in pixels (for the y tick labels between columns, the
+# strip between rows) but stores it as a fraction of the whole width or
+# height, margins included, while plotly reads it as a fraction of the
+# panels' part only; so on a short plot the gap between rows comes out
+# smaller than its strip. Each gap then gets the pixels ggplotly() meant,
+# and at least facet_px's col_gap and row_gap, as a fraction of the panels'
+# part (the size less the margins ggplotly() set, else facet_px's). What
+# is placed by its fraction of the plot's width or height (the strips,
+# panel backgrounds and labels) moves with its panel; nothing outside the
+# panels moves.
 # ---------------------------------------------------------------------------
-plotly_even_facets <- function(gg) {
+plotly_even_facets <- function(gg, width = NULL, height = NULL, px = facet_px) {
   lay <- gg$x$layout
   # A map from the old positions to the new ones along one direction,
   # straight within each panel and each gap. Identity unless the axes'
   # domains form a row of at least two panels with gaps between them.
-  even <- function(axes) {
+  # fig: the pixels ggplotly() laid this direction out for; area: the
+  # panels' part of it; least: the smallest gap in pixels
+  even <- function(axes, fig = NULL, area = NULL, least = 0) {
     doms <- lapply(lay[axes], function(a) as.numeric(unlist(a$domain)))
     doms <- doms[lengths(doms) == 2]
     if (length(doms) < 2) return(identity)
@@ -881,7 +895,13 @@ plotly_even_facets <- function(gg) {
     if (k < 2) return(identity)
     gaps <- dom[-1, 1] - dom[-k, 2]
     if (any(gaps <= 0)) return(identity)
-    w <- (dom[k, 2] - dom[1, 1] - sum(gaps)) / k
+    span <- dom[k, 2] - dom[1, 1]
+    if (is.numeric(fig) && length(fig) == 1 && is.finite(fig) &&
+        is.numeric(area) && length(area) == 1 && is.finite(area) && area > 0) {
+      g <- pmax(gaps * fig, least) / area
+      if (sum(g) < 0.8 * span) gaps <- g
+    }
+    w <- (span - sum(gaps)) / k
     start <- dom[1, 1] + (seq_len(k) - 1) * w + c(0, cumsum(gaps))
     old <- as.vector(t(dom)); new <- as.vector(rbind(start, start + w))
     function(v) {
@@ -893,7 +913,12 @@ plotly_even_facets <- function(gg) {
   }
   xs <- grep("^xaxis[0-9]*$", names(lay), value = TRUE)
   ys <- grep("^yaxis[0-9]*$", names(lay), value = TRUE)
-  fx <- even(xs); fy <- even(ys)
+  m <- function(side, alt) {
+    v <- lay$margin[[side]]
+    if (is.numeric(v) && length(v) == 1) v else alt
+  }
+  fx <- even(xs, width, width - m("l", px$left) - m("r", px$right), px$col_gap)
+  fy <- even(ys, height, height - m("t", px$top) - m("b", px$bottom), px$row_gap)
   for (a in xs) lay[[a]]$domain <- fx(as.numeric(unlist(lay[[a]]$domain)))
   for (a in ys) lay[[a]]$domain <- fy(as.numeric(unlist(lay[[a]]$domain)))
   lay$shapes <- lapply(lay$shapes, function(s) {
