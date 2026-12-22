@@ -603,35 +603,59 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
     } else NULL
   })
 
+  # The rows the plot shows: those of the tone in view (all of them for
+  # All tones) and of the speaker in view, if one is picked.
+  view_data <- reactive({
+    d <- dataset(); req(d, input$curate_view_tone); v <- cvar()
+    sub <- if (identical(input$curate_view_tone, "__all__")) d
+           else d[as.character(d[[v$tone]]) == input$curate_view_tone, , drop = FALSE]
+    spk <- input$curate_view_speaker
+    if (!is.null(spk) && spk != "__all__" && v$speaker %in% names(sub))
+      sub <- sub[as.character(sub[[v$speaker]]) == spk, , drop = FALSE]
+    sub
+  })
+
+  # The plot's panels: one per tone for All tones, else one per speaker or
+  # item if Facet by asks for it. NULL for a single panel. The column, how
+  # many panels, and the rows and columns they take (up to 3 a row; 4
+  # panels go 2 a row, see plotly_facet_ncol()). The holder sizes the plot
+  # from it and the plot lays its panels out by it, so the two agree.
+  facet_shape <- reactive({
+    sub <- view_data()
+    fc <- if (identical(input$curate_view_tone, "__all__")) cvar()$tone else facet_col()
+    if (is.null(fc) || !fc %in% names(sub) || nrow(sub) == 0) return(NULL)
+    n <- length(unique(sub[[fc]]))   # facet_wrap() gives NA a panel too
+    cols <- plotly_facet_ncol(n)
+    list(col = fc, n = n, cols = cols, rows = ceiling(n / cols))
+  })
+
+  # The plot's width in the page, as Shiny last reported it, for the
+  # pixel height ggplotly() lays the panels out at (facet_plot_px()). Not
+  # a dependency: the browser keeps the panels' shape as the window
+  # changes (facet_plot_css()), so a new width needs no new plot.
+  plot_width <- function() {
+    w <- isolate(session$clientData$output_curate_plot_width)
+    if (is.numeric(w) && length(w) == 1 && w >= 300) w else 1000
+  }
+
+  # A faceted plot's height follows its width, so each panel stays 1.5
+  # times as wide as it is tall, however many panels there are and however
+  # wide the window is (up to 400 pixels tall, see facet_plot_px()). A
+  # single panel keeps a fixed height.
   output$curate_plot_holder <- renderUI({
-    d <- dataset(); req(d); v <- cvar()
-    h <- 520
-    if (identical(input$curate_view_tone, "__all__")) {
-      n <- length(unique(as.character(d[[v$tone]])))   # one panel per tone
-      h <- max(440, ceiling(n / 3) * 250)
-    } else {
-      fc <- facet_col()
-      if (!is.null(fc) && fc %in% names(d)) {
-        keep <- as.character(d[[v$tone]]) == input$curate_view_tone
-        spk <- input$curate_view_speaker
-        if (!is.null(spk) && spk != "__all__" && v$speaker %in% names(d))
-          keep <- keep & as.character(d[[v$speaker]]) == spk
-        n <- length(unique(as.character(d[[fc]][keep])))
-        h <- max(420, ceiling(n / 3) * 240)
-      }
-    }
-    plotly::plotlyOutput("curate_plot", height = paste0(h, "px"))
+    fs <- facet_shape()
+    if (is.null(fs)) return(plotly::plotlyOutput("curate_plot", height = "520px"))
+    tags$div(style = "container-type: inline-size;",
+      tags$div(style = paste0("height:", facet_plot_px(plot_width(), fs$rows, fs$cols), "px;",
+                              "height:", facet_plot_css(fs$rows, fs$cols), ";"),
+        plotly::plotlyOutput("curate_plot", height = "100%")))
   })
 
   output$curate_plot <- plotly::renderPlotly({
     d <- dataset(); req(d, input$curate_view_tone)
     v <- cvar(); req(all(c(v$tone, v$token, v$f0) %in% names(d)))
     all_tones <- identical(input$curate_view_tone, "__all__")
-    sub <- if (all_tones) d
-           else d[as.character(d[[v$tone]]) == input$curate_view_tone, , drop = FALSE]
-    spk <- input$curate_view_speaker
-    if (!is.null(spk) && spk != "__all__" && v$speaker %in% names(sub))
-      sub <- sub[as.character(sub[[v$speaker]]) == spk, , drop = FALSE]
+    sub <- view_data()
     req(nrow(sub) > 0)
 
     time_guess <- grep("^time|^t$|^timepoint|^measurement|^index", names(d), ignore.case = TRUE, value = TRUE)
@@ -683,33 +707,36 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
       ggplot2::scale_colour_manual(values = pal, drop = FALSE, name = NULL) +
       ggplot2::labs(x = xlab, y = f0_axis_label(v$f0))
 
-    faceted <- FALSE
-    if (all_tones) {
-      # one panel per tone so every cluster is visible at once; box/lasso-select
-      # works in any panel exactly as for a single tone.
-      # (up to 3 a row; 4 panels go 2 a row, see plotly_facet_ncol())
-      p <- p + ggplot2::facet_wrap(ggplot2::vars(.data[[v$tone]]), scales = "free_y",
-                                   ncol = plotly_facet_ncol(length(unique(sub[[v$tone]]))))
-      faceted <- TRUE
-    } else {
-      fc <- facet_col()
-      if (!is.null(fc) && fc %in% names(sub)) {
-        p <- p + ggplot2::facet_wrap(ggplot2::vars(.data[[fc]]), scales = "free_y",
-                                     ncol = plotly_facet_ncol(length(unique(sub[[fc]]))))
-        faceted <- TRUE
-      }
-    }
+    # All tones: one panel per tone, so every cluster is visible at once;
+    # box/lasso-select works in any panel exactly as for a single tone.
+    # Else one panel per speaker or item if Facet by asks for it.
+    fs <- facet_shape()
+    faceted <- !is.null(fs)
+    # ggplotly() keeps less room above a panel than its strip takes, so the
+    # extra space between rows keeps each strip clear of the panel above.
+    if (faceted)
+      p <- p + ggplot2::facet_wrap(ggplot2::vars(.data[[fs$col]]), scales = "free_y",
+                                   ncol = fs$cols) +
+        ggplot2::theme(panel.spacing.y = grid::unit(14, "pt"))
 
-    gg <- plotly::ggplotly(p, tooltip = "text")
+    # ggplotly() lays the panels out for the height it is given, the one
+    # the holder gives the plot at this width (see facet_plot_px()). The
+    # plot then takes its width and height from the page.
+    gg <- if (faceted) {
+      w <- plot_width()
+      plotly::ggplotly(p, tooltip = "text", width = w,
+                       height = facet_plot_px(w, fs$rows, fs$cols))
+    } else plotly::ggplotly(p, tooltip = "text")
     # A horizontal legend at the top sits exactly where facet-strip labels are
     # drawn, hiding the first row of panel headings. When faceted, drop the
-    # legend below the plot so the strip row stays readable; keep it top-left
+    # legend to the bottom edge of the plot (yref = "container", so it stays
+    # there at any height) and the strip row stays readable; keep it top-left
     # for the single (unfaceted) view where there is no strip to collide with.
     if (faceted) {
       gg <- plotly::layout(gg, dragmode = "select",
                            margin = list(b = 90),
-                           legend = list(orientation = "h", x = 0.5, y = -0.12,
-                                         xanchor = "center", yanchor = "top"))
+                           legend = list(orientation = "h", x = 0.5, xanchor = "center",
+                                         yref = "container", y = 0, yanchor = "bottom"))
     } else {
       gg <- plotly::layout(gg, dragmode = "select",
                            legend = list(orientation = "h", x = 0, y = 1.02,
@@ -719,6 +746,8 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
                          modeBarButtonsToAdd = list("select2d", "lasso2d"))
     gg$x$source <- "curate_plot"
     gg <- plotly::plotly_build(gg)
+    gg$x$layout$width <- NULL; gg$x$layout$height <- NULL
+    if (faceted) gg <- plotly_even_facets(gg)
     for (i in seq_along(gg$x$data))
       if (identical(gg$x$data[[i]]$name, "excluded") && grepl("lines", gg$x$data[[i]]$mode %||% ""))
         gg$x$data[[i]]$line$dash <- "dot"

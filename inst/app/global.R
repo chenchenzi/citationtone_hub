@@ -820,6 +820,101 @@ plotly_facet_ncol <- function(n, max_cols = 3) {
   n <- max(1, n)
   ceiling(n / ceiling(n / max_cols))
 }
+
+# ---------------------------------------------------------------------------
+# The height of a faceted ggplot that plotly draws, so that each panel keeps
+# one shape at any page width: `ratio` times as wide as it is tall, up to
+# `max_panel` pixels tall (so that one or two panels on a wide page do not
+# run off the screen). The height is the fixed parts (margins, gaps between
+# rows) plus the panels, whose height follows their width. These are the sizes in pixels that
+# ggplotly() gives the app's facet plots with the legend below: margins of
+# 42 at the top, 90 at the bottom (axis and legend), about 58 on the left
+# and 11 on the right, about 48 between columns (the y tick labels) and 45
+# between rows (the strip, and the space the plot adds so that a strip is
+# clear of the panel above). The left margin and the gap between columns
+# grow with the width of the y tick labels, so the shape is close to
+# `ratio`, not exact. plotly_even_facets() (below) makes
+# all panels the same size.
+# facet_plot_css() is the height as a CSS calc() on the width of the box
+# the plot sits in (100cqw), so the browser keeps the shape as the window
+# changes. That box needs container-type: inline-size.
+# facet_plot_px() is the height at one width. ggplotly() needs it: it turns
+# the gaps into fractions of the height it is given, so given a height far
+# from the one drawn, the gaps grow and the panels shrink. It is also the
+# height in browsers without cqw.
+# ---------------------------------------------------------------------------
+facet_px <- list(top = 42, bottom = 90, left = 58, right = 11, col_gap = 48, row_gap = 45)
+facet_plot_px <- function(width, rows, cols, ratio = 1.5, max_panel = 400) {
+  f <- facet_px
+  panel_w <- (width - f$left - f$right - (cols - 1) * f$col_gap) / cols
+  round(f$top + f$bottom + (rows - 1) * f$row_gap + rows * min(panel_w / ratio, max_panel))
+}
+facet_plot_css <- function(rows, cols, ratio = 1.5, max_panel = 400) {
+  f <- facet_px
+  sprintf("calc(%gpx + %d * min(%.5f * (100cqw - %gpx), %gpx))",
+          f$top + f$bottom + (rows - 1) * f$row_gap, as.integer(rows), 1 / (cols * ratio),
+          f$left + f$right + (cols - 1) * f$col_gap, max_panel)
+}
+
+# ---------------------------------------------------------------------------
+# Panels of one size in a facet_wrap() plot that ggplotly() has drawn (a
+# plotly_build() result). ggplotly() takes half a gap off each side of a
+# panel but none at the edges of the plot, so the panels in the first and
+# last column come out wider than those between them, and those in the
+# first and last row taller. This keeps the gaps and gives every column the
+# same width and every row the same height. What is placed by its fraction
+# of the plot's width or height (the strips, panel backgrounds and labels)
+# moves with its panel; nothing outside the panels moves.
+# ---------------------------------------------------------------------------
+plotly_even_facets <- function(gg) {
+  lay <- gg$x$layout
+  # A map from the old positions to the new ones along one direction,
+  # straight within each panel and each gap. Identity unless the axes'
+  # domains form a row of at least two panels with gaps between them.
+  even <- function(axes) {
+    doms <- lapply(lay[axes], function(a) as.numeric(unlist(a$domain)))
+    doms <- doms[lengths(doms) == 2]
+    if (length(doms) < 2) return(identity)
+    dom <- unique(round(do.call(rbind, doms), 9))
+    dom <- dom[order(dom[, 1]), , drop = FALSE]
+    k <- nrow(dom)
+    if (k < 2) return(identity)
+    gaps <- dom[-1, 1] - dom[-k, 2]
+    if (any(gaps <= 0)) return(identity)
+    w <- (dom[k, 2] - dom[1, 1] - sum(gaps)) / k
+    start <- dom[1, 1] + (seq_len(k) - 1) * w + c(0, cumsum(gaps))
+    old <- as.vector(t(dom)); new <- as.vector(rbind(start, start + w))
+    function(v) {
+      if (!is.numeric(v)) return(v)
+      inside <- !is.na(v) & v >= old[1] & v <= old[2 * k]
+      v[inside] <- stats::approx(old, new, v[inside])$y
+      v
+    }
+  }
+  xs <- grep("^xaxis[0-9]*$", names(lay), value = TRUE)
+  ys <- grep("^yaxis[0-9]*$", names(lay), value = TRUE)
+  fx <- even(xs); fy <- even(ys)
+  for (a in xs) lay[[a]]$domain <- fx(as.numeric(unlist(lay[[a]]$domain)))
+  for (a in ys) lay[[a]]$domain <- fy(as.numeric(unlist(lay[[a]]$domain)))
+  lay$shapes <- lapply(lay$shapes, function(s) {
+    if (identical(s$xref, "paper")) {
+      if (identical(s$xsizemode, "pixel")) s$xanchor <- fx(s$xanchor)
+      else { s$x0 <- fx(s$x0); s$x1 <- fx(s$x1) }
+    }
+    if (identical(s$yref, "paper")) {
+      if (identical(s$ysizemode, "pixel")) s$yanchor <- fy(s$yanchor)
+      else { s$y0 <- fy(s$y0); s$y1 <- fy(s$y1) }
+    }
+    s
+  })
+  lay$annotations <- lapply(lay$annotations, function(a) {
+    if (identical(a$xref, "paper")) a$x <- fx(a$x)
+    if (identical(a$yref, "paper")) a$y <- fy(a$y)
+    a
+  })
+  gg$x$layout <- lay
+  gg
+}
 tone_factor_code <- function(var, x = NULL, ordered = FALSE, to = var) {
   fun <- if (ordered) "ordered" else "factor"
   if (tone_needs_levels(x))

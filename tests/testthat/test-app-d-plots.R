@@ -776,6 +776,87 @@ test_that("Curate's faceted plot puts each panel in its own place, also with 4 p
   }))
 })
 
+test_that("Curate's faceted plot keeps one panel shape: equal panels, a height that follows the width", {
+  skip_if_not_installed("plotly")
+  env <- dp_env()
+  f <- env$facet_px
+  # The pixel height gives panels 1.5 times as wide as tall, up to 400 tall
+  panel <- function(w, rows, cols) {
+    h <- env$facet_plot_px(w, rows, cols)
+    c(w = (w - f$left - f$right - (cols - 1) * f$col_gap) / cols,
+      h = (h - f$top - f$bottom - (rows - 1) * f$row_gap) / rows)
+  }
+  for (w in c(600, 1000, 1600)) for (rc in list(c(5, 3), c(2, 2), c(1, 3), c(3, 3), c(1, 1))) {
+    p <- panel(w, rc[1], rc[2])
+    expect_lt(abs(p[["h"]] - min(p[["w"]] / 1.5, 400)), 1)
+  }
+  expect_equal(panel(1000, 5, 3)[["w"]] / panel(1000, 5, 3)[["h"]], 1.5, tolerance = 0.01)
+  expect_lt(abs(panel(1600, 1, 1)[["h"]] - 400), 1)
+  # The CSS height is the same formula on the box's width (100cqw)
+  css <- env$facet_plot_css(5, 3)
+  expect_match(css, "^calc\\(.*100cqw.*\\)$")
+  num <- as.numeric(regmatches(css, gregexpr("[0-9.]+", css))[[1]])
+  # calc(A px + rows * min(k * (100cqw - B px), cap px))
+  at <- function(w) num[1] + num[2] * min(num[3] * (w - num[5]), num[6])
+  for (w in c(600, 1000, 1600, 2600))
+    expect_lt(abs(at(w) - env$facet_plot_px(w, 5, 3)), 1)
+
+  # 7 items: 3 rows of up to 3. ggplotly() gives the edge rows and columns
+  # more room; after plotly_even_facets() every panel is the same size.
+  mk <- function(tok, item, base) data.frame(
+    token = tok, time = round(0.005 + 0.01 * (0:5), 4), f0 = base + 0:5, speaker = "S1",
+    item = item, tone = "T6", stringsAsFactors = FALSE)
+  items <- paste0("w", 1:7)
+  d <- do.call(rbind, unlist(lapply(seq_along(items), function(i) lapply(1:2, function(j)
+    mk(sprintf("S1_%s_%d", items[i], j), items[i], 100 * i + 10 * j))), recursive = FALSE))
+  d <- suppressMessages(drop_rows_without_f0(d))
+  dp_quiet(shiny::testServer(dp_curate(env, d), {
+    dp_curate_view(session, tone = "T6")
+    session$setInputs(curate_facet_by = "__item__", curate_item_var = "item")
+    w <- jsonlite::fromJSON(output$curate_plot, simplifyVector = FALSE)$x
+    b <- dp_panel_boxes(output$curate_plot)
+    expect_identical(nrow(b), 7L)
+    expect_lt(diff(range(b$x1 - b$x0)), 1e-6)
+    expect_lt(diff(range(b$y1 - b$y0)), 1e-6)
+    xs <- unique(round(b[order(b$x0), c("x0", "x1")], 9)); ys <- unique(round(b[order(b$y0), c("y0", "y1")], 9))
+    expect_identical(c(nrow(xs), nrow(ys)), c(3L, 3L))
+    expect_lt(diff(range(xs$x0[-1] - xs$x1[-3])), 1e-6)   # the gaps stay equal
+    expect_lt(diff(range(ys$y0[-1] - ys$y1[-3])), 1e-6)
+    expect_equal(c(xs$x0[1], xs$x1[3], ys$y0[1], ys$y1[3]), c(0, 1, 0, 1), tolerance = 1e-6)
+    # The panels' shape at the width the plot was laid out for (the width
+    # Shiny reports, else 1000): about 1.5
+    W <- shiny::isolate(session$clientData$output_curate_plot_width)
+    if (!(is.numeric(W) && length(W) == 1 && W >= 300)) W <- 1000
+    m <- w$layout$margin; H <- env$facet_plot_px(W, 3, 3)
+    ratio <- (b$x1[1] - b$x0[1]) * (W - m$l - m$r) / ((b$y1[1] - b$y0[1]) * (H - m$t - m$b))
+    expect_gt(ratio, 1.35); expect_lt(ratio, 1.65)
+    # The size comes from the page, not from the plot
+    expect_null(w$layout$width); expect_null(w$layout$height)
+    # The legend sits at the bottom edge at any height
+    expect_identical(w$layout$legend$yref, "container")
+    # Strips and their labels moved with their panels: each strip sits on
+    # top of a panel and spans it; each label is centred over a panel
+    strips <- Filter(function(s) identical(s$ysizemode, "pixel"), w$layout$shapes)
+    expect_length(strips, 7L)
+    for (s in strips) {
+      hit <- abs(b$y1 - s$yanchor) < 1e-6 & abs(b$x0 - s$x0) < 1e-6 & abs(b$x1 - s$x1) < 1e-6
+      expect_true(any(hit))
+    }
+    labs <- Filter(function(a) a$text %in% items, w$layout$annotations)
+    expect_length(labs, 7L)
+    for (a in labs) expect_true(any(abs((b$x0 + b$x1) / 2 - a$x) < 1e-6 & abs(b$y1 - a$y) < 1e-6))
+    # The holder: a box whose width the height follows, and a pixel height
+    # before it for browsers without container units
+    html <- as.character(output$curate_plot_holder$html)
+    expect_match(html, "container-type: inline-size", fixed = TRUE)
+    expect_match(html, paste0("height:", H, "px;height:", env$facet_plot_css(3, 3), ";"), fixed = TRUE)
+
+    # One panel without Facet by: a fixed height, as before
+    session$setInputs(curate_facet_by = "__none__")
+    expect_match(as.character(output$curate_plot_holder$html), "height:520px", fixed = TRUE)
+  }))
+})
+
 test_that("Curate's status box counts what is curated, by new label, with a link to the log", {
   skip_if_not_installed("plotly")
   env <- dp_env()
