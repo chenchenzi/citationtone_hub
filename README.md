@@ -61,7 +61,8 @@ working on lexical tone production.
   one-click model diagnostics: basis-dimension check, residual
   panels, per-token residual ACF, and concurvity.
 - 🧮 **Summarise**: convert contours into Chao tone numerals using
-  two FOR methods (reference-line and interval).
+  two FOR methods (reference-line and interval), optionally leaving out
+  the ends of each contour.
 
 ## Two ways to use it
 

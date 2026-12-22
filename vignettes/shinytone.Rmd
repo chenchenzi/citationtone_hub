@@ -268,11 +268,21 @@ head(diag$acf)
 into Chao numerals, 5-level digit strings like `55`, `35`, or `214`.
 Give it speaker-normalised f0, here the semitone mean contours from
 above: averaging Hz over speakers would mix higher and lower voices. (The
-app's Chao tab converts raw f0 to LZ by speaker before converting.)
+app's Summarise tab converts raw f0 to LZ by speaker before converting.)
 
 ```{r}
 chao <- contour_to_chao(mean_contour)
 chao[, c("tone", "refline", "interval", "shape")]
+```
+
+By default the numerals are read from the two ends of each contour. To
+leave out effects of neighbouring consonants and of voicing starting or
+stopping, read a shorter part with `start_at` and `end_at`, here without
+the first and last 5%:
+
+```{r}
+chao_mid <- contour_to_chao(mean_contour, start_at = 0.05, end_at = 0.95)
+chao_mid[, c("tone", "refline", "interval")]
 ```
 
 Two conversion methods in one pass, both on the range between the
