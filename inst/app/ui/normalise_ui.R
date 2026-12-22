@@ -87,20 +87,23 @@ normalised_ui <- function(input, output, session, dataset, normalised_data,
   # them (an internal rule the app cannot call): one per token x <set>_start
   # x <set>_end, for rows with a token, finite start and end, and a <set>_i
   # (or, without <set>_i, a label).
-  norm_time_toast <- function(data, set, tok, f0) {
+  # `verb`: "Added" for new columns; the caller says "Remade" when the data
+  # already had them all, and "Made" when it had some.
+  norm_time_toast <- function(data, set, tok, f0, verb = "Added") {
     na_txt <- "Rows before the first f0 or after the last are NA."
     na_in  <- ""
     if (identical(set, "__token__")) {
-      head <- sprintf(paste("Added token_t01, with the tokens in column %s. Each token runs from",
+      head <- sprintf(paste("%s token_t01, with the tokens in column %s. Each token runs from",
                             "its first f0 (0) to its last f0 (1), read from column %s. %s"),
-                      tok, f0, na_txt)
+                      verb, tok, f0, na_txt)
       unit <- ifelse(is.na(data[[tok]]), NA_character_, as.character(data[[tok]]))
       t01  <- data$token_t01
       what <- "token"
     } else {
       sc <- paste0(set, "_start"); ec <- paste0(set, "_end"); ic <- paste0(set, "_i")
-      has_seq <- paste0(set, "_tseq") %in% names(data)
-      has_bnd <- paste0(set, "_tbound") %in% names(data)
+      # The package writes <set>_tseq and <set>_tbound only with <set>_i;
+      # without it, old ones in the data are left as they were
+      has_seq <- has_bnd <- ic %in% names(data)
       # "Each syllable", but "Each tier1 part" for a set name that is not a unit
       what <- norm_unit_word(set)
       # "syllable_t01, syllable_tseq and syllable_tbound"; without <set>_i,
@@ -109,8 +112,8 @@ normalised_ui <- function(input, output, session, dataset, normalised_data,
       made <- if (length(made) > 1)
                 paste(paste(made[-length(made)], collapse = ", "), "and", made[length(made)])
               else made
-      head <- sprintf("Added %s, with the tokens in column %s. Each %s runs from its first f0 (0) to its last f0 (1), read from column %s.%s%s %s",
-                      if (has_seq || has_bnd) made
+      head <- sprintf("%s %s, with the tokens in column %s. Each %s runs from its first f0 (0) to its last f0 (1), read from column %s.%s%s %s",
+                      verb, if (has_seq || has_bnd) made
                       else sprintf("%s (no %s column, so no %s_tseq or %s_tbound)", made, ic, set, set),
                       tok, what, f0,
                       if (has_seq) sprintf(" In %s_tseq, %s runs from 1 to 2, and so on.", set,
@@ -482,6 +485,9 @@ normalised_ui <- function(input, output, session, dataset, normalised_data,
     req(norm_input())
     src  <- norm_source()
     data <- norm_input()
+    had  <- names(data)   # for the toasts on columns this run replaces
+    old_sm <- if ("speaker_mean" %in% had)
+                suppressWarnings(as.numeric(data[["speaker_mean"]]))
     src_obj  <- data
     src_vars <- attr(data, "curate_vars")
     if (isTRUE(input$norm_f0_var %in% norm_cols)) {
@@ -561,13 +567,18 @@ normalised_ui <- function(input, output, session, dataset, normalised_data,
             NULL
           })
         if (!is.null(res)) {
+          # The columns the package wrote (a rebuild replaces them): <set>_tseq
+          # and <set>_tbound only with <set>_i, so old ones without it are not
+          # counted
+          time_cols <- if (identical(set, "__token__")) "token_t01"
+                       else paste0(set, c("_t01", if (paste0(set, "_i") %in% names(data))
+                                                    c("_tseq", "_tbound")))
           data <- res
-          # intersect(), not a diff of the names: a rebuild replaces columns
-          time_cols <- intersect(if (identical(set, "__token__")) "token_t01"
-                                 else paste0(set, c("_t01", "_tseq", "_tbound")), names(data))
           time_ctx <- unique(c(tvar, tok, span_f0,
                                if (!identical(set, "__token__")) paste0(set, "_i")))
-          showNotification(norm_time_toast(data, set, tok, span_f0),
+          verb <- if (all(time_cols %in% had)) "Remade"
+                  else if (any(time_cols %in% had)) "Made" else "Added"
+          showNotification(norm_time_toast(data, set, tok, span_f0, verb),
                            type = "message", duration = 8)
           for (m in clock_msg) showNotification(m, type = "warning", duration = 12)
         }
@@ -576,6 +587,33 @@ normalised_ui <- function(input, output, session, dataset, normalised_data,
 
     norm_col <- switch(input$normalisation_method,
                        zscore = "f0_zscore", lz = "f0_lz", "f0_st")
+
+    # f0 columns this run wrote that the data already had (a file saved
+    # after an earlier run, say): they now hold this run's values, and a
+    # toast says so once the data is stored below. (The time toast above
+    # says "Remade" for time columns.) On the uploaded route the normalised
+    # f0 of another method stays as it was. When this run changed
+    # speaker_mean, or the data had none, a second toast names it, since it
+    # may not match the new speaker_mean. The curated route drops it.
+    replaced <- intersect(if (f0_ok) c("speaker_mean", norm_col), had)
+    sm_new   <- suppressWarnings(as.numeric(data[["speaker_mean"]]))
+    sm_same  <- !is.null(old_sm) && length(old_sm) == length(sm_new) &&
+                isTRUE(all.equal(old_sm, sm_new, check.attributes = FALSE))
+    kept_old <- if (f0_ok && src != "curated" && !sm_same)
+      intersect(setdiff(c("f0_st", "f0_zscore", "f0_lz"), norm_col), had)
+    replaced_toast <- function() {
+      one <- length(replaced) == 1
+      if (length(replaced)) showNotification(paste0(
+        "The data already had ", list_some(replaced), ". This run replaced ",
+        if (one) "its" else "their", " values."), type = "message", duration = 8)
+      one <- length(kept_old) == 1
+      if (length(kept_old)) showNotification(paste0(
+        list_some(kept_old), if (one) " was" else " were", " already in the data and ",
+        if (one) "was" else "were", " not updated, as this run made ", norm_col, ".",
+        if (!is.null(old_sm)) paste0(" This run changed speaker_mean, so ",
+                                     if (one) "it" else "they", " may no longer match.")),
+        type = "warning", duration = 10)
+    }
 
     # Store the full dataset with normalised columns (for other tabs)
     if (src == "curated") {
@@ -608,6 +646,7 @@ normalised_ui <- function(input, output, session, dataset, normalised_data,
     } else {
       normalised_data(data)
     }
+    replaced_toast()
 
     # Display subset: f0 columns (when produced) + any time-normalisation
     # columns, with the time, token, span f0 and <set>_i columns they came from.

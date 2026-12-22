@@ -261,3 +261,134 @@ test_that("on the curated route the download is the curated + normalised data, e
     nd_expect_same(dl, nd())
   })
 })
+
+test_that("a run that replaces columns the data already had says so in a toast", {
+  env <- nd_env()
+  types <- function() vapply(env$toasts, function(t) t$type, "")
+  texts <- function(type) vapply(Filter(function(t) t$type == type, env$toasts),
+                                 function(t) t$text, "")
+  two <- "The data already had speaker_mean and f0_st. This run replaced their values."
+  one <- "The data already had speaker_mean. This run replaced its values."
+  # A file saved after an earlier run: it already has speaker_mean and f0_st
+  d <- nd_norm_data()
+  d$speaker_mean <- 1
+  d$f0_st <- 0
+  nd  <- shiny::reactiveVal(NULL)
+  shiny::testServer(nd_norm(env, d, nd_sc, nd = nd), {
+    env$toasts <- list()
+    nd_norm_inputs(session)
+    expect_identical(texts("message"), two)
+    expect_length(texts("warning"), 0)
+    # The columns hold the new values, once each
+    expect_identical(sum(names(nd()) == "f0_st"), 1L)
+    expect_false(any(nd()$speaker_mean == 1, na.rm = TRUE))
+
+    # LZ: speaker_mean changes, and the file's f0_st stays as it was
+    env$toasts <- list()
+    session$setInputs(normalisation_method = "lz", normalise_button = 2)
+    expect_identical(texts("message"), one)
+    expect_identical(texts("warning"),
+                     paste("f0_st was already in the data and was not updated, as this run",
+                           "made f0_lz. This run changed speaker_mean, so it may no longer match."))
+    expect_true(all(nd()$f0_st == 0))
+
+    # A refused f0 (a normalised column): only the error, no other toast
+    env$toasts <- list()
+    session$setInputs(norm_f0_var = "f0_st", normalise_button = 3)
+    expect_identical(types(), "error")
+  })
+
+  # Saved after a semitone run and normalised again with z-scores: the same
+  # speaker_mean, so f0_st still goes with it and there is no warning
+  ds <- shinytone::normalise_f0(nd_norm_data(), f0 = "f0_corrected", speaker = "speaker",
+                                method = "semitone")
+  shiny::testServer(nd_norm(env, ds, nd_sc), {
+    nd_norm_inputs(session, button = 0)   # the inputs (this runs once too)
+    env$toasts <- list()
+    session$setInputs(normalisation_method = "zscore", normalise_button = 1)
+    expect_identical(texts("message"), one)
+    expect_length(texts("warning"), 0)
+  })
+  # f0_st with no speaker_mean (from another tool, say): the warning does
+  # not speak of a speaker_mean the data never had
+  dn <- nd_norm_data()
+  dn$f0_st <- 0
+  shiny::testServer(nd_norm(env, dn, nd_sc), {
+    nd_norm_inputs(session, button = 0)   # the inputs (this runs once too)
+    env$toasts <- list()
+    session$setInputs(normalisation_method = "lz", normalise_button = 1)
+    expect_length(texts("message"), 0)
+    expect_identical(texts("warning"),
+                     "f0_st was already in the data and was not updated, as this run made f0_lz.")
+  })
+
+  # Data with token_t01 already: the time toast says it was remade, and the
+  # f0 toast does not name it again
+  d3 <- d
+  d3$token_t01 <- 0
+  shiny::testServer(nd_norm(env, d3, nd_sc), {
+    env$toasts <- list()
+    nd_norm_inputs(session, set = "__token__")
+    msg <- texts("message")
+    expect_length(msg, 2)
+    expect_match(msg[1], "^Remade token_t01, with the tokens in column token\\.")
+    expect_identical(msg[2], two)
+    # f0 fails (a weighted mean with no such tone column), the axis is
+    # still rebuilt: only the time toast and the skip warning
+    env$toasts <- list()
+    session$setInputs(mean_calc_method = "weighted", norm_tone_var = "nope",
+                      normalise_button = 2)
+    msg <- texts("message")
+    expect_length(msg, 1)
+    expect_match(msg, "^Remade token_t01,")
+    expect_identical(length(texts("warning")), 1L)
+    expect_match(texts("warning"), "^f0 normalisation skipped:")
+  })
+  # Data with none of them: "Added", and no replaced-columns toast
+  shiny::testServer(nd_norm(env, nd_norm_data(), nd_sc), {
+    env$toasts <- list()
+    nd_norm_inputs(session, set = "__token__")
+    msg <- texts("message")
+    expect_length(msg, 1)
+    expect_match(msg, "^Added token_t01,")
+  })
+  # Old syllable_tseq and syllable_tbound with no syllable_i: the package
+  # writes only syllable_t01, so the others are not said to be replaced
+  dl <- nd_norm_data()
+  dl$syllable_i <- NULL
+  dl$syllable_tseq <- 99
+  dl$syllable_tbound <- 99
+  nl <- shiny::reactiveVal(NULL)
+  shiny::testServer(nd_norm(env, dl, nd_sc, nd = nl), {
+    env$toasts <- list()
+    nd_norm_inputs(session, set = "syllable")
+    msg <- texts("message")
+    expect_match(msg[1], "^Added syllable_t01 \\(no syllable_i column")
+    expect_false(any(grepl("syllable_tseq and syllable_tbound\\. This run", msg)))
+    expect_true(all(nl()$syllable_tseq == 99))
+    expect_false("syllable_tseq" %in% names(norm_display()))
+  })
+
+  # The curated route: replaced columns are named, and f0_st of another
+  # method is dropped there, so there is no warning
+  cd <- d[d$token != "b2", ]
+  attr(cd, "curate_vars") <- list(token = "token", tone = "tone", speaker = "speaker")
+  cnorm <- shiny::reactiveVal(NULL)
+  srv <- nd_norm(env, d, nd_sc, data_version = shiny::reactiveVal(0L),
+                 curated_data = shiny::reactiveVal(cd), curated_norm_data = cnorm)
+  shiny::testServer(srv, {
+    session$flushReact()
+    nd_norm_inputs(session)
+    env$toasts <- list()
+    session$setInputs(normalisation_method = "lz", normalise_button = 2)
+    expect_identical(texts("message")[2], one)
+    expect_length(texts("warning"), 0)
+    expect_false("f0_st" %in% names(cnorm()))
+    # f0 fails on the curated route: no replaced-columns toast
+    env$toasts <- list()
+    session$setInputs(mean_calc_method = "weighted", norm_tone_var = "nope",
+                      normalise_button = 3)
+    expect_false(any(grepl("already had", vapply(env$toasts, function(t) t$text, ""),
+                           fixed = TRUE)))
+  })
+})

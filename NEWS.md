@@ -1,5 +1,14 @@
 # shinytone (development version)
 
+* Normalise: a toast names the f0 columns a run replaced when the data
+  already had them, as a file saved after an earlier run does. The time
+  toast says *Remade* for time columns the data already had. On the
+  uploaded data, if the run makes a different normalised f0 and changes
+  `speaker_mean`, a second toast says that the old one (`f0_st`, say) was
+  not updated and may no longer match. The curated + normalised data
+  drops the old one instead. The time toast no longer names
+  `<tier>_tseq` or `<tier>_tbound` columns that a run without a
+  `<tier>_i` column leaves as they were.
 * GAMM: the warning "model has repeated 1-d smooths of same variable" is
   now a short grey note. It came up with the tab's default settings, in a
   yellow box that suggested reducing *k* or removing random smooths. You
