@@ -379,6 +379,290 @@ test_that("fit_gca leaves speaker x tone out when the rows are too few for it", 
   expect_null(fit1$speaker_tone_note)
 })
 
+# The fit and every message it gives (lme4 may add a singular-fit note)
+gca_fit_msgs <- function(...) {
+  msgs <- character(0)
+  fit <- withCallingHandlers(
+    suppressWarnings(fit_gca(...)),
+    message = function(m) {
+      msgs <<- c(msgs, conditionMessage(m))
+      invokeRestart("muffleMessage")
+    })
+  list(fit = fit, msgs = sub("\n$", "", msgs))
+}
+
+test_that("random_slope_item_tone adds item:tone for items that occur with several tones", {
+  # make_gca_data(): every item in every tone, 5 items per tone
+  df <- make_gca_data()
+  off <- suppressMessages(suppressWarnings(fit_gca(df, degree = 2)))
+  expect_false(off$item_tone)
+  expect_null(off$item_tone_note)
+  expect_no_match(off$formula_str, "item:tone", fixed = TRUE)
+
+  r <- gca_fit_msgs(df, degree = 2, random_slope_item_tone = TRUE)
+  fit <- r$fit
+  expect_identical(fit$formula_str,
+                   paste("f0 ~ (ot1 + ot2) * tone + (1 + ot1 + ot2 | speaker) +",
+                         "(1 + ot1 + ot2 | speaker:tone) + (1 | item) +",
+                         "(1 + ot1 + ot2 | item:tone)"))
+  expect_true(fit$item_tone)
+  expect_null(fit$item_tone_note)
+  expect_false(any(grepl("Item \u00d7 tone", r$msgs, fixed = TRUE)))
+  expect_true(".item:.tone" %in% names(lme4::getME(fit$model, "flist")))
+  # 5 items x 3 tones, each with intercept, ot1 and ot2
+  expect_identical(dim(lme4::ranef(fit$model)[[".item:.tone"]]), c(15L, 3L))
+  expect_equal(nrow(predict_gca(fit, n = 20)), 20 * 3)
+  # The degree sets the slopes, and the user's columns name it
+  df3 <- df
+  names(df3)[names(df3) == "item"] <- "word"
+  names(df3)[names(df3) == "tone"] <- "tone_cat"
+  fit3 <- suppressMessages(suppressWarnings(
+    fit_gca(df3, item = "word", tone = "tone_cat", degree = 3, random_slope_speaker = FALSE,
+            random_slope_speaker_tone = FALSE, random_slope_item_tone = TRUE)))
+  expect_identical(fit3$formula_str,
+                   paste("f0 ~ (ot1 + ot2 + ot3) * tone_cat + (1 | speaker) + (1 | word) +",
+                         "(1 + ot1 + ot2 + ot3 | word:tone_cat)"))
+  # Item x tone the only term that uses item: the rows with no item go, as
+  # with a by-item term. Without it they stay.
+  df$item[df$token %in% unique(df$token)[1:2]] <- NA
+  no_item <- list(df, degree = 2, random_slope_speaker = FALSE,
+                  random_slope_speaker_tone = FALSE, random_intercept_item = FALSE)
+  alone <- suppressMessages(suppressWarnings(
+    do.call(fit_gca, c(no_item, random_slope_item_tone = TRUE))))
+  expect_identical(alone$formula_str,
+                   "f0 ~ (ot1 + ot2) * tone + (1 | speaker) + (1 + ot1 + ot2 | item:tone)")
+  expect_identical(nrow(alone$model@frame), nrow(df) - 20L)
+  expect_false(anyNA(alone$model@frame$.item))
+  # lmer() would drop those rows itself; poly() must build its basis
+  # without them, which the scale of the time terms shows
+  expect_equal(alone$ot_scale, sqrt(nrow(df) - 20 - 1))
+  without <- suppressMessages(suppressWarnings(do.call(fit_gca, no_item)))
+  expect_identical(without$formula_str, "f0 ~ (ot1 + ot2) * tone + (1 | speaker)")
+  expect_identical(nrow(without$model@frame), nrow(df))
+})
+
+test_that("fit_gca leaves item x tone out when each item has one tone and a by-item term is in", {
+  # Each item carries one tone (15 items, 5 per tone), so item x tone is
+  # (1 + ot1 + ot2 | item): by-item slopes
+  df <- make_gca_data()
+  df$item <- paste(df$tone, df$item, sep = "_")
+  one_tone <- paste("Item \u00d7 tone was left out because each item has only one tone in",
+                    "the rows the model fits, so item and tone pairs are the same groups as",
+                    "items")
+  notes <- list(
+    # Next to by-item slopes it repeats them
+    paste0(one_tone, ". The by-item slopes already give each item its own height and shape."),
+    # Next to the by-item intercept only, its intercept repeats that one
+    paste0(one_tone, ". The intercept of Item \u00d7 tone would repeat the by-item ",
+           "intercept. By-item slopes give each item its own shape."))
+  bys <- list(list(random_intercept_item = FALSE, random_slope_item = TRUE),
+              list(random_intercept_item = TRUE))
+  for (k in 1:2) {
+    r <- do.call(gca_fit_msgs, c(list(df, degree = 2, random_slope_speaker = FALSE,
+                                      random_slope_item_tone = TRUE), bys[[k]]))
+    expect_identical(r$fit$item_tone_note, notes[[k]])
+    expect_true(any(r$msgs == notes[[k]]))
+    expect_false(r$fit$item_tone)
+    expect_no_match(r$fit$formula_str, "item:tone", fixed = TRUE)
+  }
+  # With no by-item term it is the only item term, and it stays: it is then
+  # the same model as by-item slopes
+  kept <- gca_fit_msgs(df, degree = 2, random_slope_speaker = FALSE,
+                       random_intercept_item = FALSE, random_slope_item_tone = TRUE)
+  expect_true(kept$fit$item_tone)
+  expect_null(kept$fit$item_tone_note)
+  expect_true(endsWith(kept$fit$formula_str, "+ (1 + ot1 + ot2 | item:tone)"))
+  slopes <- suppressMessages(suppressWarnings(
+    fit_gca(df, degree = 2, random_slope_speaker = FALSE, random_slope_item = TRUE)))
+  expect_equal(stats::logLik(kept$fit$model), stats::logLik(slopes$model), tolerance = 1e-6)
+})
+
+test_that("fit_gca leaves item x tone out when each tone has one item, and says so", {
+  note <- paste("Item \u00d7 tone was left out because each tone has only one item in the",
+                "rows the model fits, so item and tone pairs are the same groups as tones.",
+                "The tone differences are then those of these items, not of tones in general.")
+  # 1 item, in every tone
+  one <- make_gca_data(n_items = 1)
+  r1 <- gca_fit_msgs(one, degree = 2, random_slope_speaker = FALSE,
+                     random_intercept_item = FALSE, random_slope_item_tone = TRUE)
+  expect_identical(r1$fit$item_tone_note, note)
+  expect_true(any(r1$msgs == note))
+  expect_false(r1$fit$item_tone)
+  expect_identical(r1$fit$formula_str,
+                   "f0 ~ (ot1 + ot2) * tone + (1 | speaker) + (1 + ot1 + ot2 | speaker:tone)")
+  # Nothing in the model uses item once it is left out, so the rows with no
+  # item stay
+  one$item[one$token == one$token[1]] <- NA
+  r1na <- gca_fit_msgs(one, degree = 2, random_slope_speaker = FALSE,
+                       random_intercept_item = FALSE, random_slope_item_tone = TRUE)
+  expect_false(r1na$fit$item_tone)
+  expect_identical(nrow(r1na$fit$model@frame), nrow(one))
+  # Two items that occur with more than one tone, but one item per tone
+  two <- make_gca_data(n_items = 1)
+  two$item <- ifelse(two$tone == "T3", "w2", "w1")
+  r2 <- gca_fit_msgs(two, degree = 2, random_slope_speaker = FALSE,
+                     random_intercept_item = FALSE, random_slope_item_tone = TRUE)
+  expect_identical(r2$fit$item_tone_note, note)
+  expect_false(r2$fit$item_tone)
+  # One word per tone, so each item also has one tone: with a by-item term
+  # the note is still this one, since item, item:tone and tone are then the
+  # same groups
+  per_tone <- make_gca_data(n_items = 1)
+  per_tone$item <- paste0("w", per_tone$tone)
+  for (by in list(list(random_intercept_item = TRUE), list(random_slope_item = TRUE))) {
+    r3 <- do.call(gca_fit_msgs, c(list(per_tone, degree = 2, random_slope_speaker = FALSE,
+                                       random_slope_item_tone = TRUE), by))
+    expect_identical(r3$fit$item_tone_note, note)
+    expect_false(r3$fit$item_tone)
+  }
+  # Asked not to have it: no note and no message about it
+  r0 <- gca_fit_msgs(make_gca_data(n_items = 1), degree = 2, random_slope_speaker = FALSE,
+                     random_intercept_item = FALSE)
+  expect_null(r0$fit$item_tone_note)
+  expect_false(any(grepl("Item \u00d7 tone", r0$msgs, fixed = TRUE)))
+})
+
+test_that("fit_gca leaves item x tone out when the rows are too few for it", {
+  # 3 items x 3 tones, one token each with 3 f0 samples: 27 rows, and the
+  # term has 27 random effects (3 for each item and tone pair), so lme4
+  # would stop. The model without it still fits.
+  set.seed(6)
+  g <- expand.grid(item = paste0("w", 1:3), tone = paste0("T", 1:3),
+                   stringsAsFactors = FALSE)
+  d <- do.call(rbind, lapply(seq_len(nrow(g)), function(i) {
+    t <- c(0, 0.05, 0.1)
+    data.frame(token = paste0(g$item[i], g$tone[i]), speaker = "S1", item = g$item[i],
+               tone = g$tone[i], time = t,
+               f0 = 150 + 20 * i + 100 * t + stats::rnorm(3), stringsAsFactors = FALSE)
+  }))
+  args <- list(d, random_intercept_speaker = FALSE, random_slope_speaker = FALSE,
+               random_slope_speaker_tone = FALSE, random_slope_item_tone = TRUE)
+  r <- do.call(gca_fit_msgs, args)
+  note <- paste("Item \u00d7 tone was left out because the rows the model fits have only 27",
+                "f0 samples, and it needs more than 27 (3 for each of the 9 item and tone",
+                "pairs). How an item differs between its tones is then not modelled, so",
+                "p-values can look stronger than they are.")
+  expect_identical(r$fit$item_tone_note, note)
+  expect_true(any(r$msgs == note))
+  expect_false(r$fit$item_tone)
+  expect_identical(r$fit$formula_str, "f0 ~ (ot1 + ot2) * tone + (1 | item)")
+  # A degree 1 curve has 2 random effects per pair, 18 in all: the term stays
+  fit1 <- suppressMessages(suppressWarnings(do.call(fit_gca, c(args, degree = 1))))
+  expect_true(fit1$item_tone)
+  expect_null(fit1$item_tone_note)
+  # One tone per item (6 items, 2 per tone): no difference between an
+  # item's tones to lose, but each item's shape
+  set.seed(6)
+  g1 <- data.frame(item = paste0("w", 1:6), tone = rep(paste0("T", 1:3), each = 2),
+                   stringsAsFactors = FALSE)
+  d1 <- do.call(rbind, lapply(seq_len(nrow(g1)), function(i) {
+    t <- c(0, 0.05, 0.1)
+    data.frame(token = paste0(g1$item[i], g1$tone[i]), speaker = "S1", item = g1$item[i],
+               tone = g1$tone[i], time = t,
+               f0 = 150 + 20 * i + 100 * t + stats::rnorm(3), stringsAsFactors = FALSE)
+  }))
+  r1 <- do.call(gca_fit_msgs, c(list(d1), args[-1], random_intercept_item = FALSE))
+  expect_identical(r1$fit$formula_str, "f0 ~ (ot1 + ot2) * tone + (1 | item)")
+  expect_identical(r1$fit$item_tone_note,
+                   paste("Item \u00d7 tone was left out because the rows the model fits have only",
+                         "18 f0 samples, and it needs more than 18 (3 for each of the 6 item and",
+                         "tone pairs). Each item's own shape is then not modelled, so p-values",
+                         "can look stronger than they are."))
+})
+
+test_that("fit_gca brings back a term left out on rows that the final model does not fit", {
+  # 3 speakers; S3 has no item. Item x tone narrows the rows to S1 and S2,
+  # so speaker x tone fails there, then item x tone fails (one item per
+  # tone). Without item x tone, nothing else uses item and S3's rows come
+  # back: speaker x tone has 3 speakers and stays.
+  d <- make_gca_data(n_speakers = 3, n_items = 1)
+  d$item <- paste0("w", d$tone)
+  d$item[d$speaker == "S3"] <- NA
+  r <- gca_fit_msgs(d, degree = 2, random_slope_speaker = FALSE,
+                    random_intercept_item = FALSE, random_slope_item_tone = TRUE)
+  expect_true(r$fit$speaker_tone)
+  expect_null(r$fit$speaker_tone_note)
+  expect_false(any(grepl("Speaker \u00d7 tone", r$msgs, fixed = TRUE)))
+  expect_false(r$fit$item_tone)
+  expect_match(r$fit$item_tone_note, "each tone has only one item", fixed = TRUE)
+  expect_identical(r$fit$counts[["speakers"]], 3L)
+  expect_identical(nrow(r$fit$model@frame), nrow(d))
+  expect_identical(r$fit$formula_str,
+                   "f0 ~ (ot1 + ot2) * tone + (1 | speaker) + (1 + ot1 + ot2 | speaker:tone)")
+  # A term that fails on its own rows stays out: with only S1 and S2,
+  # speaker x tone is left out as before
+  d2 <- d[d$speaker != "S3", ]
+  r2 <- gca_fit_msgs(d2, degree = 2, random_slope_speaker = FALSE,
+                     random_intercept_item = FALSE, random_slope_item_tone = TRUE)
+  expect_false(r2$fit$speaker_tone)
+  expect_match(r2$fit$speaker_tone_note, "only 2 speakers", fixed = TRUE)
+  expect_false(r2$fit$item_tone)
+})
+
+test_that("fit_gca gives a left-out term's reason on the rows it would fit next to the final model", {
+  # S1 reads w1 in T1 and w2 in T2; S2's items are NA; no speaker or item
+  # intercepts. Speaker x tone is first judged on S1's rows (1 speaker),
+  # then Item x tone is left out (one item per tone). Speaker x tone is
+  # tried again on the rows it would fit, which hold S1 and S2: still too
+  # few, and its note gives those 2 speakers.
+  set.seed(2)
+  tok <- function(id, spk, tone, item) data.frame(
+    token = id, speaker = spk, tone = tone, item = item, time = seq(0, 0.1, length.out = 8),
+    f0 = 150 + 20 * (tone == "T2") + stats::rnorm(8, sd = 3), stringsAsFactors = FALSE)
+  d <- rbind(
+    do.call(rbind, lapply(1:6, function(i)
+      tok(paste0("a", i), "S1", c("T1", "T2")[i %% 2 + 1], c("w1", "w2")[i %% 2 + 1]))),
+    do.call(rbind, lapply(1:6, function(i)
+      tok(paste0("b", i), "S2", c("T1", "T2")[i %% 2 + 1], NA))))
+  r <- gca_fit_msgs(d, random_intercept_speaker = FALSE, random_slope_speaker = FALSE,
+                    random_intercept_item = FALSE, random_slope_speaker_tone = TRUE,
+                    random_slope_item_tone = TRUE)
+  expect_false(r$fit$speaker_tone)
+  expect_match(r$fit$speaker_tone_note, "have only 2 speakers, and it needs at least 3",
+               fixed = TRUE)
+  expect_false(r$fit$item_tone)
+  expect_match(r$fit$item_tone_note, "each tone has only one item", fixed = TRUE)
+
+  # Each term passes on its own rows, but not together: with Item x tone
+  # in, the model would fit only the rows with an item, and those have 2
+  # speakers. Speaker x tone is kept, and the note says why Item x tone
+  # is not.
+  set.seed(1)
+  tok1 <- function(id, spk, tone, item, nf) data.frame(
+    token = id, speaker = spk, tone = tone, item = item, time = seq(0, 0.1, length.out = nf),
+    f0 = 150 + 20 * (tone == "T2") + stats::rnorm(nf, sd = 3), stringsAsFactors = FALSE)
+  g <- expand.grid(s = c("S1", "S2"), t = c("T1", "T2"), w = c("w1", "w2"),
+                   stringsAsFactors = FALSE)
+  d2 <- rbind(
+    do.call(rbind, lapply(1:8, function(i) tok1(paste0("a", i), g$s[i], g$t[i], g$w[i], 8))),
+    do.call(rbind, lapply(1:4, function(i)
+      tok1(paste0("b", i), "S3", c("T1", "T2")[(i %% 2) + 1], NA, 8))),
+    do.call(rbind, lapply(1:30, function(i)
+      tok1(paste0("c", i), NA, c("T1", "T2")[(i %% 2) + 1], paste0("v", i), 1))))
+  r2 <- gca_fit_msgs(d2, random_intercept_speaker = FALSE, random_slope_speaker = FALSE,
+                     random_intercept_item = FALSE, random_slope_speaker_tone = TRUE,
+                     random_slope_item_tone = TRUE)
+  expect_true(r2$fit$speaker_tone)
+  expect_false(r2$fit$item_tone)
+  expect_identical(r2$fit$item_tone_note,
+                   paste("Item \u00d7 tone was left out because with it in, the model would fit",
+                         "only the rows with an item, and Speaker \u00d7 tone could not be used",
+                         "on those rows."))
+  expect_identical(r2$fit$formula_str,
+                   "f0 ~ (ot1 + ot2) * tone + (1 + ot1 + ot2 | speaker:tone)")
+})
+
+test_that("fit_gca says when the rows have no items for item x tone", {
+  d <- make_gca_data()
+  d$item <- NA
+  r <- gca_fit_msgs(d, degree = 2, random_slope_speaker = FALSE,
+                    random_intercept_item = FALSE, random_slope_item_tone = TRUE)
+  expect_false(r$fit$item_tone)
+  expect_identical(r$fit$item_tone_note,
+                   "Item \u00d7 tone was left out because the rows the model fits have no items.")
+  expect_identical(nrow(r$fit$model@frame), nrow(d))
+})
+
 test_that("fit_gca records a singular fit and counts the rows it fits", {
   # make_gca_data() has no speaker or item variation, so the fit is singular
   expect_true(suppressMessages(suppressWarnings(fit_gca(make_gca_data())))$singular)

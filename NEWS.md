@@ -9,6 +9,24 @@
   drops the old one instead. The time toast no longer names
   `<tier>_tseq` or `<tier>_tbound` columns that a run without a
   `<tier>_i` column leaves as they were.
+* GCA: an *Item × tone* box under *Random slopes*, off by default. It
+  adds `(1 + ot1 + ot2 | item:tone)`, so each item gets its own height
+  and shape for each tone. It is for items that occur with more than one
+  tone, such as a syllable in IPA (`ipa` in the sample data). A word is
+  then an item in a tone. Without the term, an item has the same effect
+  in all its tones. On the sample data (`f0_st`, the default model, `ipa`
+  as the item), the standard errors of the tone differences were about 4
+  times smaller without it for height, and about 2 times smaller for
+  shape. With one tone per item (`char`), it is the same as by-item
+  slopes. Next to them the fit leaves it out, with a grey note. Next to
+  the by-item intercept alone it is left out with an amber note, which
+  points to by-item slopes for each item's own shape. It is also left out,
+  with an amber note, when each tone has one item or the rows are too few
+  for it. A note under the box suggests it when a quarter or more of the
+  items occur with two or more tones. *Show R code* has the term exactly
+  when the fitted model does. `fit_gca()` gains
+  `random_slope_item_tone = FALSE`, and its result gains `item_tone` and
+  `item_tone_note`.
 * GAMM: the warning "model has repeated 1-d smooths of same variable" is
   now a short grey note. It came up with the tab's default settings, in a
   yellow box that suggested reducing *k* or removing random smooths. You

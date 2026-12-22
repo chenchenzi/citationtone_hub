@@ -134,7 +134,10 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
             tags$code(style = code_style, "time_prop"),
             " from equal-point extraction (0 and 1 = the first and last frames of the extracted region)."),
           tags$li(tags$strong("Speaker:"), " Grouping variable for by-speaker random effects."),
-          tags$li(tags$strong("Item:"), " The word or syllable type (e.g. different segmental compositions). Grouping variable for by-item random effects."),
+          tags$li(tags$strong("Item:"), " The word or syllable type that several tokens share, not the token itself.",
+            " In the sample data, ", tags$code(style = code_style, "char"), " gives the character, which carries one tone,",
+            " and ", tags$code(style = code_style, "ipa"), " the syllable in IPA without its tone, which occurs with several tones.",
+            " Grouping variable for by-item random effects."),
           tags$li(tags$strong("Tone category:"), " Fixed effect factor interacted with time polynomial terms.")
         ),
         tags$strong("How GCA works:"),
@@ -178,13 +181,29 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
           " results says so."
         ),
         tags$p(style = "margin-bottom: 8px;",
+          tags$strong("Item \u00d7 tone"), " (off by default) adds ",
+          tags$code(style = code_style, "(1 + ot1 + ot2 | item:tone)"),
+          ", so each item also gets its own height and shape for each tone.",
+          " It is for items that occur with more than one tone, such as ",
+          tags$code(style = code_style, "ipa"), ". A word is then an item in a tone.",
+          " Without it, an item has the same effect in all its tones, and the tone",
+          " differences can look more certain than they are. With Item under Random slopes",
+          " ticked too, the model separates what an item shares across its tones, in height",
+          " and shape, from how it differs in each tone. This is close to Item + Item by Tone",
+          " on the GAMM tab. With only the Item intercept, an item shares just its height",
+          " across its tones. With one tone per item, as in ",
+          tags$code(style = code_style, "char"), ", Item \u00d7 tone is the same as Item under",
+          " Random slopes, so use that box. If an Item box is ticked as well, the fit leaves",
+          " Item \u00d7 tone out and says so above the results."
+        ),
+        tags$p(style = "margin-bottom: 8px;",
           tags$strong("Contrast coding:"), " Treatment (Dummy) Coding is used here."
         ),
         tags$p(style = "margin-bottom: 0;",
           tags$strong("Beyond the built-in options:"),
           " The checkboxes cover the common random-effect structures",
-          " (intercepts and polynomial slopes by speaker, by item, and by speaker",
-          " and tone). Speaker \u00d7 tone is a lighter version of by-speaker tone slopes, ",
+          " (intercepts and polynomial slopes by speaker, by item, by speaker",
+          " and tone, and by item and tone). Speaker \u00d7 tone is a lighter version of by-speaker tone slopes, ",
           tags$code(style = code_style, "(1 + (ot1 + ot2) * tone | speaker)"),
           ", with far fewer parameters (6 in place of 171 for 6 tones at degree 2).",
           " lme4 supports many more structures, e.g. uncorrelated terms via ",
@@ -319,6 +338,10 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
         checkboxInput("gca_rs_speaker_tone", "Speaker \u00d7 tone", value = TRUE),
         tags$p(style = "font-size: 0.78rem; color: #777; margin: -4px 0 0 0;",
                "Each speaker's own height and shape for each tone. Needs 3 or more speakers."),
+        checkboxInput("gca_rs_item_tone", "Item \u00d7 tone", value = FALSE),
+        tags$p(style = "font-size: 0.78rem; color: #777; margin: -4px 0 6px 0;",
+               "Each item's own height and shape for each tone, for items that occur with more than one tone."),
+        uiOutput("gca_item_note"),
         tags$hr(),
         actionButton("gca_button", "Fit GCA Model"),
         div(style = "margin-top: 4px;",
@@ -353,6 +376,72 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
                      input$gca_f0_var, start_cols)
   })
 
+  # A note under Item x tone, as under the GAMM tab's item smooths
+  # (gamm_item_note), from the items and tones of the rows with f0. Ticked,
+  # in the order of fit_gca()'s checks: while each tone has one item, the
+  # fit leaves it out. While each item has one tone, Item x tone is the
+  # same grouping as Item, so it is the same as by-item slopes: next to
+  # them the fit leaves it out; next to the by-item intercept only, the fit
+  # leaves it out and by-item slopes give each item its shape; with no
+  # by-item box it stays, as by-item slopes. Not ticked while a quarter or
+  # more of the items occur with two or more tones, and some tone has two
+  # or more items.
+  output$gca_item_note <- renderUI({
+    item <- input$gca_item_var
+    tone <- input$gca_tone_var
+    f0   <- input$gca_f0_var
+    req(item, tone, f0)
+    df <- tryCatch(active_data(), error = function(e) NULL)
+    if (is.null(df) || !all(c(item, tone, f0) %in% names(df))) return(NULL)
+    x <- df[[f0]]
+    if (is.factor(x)) x <- as.character(x)
+    x  <- suppressWarnings(as.numeric(x))
+    ok <- is.finite(x) & !is.na(df[[item]]) & !is.na(df[[tone]])
+    if (f0 %in% hz_f0_columns(df[f0])) ok <- ok & x > 0   # 0 Hz is no f0
+    if (!any(ok)) return(NULL)
+    pairs <- unique(data.frame(i = as.character(df[[item]][ok]),
+                               t = as.character(df[[tone]][ok])))
+    tones    <- table(pairs$i)              # tones per item
+    n_items  <- length(tones)
+    several  <- sum(tones > 1)
+    words_ok <- any(table(pairs$t) >= 2)    # some tone has two or more items
+    by_item  <- isTRUE(input$gca_ri_item) || isTRUE(input$gca_rs_item)
+    count <- function(n, with) paste0(
+      if (n == n_items) paste("all", n, "items") else paste(n, "of", n_items, "items"),
+      if (n == 1) " occurs with " else " occur with ", with)
+    # Ticked: in the order of fit_gca()'s checks
+    note <- if (isTRUE(input$gca_rs_item_tone)) {
+      no_need <- function(...) tagList(
+        tags$strong("These items do not need Item \u00d7 tone."), " In ",
+        tags$code(item, .noWS = "after"),
+        paste0(", ", count(n_items, "only one tone"),
+               ", so Item \u00d7 tone is the same grouping as Item."), ...)
+      if (!words_ok) tagList(
+        tags$strong("Item \u00d7 tone cannot be used here."), " In ",
+        tags$code(item, .noWS = "after"),
+        paste0(", each tone has only one item, so item and tone pairs are the same groups ",
+               "as tones. The fit leaves it out."))
+      else if (several == 0 && isTRUE(input$gca_rs_item))
+        no_need(" Item under Random slopes already gives each item its own height and",
+                " shape, so the fit leaves it out.")
+      else if (several == 0 && by_item)
+        no_need(" The fit leaves it out. Item under Random slopes gives each item its own shape.")
+      else if (several == 0)
+        no_need(" Item under Random slopes gives the same model.")
+    } else if (n_items > 1 && words_ok && several / n_items >= 0.25) {
+      tagList(
+        tags$strong("Consider Item \u00d7 tone."), " In ", tags$code(item, .noWS = "after"),
+        paste0(", ", count(several, "two or more tones"), ". Without Item \u00d7 tone, ",
+               "an item has the same effect in all its tones, and the tone differences ",
+               "can look more certain than they are."))
+    }
+    if (is.null(note)) return(NULL)
+    tags$div(class = "gca-item-note", role = "status",
+      style = paste("background-color: #fff8e1; border-left: 4px solid #e0a800; border-radius: 4px;",
+                    "padding: 8px 10px; margin: 0 0 10px; font-size: 0.8rem; line-height: 1.45; color: #5c4a00;"),
+      note)
+  })
+
   # --- Result storage ---
   gca_model <- reactiveVal(NULL)
   gca_fixef_table <- reactiveVal(NULL)
@@ -366,6 +455,10 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
   # when it was left out), with the data and sidebar settings it was made
   # with, so the summary and the R code follow the fit, not only the checkbox.
   gca_speaker_tone <- reactiveVal(NULL)
+  # The same for item x tone (fit_gca(): item_tone and its note), with calm
+  # = TRUE when it was left out only because it would repeat the by-item
+  # slopes, which the summary shows as a grey line, not an amber note.
+  gca_item_tone <- reactiveVal(NULL)
   # What else the summary and the pairwise tables need from the fit: its
   # counts (fit_gca(): counts, on the rows it fits), the singular-fit note,
   # its degree and the user's columns it was fitted with.
@@ -374,7 +467,7 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
   observeEvent({ input$uploadfile; if (!is.null(data_version)) data_version() }, {
     for (rv in list(gca_model, gca_fixef_table, gca_convergence_warning, gca_plot_data,
                     gca_obs_data, gca_formula_str, gca_tone_estimates, gca_pairwise,
-                    gca_speaker_tone, gca_fit_info)) rv(NULL)
+                    gca_speaker_tone, gca_item_tone, gca_fit_info)) rv(NULL)
   }, ignoreInit = TRUE, ignoreNULL = FALSE)
   gca_pairwise_visible <- reactiveVal(FALSE)
 
@@ -411,7 +504,8 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     x
   }
 
-  # What decides whether fit_gca() keeps the speaker x tone term: the data
+  # What decides whether fit_gca() keeps the speaker x tone and item x tone
+  # terms: the data
   # `df` itself, its columns, the degree and the random-effect boxes. A fit
   # made with the same ones tells the R code what it did. The data is in so
   # that new rows under the same settings (a Curate re-run, say) do not
@@ -423,33 +517,94 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
          as.integer(input$gca_degree),
          isTRUE(input$gca_ri_speaker), isTRUE(input$gca_ri_item),
          isTRUE(input$gca_rs_speaker), isTRUE(input$gca_rs_item),
-         isTRUE(input$gca_rs_speaker_tone))
+         isTRUE(input$gca_rs_speaker_tone), isTRUE(input$gca_rs_item_tone))
   }
 
-  # fit_gca()'s check for the speaker x tone term (R/gca.R), for the R code
-  # before a fit. In the rows the model fits with the term in (a time on
-  # fit_gca()'s axis, f0, a tone and a speaker, and an item when the model
-  # has an item term) it needs 3 or more speakers, and more rows than its
-  # random effects (degree + 1 for each speaker and tone pair). "" when it
-  # stays, "speakers" or "rows" when it is left out, and NA when the data
-  # cannot be read this way (the fit will then say what is wrong).
-  gca_st_check <- function(df, f0, time, token, tone, speaker, item, uses_item, degree) {
+  # fit_gca()'s checks for the speaker x tone and item x tone terms
+  # (R/gca.R), for the R code before a fit and for the reason in its comment.
+  # Each term is checked on the rows the model fits with the terms still in
+  # (a time on fit_gca()'s axis, f0, a tone, and a speaker and an item where
+  # the model has a term for them), and the checks run again when one is
+  # left out. A term left out is then tried again on the rows of the final
+  # model with it added, and comes back if every term passes there; its
+  # reason is taken on those rows when it still fails there, and is
+  # "other" when it passes there (adding it narrows the rows so that the
+  # other term fails). All as in fit_gca(). Speaker x tone needs 3 or more speakers, and more rows than
+  # its random effects (degree + 1 for each speaker and tone pair). Item x
+  # tone is left out with no items, when each tone has one item, when each
+  # item has one tone and a by-item term is in (by-item slopes: it repeats
+  # them; the intercept only: its intercept repeats that one), and with too
+  # few rows. `st` and `it` say whether each was asked for. Returns st and
+  # it (in or not), and st_why ("speakers", "rows", "other") and it_why
+  # ("items", "words", "repeat", "intercept", "rows", "other"), "" when
+  # nothing was left out.
+  # When the data cannot be read this way, both reasons are NA and the
+  # terms stay as asked (the fit will then say what is wrong).
+  gca_terms_check <- function(df, f0, time, token, tone, speaker, item, degree,
+                              ri_speaker, rs_speaker, ri_item, rs_item, st, it) {
+    out <- list(st = isTRUE(st), it = isTRUE(it), st_why = "", it_why = "")
+    unread <- utils::modifyList(out, list(st_why = NA_character_, it_why = NA_character_))
     if (is.null(df) || !all(c(f0, time, token, tone, speaker, item) %in% names(df)))
-      return(NA_character_)
+      return(unread)
     tn <- tryCatch(resolve_time_norm(df, time, token, quiet = TRUE, f0 = f0)$time_norm,
                    error = function(e) NULL)
-    if (is.null(tn)) return(NA_character_)
+    if (is.null(tn)) return(unread)
     x <- df[[f0]]
     if (is.factor(x)) x <- as.character(x)
-    x  <- suppressWarnings(as.numeric(x))
-    ok <- is.finite(tn) & is.finite(x) & !is.na(df[[tone]]) & !is.na(df[[speaker]])
-    if (f0 %in% hz_f0_columns(df[f0])) ok <- ok & x > 0   # 0 Hz is no f0
-    if (uses_item) ok <- ok & !is.na(df[[item]])
-    spk <- df[[speaker]][ok]
-    if (length(unique(spk)) < 3) return("speakers")
-    if (sum(ok) <= nrow(unique(data.frame(spk, df[[tone]][ok]))) * (degree + 1))
-      return("rows")
-    ""
+    x    <- suppressWarnings(as.numeric(x))
+    base <- is.finite(tn) & is.finite(x) & !is.na(df[[tone]])
+    if (f0 %in% hz_f0_columns(df[f0])) base <- base & x > 0   # 0 Hz is no f0
+    by_item <- isTRUE(ri_item) || isTRUE(rs_item)
+    n_re    <- degree + 1                     # random effects per pair
+    rows_of <- function(st, it) {
+      uses_speaker <- isTRUE(ri_speaker) || isTRUE(rs_speaker) || st
+      ok <- base
+      if (uses_speaker) ok <- ok & !is.na(df[[speaker]])
+      if (by_item || it || !uses_speaker) ok <- ok & !is.na(df[[item]])
+      ok
+    }
+    st_why <- function(ok) {
+      spk <- df[[speaker]][ok]
+      if (length(unique(spk)) < 3) "speakers"
+      else if (sum(ok) <= nrow(unique(data.frame(spk, df[[tone]][ok]))) * n_re) "rows"
+    }
+    it_why <- function(ok) {
+      pairs   <- unique(data.frame(i = df[[item]][ok], t = df[[tone]][ok]))
+      n_items <- length(unique(pairs$i))
+      if (n_items == 0) "items"
+      else if (all(table(pairs$t) < 2)) "words"
+      else if (nrow(pairs) == n_items && isTRUE(rs_item)) "repeat"
+      else if (nrow(pairs) == n_items && isTRUE(ri_item)) "intercept"
+      else if (sum(ok) <= nrow(pairs) * n_re) "rows"
+    }
+    first_fail <- function(st, it) {
+      ok <- rows_of(st, it)
+      if (st && !is.null(w <- st_why(ok))) return(list(term = "st", why = w))
+      if (it && !is.null(w <- it_why(ok))) return(list(term = "it", why = w))
+      NULL
+    }
+    keep <- c(st = out$st, it = out$it)
+    why  <- list()
+    while (!is.null(f <- first_fail(keep[["st"]], keep[["it"]]))) {
+      keep[[f$term]] <- FALSE
+      why[[f$term]]  <- f$why
+    }
+    for (t in names(why)) {
+      with_t <- replace(keep, t, TRUE)
+      if (is.null(first_fail(with_t[["st"]], with_t[["it"]]))) {
+        keep <- with_t
+        why[[t]] <- NULL
+      }
+    }
+    for (t in names(why)) {
+      with_t <- replace(keep, t, TRUE)
+      ok <- rows_of(with_t[["st"]], with_t[["it"]])
+      w  <- if (t == "st") st_why(ok) else it_why(ok)
+      why[[t]] <- if (is.null(w)) "other" else w   # out for the other's sake
+    }
+    list(st = keep[["st"]], it = keep[["it"]],
+         st_why = if (is.null(why$st)) "" else why$st,
+         it_why = if (is.null(why$it)) "" else why$it)
   }
 
   # "a", "a and b", "a, b and c"
@@ -631,11 +786,13 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
         input$gca_f0_var)
 
     # Progress notification. GCA can be slow on large datasets, and Speaker
-    # x tone can make the fit several times slower.
+    # x tone or Item x tone can make the fit several times slower.
+    slow <- c(if (isTRUE(input$gca_rs_speaker_tone)) "Speaker \u00d7 tone",
+              if (isTRUE(input$gca_rs_item_tone)) "Item \u00d7 tone")
     progress_id <- showNotification(
       tagList(icon("spinner", class = "fa-spin"),
               " Fitting GCA model... This may take a while",
-              if (isTRUE(input$gca_rs_speaker_tone)) " (longer with Speaker \u00d7 tone)",
+              if (length(slow)) paste0(" (longer with ", paste(slow, collapse = " and "), ")"),
               "."),
       duration = NULL, closeButton = FALSE, type = "message"
     )
@@ -665,7 +822,8 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
         random_intercept_item     = isTRUE(input$gca_ri_item),
         random_slope_speaker      = isTRUE(input$gca_rs_speaker),
         random_slope_item         = isTRUE(input$gca_rs_item),
-        random_slope_speaker_tone = isTRUE(input$gca_rs_speaker_tone)
+        random_slope_speaker_tone = isTRUE(input$gca_rs_speaker_tone),
+        random_slope_item_tone    = isTRUE(input$gca_rs_item_tone)
       ),
       error = function(e) {
         showNotification(paste("Model fitting error:", gca_user_names(e$message, user_cols)),
@@ -686,6 +844,14 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     gca_formula_str(fit$formula_str)
     gca_speaker_tone(list(key = gca_st_key(df), on = isTRUE(fit$speaker_tone),
                           note = fit$speaker_tone_note))
+    # Left out only because each item has one tone, next to by-item slopes
+    # (fit_gca()'s reason "the by-item slopes already give each item its own
+    # height and shape"): nothing is lost, so the note is calm. Next to a
+    # by-item intercept only, the by-item shapes are lost, so it is amber.
+    gca_item_tone(list(key = gca_st_key(df), on = isTRUE(fit$item_tone),
+                       note = fit$item_tone_note,
+                       calm = !is.null(fit$item_tone_note) &&
+                         grepl("by-item slopes already give each item", fit$item_tone_note, fixed = TRUE)))
     gca_fit_info(list(counts = fit$counts, degree = degree, cols = user_cols,
                       singular_note = gca_singular_note(model, user_cols)))
 
@@ -789,8 +955,10 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
       tags$tr(cells)
     })
 
-    # fit_gca() left speaker x tone out (fewer than 3 speakers, or too few
-    # rows), or the fit is singular in a way that is not expected: say so
+    # fit_gca() left speaker x tone or item x tone out (fewer than 3
+    # speakers, one item per tone, or too few rows; item x tone that would
+    # only repeat the by-item slopes gets a grey line), or the fit is singular
+    # in a way that is not expected: say so
     # first, since the p-values below are then too strong, or the model has
     # a random effect the data does not support.
     amber_note <- function(note) {
@@ -810,8 +978,12 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
       style = "color:#666; font-size:0.85rem; margin:0 0 10px 0;",
       icon("circle-info"), " ", note)
 
+    it_note <- gca_item_tone()
     tagList(
       amber_note(gca_speaker_tone()$note),
+      if (!is.null(it_note$note)) {
+        if (isTRUE(it_note$calm)) grey_note(it_note$note) else amber_note(it_note$note)
+      },
       if (!is.null(sing)) {
         if (isTRUE(sing$calm)) grey_note(sing$text) else amber_note(sing$text)
       },
@@ -1023,29 +1195,60 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     ot_names <- paste0("ot", 1:degree)
     ot_terms <- paste(ot_names, collapse = " + ")
 
-    # Speaker x tone as the fitted model has it: fit_gca() leaves it out when
-    # the rows the model fits have fewer than 3 speakers, or too few rows for
-    # its random effects. A fit made on this data with the settings now in
-    # the sidebar says what it did; before one, or after a change, the same
-    # check on the data decides. The check also gives the reason for the
-    # comment in the code ("" when it cannot tell).
-    st_asked <- isTRUE(input$gca_rs_speaker_tone)
-    st_fit   <- gca_speaker_tone()
-    st_fitted <- st_asked && !is.null(st_fit) && identical(st_fit$key, gca_st_key(df_now))
-    st_why   <- if (st_asked && !(st_fitted && isTRUE(st_fit$on)))
-                  gca_st_check(df_now, f0_var, time_var, token_var, tone_var, speaker_var,
-                               item_var, rs_item || ri_item, degree)
-    st_in    <- st_asked && (if (st_fitted) isTRUE(st_fit$on)
-                             else !st_why %in% c("speakers", "rows"))
+    # Speaker x tone and item x tone as the fitted model has them: fit_gca()
+    # leaves speaker x tone out when the rows the model fits have fewer than
+    # 3 speakers, and item x tone when there are no items, each tone has one
+    # item, or each item has one tone next to a by-item term, and either
+    # with too few rows for its random effects. A fit made on this data with the settings now
+    # in the sidebar says what it did; before one, or after a change, the
+    # same checks on the data decide. The checks also give the reason for
+    # the comment in the code ("" when they cannot tell). They are skipped
+    # when the fit kept every term asked for.
+    st_asked  <- isTRUE(input$gca_rs_speaker_tone)
+    it_asked  <- isTRUE(input$gca_rs_item_tone)
+    key_now   <- gca_st_key(df_now)
+    st_fit    <- gca_speaker_tone()
+    it_fit    <- gca_item_tone()
+    st_fitted <- st_asked && !is.null(st_fit) && identical(st_fit$key, key_now)
+    it_fitted <- it_asked && !is.null(it_fit) && identical(it_fit$key, key_now)
+    chk <- if ((st_asked && !(st_fitted && isTRUE(st_fit$on))) ||
+               (it_asked && !(it_fitted && isTRUE(it_fit$on)))) {
+      gca_terms_check(df_now, f0_var, time_var, token_var, tone_var, speaker_var, item_var,
+                      degree, ri_speaker, rs_speaker, ri_item, rs_item, st_asked, it_asked)
+    } else {
+      list(st = st_asked, it = it_asked, st_why = "", it_why = "")
+    }
+    st_in <- st_asked && (if (st_fitted) isTRUE(st_fit$on) else chk$st)
+    it_in <- it_asked && (if (it_fitted) isTRUE(it_fit$on) else chk$it)
+    left_out <- function(term, why) paste0(paste(strwrap(
+      paste0(term, " is left out, as in the app.", why), width = 76, prefix = "# "),
+      collapse = "\n"), "\n")
     st_term  <- paste0("(1 + ", ot_terms, " | ", speaker_var, ":", tone_var, ")")
+    it_term  <- paste0("(1 + ", ot_terms, " | ", item_var, ":", tone_var, ")")
     st_left_out <- if (st_asked && !st_in) {
-      why <- switch(if (is.na(st_why)) "" else st_why,
+      left_out(st_term, switch(if (is.na(chk$st_why)) "" else chk$st_why,
         speakers = " It needs 3 or more speakers.",
         rows     = paste0(" It needs more f0 samples than its random effects, ",
                           degree + 1, " for each speaker and tone pair."),
-        "")
-      paste0(paste(strwrap(paste0(st_term, " is left out, as in the app.", why),
-                           width = 76, prefix = "# "), collapse = "\n"), "\n")
+        other    = paste0(" With it in, the model would fit only the rows with a speaker,",
+                          " and ", it_term, " could not be used on those rows."),
+        ""))
+    }
+    it_left_out <- if (it_asked && !it_in) {
+      left_out(it_term, switch(if (is.na(chk$it_why)) "" else chk$it_why,
+        items    = " The rows the model fits have no items.",
+        words    = paste0(" Each tone has only one item, so item and tone pairs are the",
+                          " same groups as tones."),
+        "repeat" = paste0(" Each item has only one tone, so the term is the same as (1 + ",
+                          ot_terms, " | ", item_var, ") below."),
+        intercept = paste0(" Each item has only one tone, so the intercept of the term would",
+                           " repeat (1 | ", item_var, "). For each item's own shape, use (1 + ",
+                           ot_terms, " | ", item_var, ") in place of (1 | ", item_var, ")."),
+        rows     = paste0(" It needs more f0 samples than its random effects, ",
+                          degree + 1, " for each item and tone pair."),
+        other    = paste0(" With it in, the model would fit only the rows with an item,",
+                          " and ", st_term, " could not be used on those rows."),
+        ""))
     }
 
     # Build random effects string
@@ -1061,6 +1264,7 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     } else if (ri_item) {
       random_parts <- c(random_parts, paste0("(1 | ", item_var, ")"))
     }
+    if (it_in) random_parts <- c(random_parts, it_term)
     if (length(random_parts) == 0) {
       random_parts <- paste0("(1 | ", item_var, ")")
     }
@@ -1147,12 +1351,12 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
 
     # The rows fit_gca() keeps before poly() (Part A5): a finite time and f0,
     # a tone, and a speaker and item only where the model has a term for
-    # them (speaker x tone counts for speaker; with no random effect chosen,
-    # the model gets (1 | item)). poly() then builds its basis on the rows
-    # lmer() fits, so rows without f0 do not shift it and NA time never
-    # reaches it.
+    # them (speaker x tone counts for speaker, item x tone for item; with no
+    # random effect chosen, the model gets (1 | item)). poly() then builds
+    # its basis on the rows lmer() fits, so rows without f0 do not shift it
+    # and NA time never reaches it.
     uses_speaker <- rs_speaker || ri_speaker || st_in
-    uses_item    <- rs_item || ri_item || !uses_speaker
+    uses_item    <- rs_item || ri_item || it_in || !uses_speaker
     keep_conds <- unique(c("is.finite(time_norm)",
                            paste0("is.finite(", f0_var, ")"),
                            paste0("!is.na(", tone_var, ")"),
@@ -1192,6 +1396,7 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
       'dat$', item_var, ' <- as.factor(dat$', item_var, ')\n\n',
       '# Fit GCA model\n',
       st_left_out,
+      it_left_out,
       'model <- lmer(\n',
       '  ', formula_display, ',\n',
       '  data = dat,\n',

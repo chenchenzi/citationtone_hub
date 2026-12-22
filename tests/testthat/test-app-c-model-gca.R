@@ -265,7 +265,7 @@ test_that("a data_version bump clears the GCA fit, table, plot and comparisons",
     session$setInputs(gca_show_pairwise = 1)
     fit_state <- function() list(gca_model(), gca_fixef_table(), gca_plot_data(), gca_obs_data(),
                                  gca_formula_str(), gca_tone_estimates(), gca_pairwise(),
-                                 gca_speaker_tone(), gca_fit_info())
+                                 gca_speaker_tone(), gca_item_tone(), gca_fit_info())
     expect_false(any(vapply(fit_state(), is.null, logical(1))))
     expect_false(is.null(pred()))
     dv(1L)
@@ -926,6 +926,326 @@ test_that("GCA's R code decides Speaker x tone again on new data with the same s
   })
 })
 
+test_that("GCA's Item x tone box: unticked by default, in the fit and in the R code", {
+  skip_if_not_installed("lme4")
+  skip_if_not_installed("emmeans")
+  env <- mg_env()
+  p <- mg_csv(mg_data())     # items w1 and w2, each in both tones
+  term <- "(1 + ot1 + ot2 | item:tone)"
+  shiny::testServer(mg_gca(env, p$data), {
+    ui <- mg_html(output$ui_gca)
+    expect_match(ui, '<input id="gca_rs_item_tone" type="checkbox" class="shiny-input-checkbox"/>',
+                 fixed = TRUE)
+    expect_match(ui, "<span>Item \u00d7 tone</span>", fixed = TRUE)
+    expect_match(ui, "for items that occur with more than one tone.", fixed = TRUE)
+
+    session$setInputs(dataset_name = p$name)
+    mg_set_gca(session, gca_show_code = 1)
+    # Unticked, with every item in two tones: the note under the box
+    note <- mg_html(output$gca_item_note)
+    expect_match(note, "Consider Item \u00d7 tone.", fixed = TRUE)
+    expect_match(note, "all 2 items occur with two or more tones. Without Item \u00d7 tone,",
+                 fixed = TRUE)
+    expect_no_match(mg_code(output$gca_r_code), "item:tone", fixed = TRUE)
+
+    # Ticked: no note, and the term before and after a fit
+    session$setInputs(gca_rs_item_tone = TRUE)
+    expect_null(output$gca_item_note$html)
+    code <- mg_code(output$gca_r_code)
+    expect_match(code, paste0("tone + (1 | speaker) + ", term, ",\n"), fixed = TRUE)
+    expect_match(code, "!is.na(item)", fixed = TRUE)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 1)))
+    expect_identical(gca_formula_str(),
+                     paste("f0_corrected ~ (ot1 + ot2) * tone + (1 | speaker) +", term))
+    expect_true(".item:.tone" %in% names(lme4::getME(gca_model(), "flist")))
+    expect_identical(gca_item_tone()$on, TRUE)
+    html <- mg_html(output$gca_summary)
+    expect_match(html, term, fixed = TRUE)
+    expect_no_match(html, "left out", fixed = TRUE)
+    code <- mg_code(output$gca_r_code)
+    expect_match(code, paste0("tone + (1 | speaker) + ", term, ",\n"), fixed = TRUE)
+    expect_no_match(code, "is left out", fixed = TRUE)
+    expect_equal(unname(lme4::fixef(mg_run_code(code))), unname(lme4::fixef(gca_model())),
+                 tolerance = 1e-6)
+    # The box is in the key of the fit's record: unticked, the record no
+    # longer matches the settings; ticked again, it does
+    key_matches <- function() identical(gca_item_tone()$key, gca_st_key(active_data()))
+    expect_true(key_matches())
+    session$setInputs(gca_rs_item_tone = FALSE)
+    expect_false(key_matches())
+    session$setInputs(gca_rs_item_tone = TRUE)
+    expect_true(key_matches())
+    # With Speaker x tone and an item intercept too, in the fit's order
+    session$setInputs(gca_rs_speaker_tone = TRUE, gca_ri_item = TRUE)
+    expect_match(mg_code(output$gca_r_code),
+                 paste0("tone + (1 | speaker) + (1 + ot1 + ot2 | speaker:tone) + (1 | item) + ",
+                        term, ",\n"), fixed = TRUE)
+    # The fit's record no longer matches the settings: the box is in the key
+    expect_false(identical(gca_item_tone()$key, gca_st_key(active_data())))
+  })
+})
+
+test_that("GCA leaves Item x tone out as fit_gca() does, with a grey or amber note", {
+  skip_if_not_installed("lme4")
+  skip_if_not_installed("emmeans")
+  env <- mg_env()
+  # Each item carries one tone (T1_w1, T2_w1, ...), so Item x tone is the
+  # same as by-item slopes
+  d <- mg_data()
+  d$item <- paste(d$tone, d$item, sep = "_")
+  p <- mg_csv(d)
+  squish <- function(x) gsub("\\s+", " ", x)
+  # The code with its comment lines joined
+  joined <- function(code) gsub("\n# ", " ", code, fixed = TRUE)
+  # (the first comment line joins the one before it, so no "# " here)
+  lead <- "(1 + ot1 + ot2 | item:tone) is left out, as in the app. Each item has only one tone,"
+  repeat_code <- paste(lead, "so the term is the same as (1 + ot1 + ot2 | item)",
+                       "below.\nmodel <- lmer(")
+  icpt_code <- paste(lead, "so the intercept of the term would repeat (1 | item). For each",
+                     "item's own shape, use (1 + ot1 + ot2 | item) in place of (1 | item).\nmodel <- lmer(")
+  # The amber notes of the summary
+  ambers <- function(html) regmatches(html, gregexpr(
+    '<div style="background-color:#fff8e1; border-left:4px solid #e0a800;.*?</div>', html))[[1]]
+  no_need <- paste("These items do not need Item \u00d7 tone.</strong> In <code>item</code>,",
+                   "all 4 items occur with only one tone, so Item \u00d7 tone is the same",
+                   "grouping as Item.")
+  shiny::testServer(mg_gca(env, p$data), {
+    session$setInputs(dataset_name = p$name)
+    mg_set_gca(session, gca_rs_item_tone = TRUE, gca_show_code = 1)
+
+    # Next to by-item slopes: it would repeat them, so a grey line
+    session$setInputs(gca_rs_item = TRUE)
+    note <- squish(mg_html(output$gca_item_note))
+    expect_match(note, paste(no_need, "Item under Random slopes already gives each item its",
+                             "own height and shape, so the fit leaves it out."), fixed = TRUE)
+    # Before a fit, from the check on the data
+    expect_match(joined(mg_code(output$gca_r_code)), repeat_code, fixed = TRUE)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 1)))
+    expect_identical(gca_formula_str(),
+                     "f0_corrected ~ (ot1 + ot2) * tone + (1 | speaker) + (1 + ot1 + ot2 | item)")
+    expect_false(gca_item_tone()$on)
+    expect_true(gca_item_tone()$calm)
+    # A grey line above the summary box, not an amber note
+    html <- mg_html(output$gca_summary)
+    at <- regexpr("The by-item slopes already give each item its own height and shape.", html,
+                  fixed = TRUE)
+    expect_true(at > 0)
+    expect_true(at < regexpr("Model formula:", html, fixed = TRUE))
+    expect_match(html, "color:#666; font-size:0.85rem;", fixed = TRUE)
+    expect_false(any(grepl("Item \u00d7 tone", ambers(html), fixed = TRUE)))
+    code <- mg_code(output$gca_r_code)
+    expect_match(joined(code), repeat_code, fixed = TRUE)
+    expect_equal(unname(lme4::fixef(mg_run_code(code))), unname(lme4::fixef(gca_model())),
+                 tolerance = 1e-6)
+
+    # Next to the item intercept only: its intercept would repeat that one,
+    # and the item shapes are lost, so an amber note that points to slopes
+    session$setInputs(gca_rs_item = FALSE, gca_ri_item = TRUE)
+    note <- squish(mg_html(output$gca_item_note))
+    expect_match(note, paste(no_need, "The fit leaves it out. Item under Random slopes gives",
+                             "each item its own shape."), fixed = TRUE)
+    expect_match(joined(mg_code(output$gca_r_code)), icpt_code, fixed = TRUE)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 2)))
+    expect_identical(gca_formula_str(),
+                     "f0_corrected ~ (ot1 + ot2) * tone + (1 | speaker) + (1 | item)")
+    expect_false(gca_item_tone()$on)
+    expect_false(gca_item_tone()$calm)
+    html <- squish(mg_html(output$gca_summary))
+    expect_match(html, paste("Item \u00d7 tone was left out because each item has only one",
+                             "tone in the rows the model fits, so item and tone pairs are the",
+                             "same groups as items. The intercept of Item \u00d7 tone would",
+                             "repeat the by-item intercept. By-item slopes give each item its",
+                             "own shape."), fixed = TRUE)
+    expect_true(any(grepl("The intercept of Item \u00d7 tone would repeat", ambers(html),
+                          fixed = TRUE)))
+    code <- mg_code(output$gca_r_code)
+    expect_match(joined(code), icpt_code, fixed = TRUE)
+    expect_equal(unname(lme4::fixef(mg_run_code(code))), unname(lme4::fixef(gca_model())),
+                 tolerance = 1e-6)
+
+    # No by-item box: Item x tone is the only item term, and it stays, as
+    # by-item slopes
+    session$setInputs(gca_ri_item = FALSE)
+    note <- squish(mg_html(output$gca_item_note))
+    expect_match(note, paste(no_need, "Item under Random slopes gives the same model."),
+                 fixed = TRUE)
+    expect_no_match(note, "leaves it out", fixed = TRUE)
+    code <- mg_code(output$gca_r_code)
+    expect_match(code, "tone + (1 | speaker) + (1 + ot1 + ot2 | item:tone),\n", fixed = TRUE)
+    expect_no_match(code, "is left out", fixed = TRUE)
+  })
+
+  # One item per tone (w1 in T1, w2 in T2), with no by-item term: amber.
+  # Each item has one tone too, but with no by-item term the fit's reason
+  # is the one item per tone.
+  d1 <- mg_data()
+  d1 <- d1[(d1$tone == "T1") == (d1$item == "w1"), ]
+  p1 <- mg_csv(d1)
+  words_code <- paste0("# (1 + ot1 + ot2 | item:tone) is left out, as in the app. Each tone ",
+                       "has\n# only one item, so item and tone pairs are the same groups as ",
+                       "tones.\nmodel <- lmer(")
+  shiny::testServer(mg_gca(env, p1$data), {
+    session$setInputs(dataset_name = p1$name)
+    mg_set_gca(session, gca_rs_item_tone = TRUE, gca_show_code = 1)
+    note <- gsub("\\s+", " ", mg_html(output$gca_item_note))
+    expect_match(note, paste("Item \u00d7 tone cannot be used here.</strong> In <code>item</code>,",
+                             "each tone has only one item, so item and tone pairs are the same",
+                             "groups as tones. The fit leaves it out."), fixed = TRUE)
+    expect_match(mg_code(output$gca_r_code), words_code, fixed = TRUE)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 1)))
+    expect_identical(gca_formula_str(), "f0_corrected ~ (ot1 + ot2) * tone + (1 | speaker)")
+    expect_false(gca_item_tone()$calm)
+    html <- mg_html(output$gca_summary)
+    expect_match(html, paste("Item \u00d7 tone was left out because each tone has only one item",
+                             "in the rows the model fits"), fixed = TRUE)
+    expect_match(html, "background-color:#fff8e1; border-left:4px solid #e0a800;", fixed = TRUE)
+    code <- mg_code(output$gca_r_code)
+    expect_match(code, words_code, fixed = TRUE)
+    expect_equal(unname(lme4::fixef(mg_run_code(code))), unname(lme4::fixef(gca_model())),
+                 tolerance = 1e-6)
+    # With an item intercept too, the reason is still the one item per
+    # tone (item, item:tone and tone are the same groups), checked first
+    session$setInputs(gca_ri_item = TRUE)
+    expect_match(gsub("\\s+", " ", mg_html(output$gca_item_note)),
+                 "Item \u00d7 tone cannot be used here.", fixed = TRUE)
+    expect_match(mg_code(output$gca_r_code), sub("\nmodel <- lmer\\($", "", words_code),
+                 fixed = TRUE)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 3)))
+    expect_match(gca_item_tone()$note, "each tone has only one item", fixed = TRUE)
+    expect_identical(gca_formula_str(), "f0_corrected ~ (ot1 + ot2) * tone + (1 | speaker) + (1 | item)")
+    expect_false(gca_item_tone()$calm)
+    session$setInputs(gca_ri_item = FALSE)
+    # Unticked: no note, and a refit has none either
+    session$setInputs(gca_rs_item_tone = FALSE)
+    expect_no_match(mg_code(output$gca_r_code), "is left out", fixed = TRUE)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 4)))
+    expect_null(gca_item_tone()$note)
+    expect_no_match(mg_html(output$gca_summary), "left out", fixed = TRUE)
+  })
+})
+
+test_that("GCA's note under Item x tone: a quarter of the items, and never with one item per tone", {
+  env <- mg_env()
+  d <- mg_data()                       # w1 and w2, each in both tones
+  # w2 split into one item per tone, and w1's second repetition in T1 made
+  # an item of its own: w1 is in both tones, a, b and c in one each
+  d4 <- d
+  d4$item[d4$item == "w2"] <- ifelse(d4$tone[d4$item == "w2"] == "T1", "a", "b")
+  rep2 <- grepl("_2$", d4$token)
+  d4$item[d4$item == "w1" & rep2 & d4$tone == "T1"] <- "c"
+  # One more such item: 1 of 5, under a quarter
+  d5 <- d4
+  d5$item[d5$item == "w1" & rep2 & d5$tone == "T2"] <- "e"
+  # One item in both tones: each tone has one item
+  d1 <- d
+  d1$item <- "w1"
+  # Two items, A in T1 and T2 and B in T3: A occurs with two tones, but
+  # each tone has one item, so Item x tone cannot be used
+  d3 <- d
+  d3$item <- "A"
+  t3 <- d[d$tone == "T1", ]
+  t3$tone <- "T3"
+  t3$item <- "B"
+  t3$token <- paste0(t3$token, "_t3")
+  d3 <- rbind(d3, t3)
+  for (case in list(list(d = d4, note = "1 of 4 items occurs with two or more tones."),
+                    list(d = d5, note = NULL), list(d = d1, note = NULL),
+                    list(d = d3, note = NULL))) {
+    p <- mg_csv(case$d)
+    shiny::testServer(mg_gca(env, p$data), {
+      session$setInputs(dataset_name = p$name)
+      mg_set_gca(session)
+      html <- gsub("\\s+", " ", mg_html(output$gca_item_note))
+      if (is.null(case$note)) {
+        expect_null(output$gca_item_note$html)
+      } else {
+        expect_match(html, paste0("Consider Item \u00d7 tone.</strong> In <code>item</code>, ",
+                                  case$note), fixed = TRUE)
+      }
+    })
+  }
+})
+
+test_that("GCA leaves Item x tone out with too few rows, as fit_gca() does", {
+  skip_if_not_installed("lme4")
+  skip_if_not_installed("emmeans")
+  env <- mg_env()
+  # 3 items x 3 tones, one token each with 3 f0 samples: 27 rows, and the
+  # term has 27 random effects at degree 2 (3 for each item and tone pair)
+  set.seed(6)
+  g <- expand.grid(item = paste0("w", 1:3), tone = paste0("T", 1:3), stringsAsFactors = FALSE)
+  d <- do.call(rbind, lapply(seq_len(nrow(g)), function(i) {
+    t <- c(0, 0.05, 0.1)
+    data.frame(token = paste0(g$item[i], g$tone[i]), speaker = "S1", item = g$item[i],
+               tone = g$tone[i], time = t,
+               f0_corrected = 150 + 20 * i + 100 * t + stats::rnorm(3),
+               stringsAsFactors = FALSE)
+  }))
+  p <- mg_csv(d)
+  rows_code <- paste("(1 + ot1 + ot2 | item:tone) is left out, as in the app. It needs more",
+                     "f0 samples than its random effects, 3 for each item and tone pair.\nmodel <- lmer(")
+  shiny::testServer(mg_gca(env, p$data), {
+    session$setInputs(dataset_name = p$name)
+    mg_set_gca(session)
+    session$setInputs(gca_ri_speaker = FALSE, gca_rs_item_tone = TRUE, gca_show_code = 1)
+    expect_match(gsub("\n# ", " ", mg_code(output$gca_r_code), fixed = TRUE), rows_code,
+                 fixed = TRUE)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 1)))
+    expect_identical(gca_formula_str(), "f0_corrected ~ (ot1 + ot2) * tone + (1 | item)")
+    expect_false(gca_item_tone()$on)
+    expect_false(gca_item_tone()$calm)
+    html <- gsub("\\s+", " ", mg_html(output$gca_summary))
+    expect_match(html, paste("only 27 f0 samples, and it needs more than 27 (3 for each of the",
+                             "9 item and tone pairs). How an item differs between its tones is",
+                             "then not modelled"), fixed = TRUE)
+    expect_match(html, "background-color:#fff8e1; border-left:4px solid #e0a800;", fixed = TRUE)
+    # A degree 1 curve has 2 random effects per pair: the term stays
+    session$setInputs(gca_degree = "1")
+    code <- mg_code(output$gca_r_code)
+    expect_match(code, "(1 + ot1 | item:tone),\n", fixed = TRUE)
+    expect_no_match(code, "is left out", fixed = TRUE)
+  })
+})
+
+test_that("GCA's R code decides Item x tone again on new data with the same settings", {
+  skip_if_not_installed("lme4")
+  skip_if_not_installed("emmeans")
+  env <- mg_env()
+  d <- mg_data()                       # each item in both tones
+  rv <- shiny::reactiveVal(d)
+  term <- "(1 + ot1 + ot2 | item:tone)"
+  shiny::testServer(mg_gca(env, rv), {
+    mg_set_gca(session, gca_rs_item_tone = TRUE, gca_show_code = 1)
+    session$setInputs(gca_ri_item = TRUE)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 1)))
+    expect_true(gca_item_tone()$on)
+    expect_match(mg_code(output$gca_r_code), paste0("(1 | item) + ", term, ",\n"), fixed = TRUE)
+    # Count the checks on the data: the fit's record decides when it matches
+    n_chk <- 0
+    chk <- session$env$gca_terms_check
+    assign("gca_terms_check", function(...) { n_chk <<- n_chk + 1; chk(...) },
+           envir = session$env)
+    # New rows under the same settings, with no data_version bump: each item
+    # now has one tone, so the old fit no longer decides
+    d1 <- d
+    d1$item <- paste(d1$tone, d1$item, sep = "_")
+    rv(d1)
+    session$flushReact()
+    code <- gsub("\n# ", " ", mg_code(output$gca_r_code), fixed = TRUE)
+    expect_match(code, "tone + (1 | speaker) + (1 | item),\n", fixed = TRUE)
+    expect_match(code, "so the intercept of the term would repeat (1 | item).", fixed = TRUE)
+    expect_gt(n_chk, 0)
+    # The same rows again: the fit decides once more, with no check
+    n_chk <- 0
+    rv(d)
+    session$flushReact()
+    code <- mg_code(output$gca_r_code)
+    expect_match(code, paste0("(1 | item) + ", term, ",\n"), fixed = TRUE)
+    expect_no_match(code, "is left out", fixed = TRUE)
+    expect_identical(n_chk, 0)
+  })
+})
+
 # 5 speakers x 3 tones x 2 items x 3 repetitions, with variation in the
 # speaker intercepts and in the intercepts, slopes and curvature of each
 # speaker x tone pair, so the default model with Speaker x tone fits
@@ -1160,5 +1480,77 @@ test_that("the Tone menus of Model and GCA say the column is used as a factor", 
     opts <- expect_tone_menu(ui, "gca_tone_var", di, plain_id = "gca_speaker_var")
     expect_identical(names(opts)[opts == "tone"], "tone {integer \u2192 factor}")
     expect_identical(mg_selected(ui, "gca_tone_var"), "tone")
+  })
+})
+
+test_that("GCA's R code brings back a left-out term and names the other term, as fit_gca() does", {
+  skip_if_not_installed("lme4")
+  skip_if_not_installed("emmeans")
+  env <- mg_env()
+  # Missing values written as NA, so they are read back as NA (mg_csv()
+  # writes blank cells, which come back as "")
+  csv_na <- function(d) {
+    f <- tempfile(fileext = ".csv")
+    utils::write.csv(d, f, row.names = FALSE, na = "NA")
+    list(name = sub("[.]csv$", "", f),
+         data = shinytone::zero_hz_to_na(shinytone::read_csv_utf8(
+           f, stringsAsFactors = FALSE, na.strings = c("NA", "--undefined--"))))
+  }
+  joined <- function(code) gsub("\n# ", " ", code, fixed = TRUE)
+  # One item per tone, and S3 has no item. Speaker x tone is first judged
+  # on the rows with an item (S1 and S2), then Item x tone is left out,
+  # and Speaker x tone comes back on all 3 speakers.
+  d <- mg_data()
+  d$item <- ifelse(d$tone == "T1", "wA", "wB")
+  d$item[d$speaker == "S3"] <- NA
+  p <- csv_na(d)
+  shiny::testServer(mg_gca(env, p$data), {
+    session$setInputs(dataset_name = p$name)
+    mg_set_gca(session, st = TRUE, gca_rs_item_tone = TRUE, gca_show_code = 1)
+    code <- mg_code(output$gca_r_code)
+    expect_match(code, "tone + (1 | speaker) + (1 + ot1 + ot2 | speaker:tone),\n", fixed = TRUE)
+    expect_match(joined(code), "Each tone has only one item", fixed = TRUE)
+    expect_no_match(code, "speaker:tone) is left out", fixed = TRUE)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 1)))
+    expect_identical(gca_formula_str(), paste("f0_corrected ~ (ot1 + ot2) * tone + (1 | speaker) +",
+                                              "(1 + ot1 + ot2 | speaker:tone)"))
+    expect_true(gca_speaker_tone()$on)
+    expect_identical(mg_code(output$gca_r_code), code)
+    expect_equal(unname(lme4::fixef(mg_run_code(code))), unname(lme4::fixef(gca_model())),
+                 tolerance = 1e-6)
+  })
+
+  # Each term passes on its own rows, but not together: with Item x tone
+  # in, the model would fit only the rows with an item, which have 2
+  # speakers
+  set.seed(1)
+  tok <- function(id, spk, tone, item, nf) data.frame(
+    token = id, speaker = spk, tone = tone, item = item, time = seq(0, 0.1, length.out = nf),
+    f0_corrected = 150 + 20 * (tone == "T2") + stats::rnorm(nf, sd = 3), stringsAsFactors = FALSE)
+  g <- expand.grid(s = c("S1", "S2"), t = c("T1", "T2"), w = c("w1", "w2"),
+                   stringsAsFactors = FALSE)
+  d2 <- rbind(
+    do.call(rbind, lapply(1:8, function(i) tok(paste0("a", i), g$s[i], g$t[i], g$w[i], 8))),
+    do.call(rbind, lapply(1:4, function(i)
+      tok(paste0("b", i), "S3", c("T1", "T2")[(i %% 2) + 1], NA, 8))),
+    do.call(rbind, lapply(1:30, function(i)
+      tok(paste0("c", i), NA, c("T1", "T2")[(i %% 2) + 1], paste0("v", i), 1))))
+  p2 <- csv_na(d2)
+  shiny::testServer(mg_gca(env, p2$data), {
+    session$setInputs(dataset_name = p2$name)
+    mg_set_gca(session, st = TRUE, gca_rs_item_tone = TRUE, gca_show_code = 1)
+    session$setInputs(gca_ri_speaker = FALSE)
+    code <- mg_code(output$gca_r_code)
+    expect_match(code, "tone + (1 + ot1 + ot2 | speaker:tone),\n", fixed = TRUE)
+    expect_match(joined(code), paste(
+      "(1 + ot1 + ot2 | item:tone) is left out, as in the app. With it in, the model would fit",
+      "only the rows with an item, and (1 + ot1 + ot2 | speaker:tone) could not be used on",
+      "those rows.\nmodel <- lmer("), fixed = TRUE)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 1)))
+    expect_identical(gca_formula_str(),
+                     "f0_corrected ~ (ot1 + ot2) * tone + (1 + ot1 + ot2 | speaker:tone)")
+    expect_match(gca_item_tone()$note, "with it in, the model would fit only the rows with an item",
+                 fixed = TRUE)
+    expect_identical(mg_code(output$gca_r_code), code)
   })
 })

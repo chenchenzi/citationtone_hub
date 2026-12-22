@@ -18,6 +18,7 @@ fit_gca(
   random_slope_speaker = TRUE,
   random_slope_item = FALSE,
   random_slope_speaker_tone = TRUE,
+  random_slope_item_tone = FALSE,
   time_normalised = c("auto", "no", "yes")
 )
 }
@@ -57,6 +58,25 @@ fit is singular. It also needs more rows than its random effects
 stops. When either is not met it is left out with a message, and
 \code{speaker_tone_note} says why.}
 
+\item{random_slope_item_tone}{Logical; include a random intercept and
+random slopes on \code{ot1} ... \code{otK} for each item and tone pairing,
+\code{(1 + ot1 + ... + otK | item:tone)}. Default \code{FALSE}. For items that
+occur with more than one tone (see "Choosing the random-effects
+structure"). It is left out with a message, and \code{item_tone_note} says
+why, when the rows have no items, when each tone has only one item
+(item and tone pairs would be the same groups as tones), when each
+item has only one tone and a by-item term is in the model, or when
+the rows are no more than its random effects (\code{degree + 1} for each
+item and tone pair). With one tone per item the term is the same as
+by-item slopes. Next to them it would repeat them. Next to the by-item
+intercept alone, its intercept would repeat that one, so it is left
+out, and \code{random_slope_item = TRUE} gives each item its own shape.
+With no by-item term it stays, and gives the same model as
+\code{random_slope_item = TRUE}. Either this term or the speaker-by-tone
+term is also left out when adding it would narrow the rows the model
+fits (to those with an item, or with a speaker) so that the other
+could not be used.}
+
 \item{time_normalised}{One of \code{"auto"} (default: detect an
 already-normalised \verb{[0, 1]} time column and use it as-is), \code{"no"}
 (always rescale to \verb{[0, 1]} within each token), or \code{"yes"} (declare
@@ -93,6 +113,10 @@ model fits have fewer than 3 speakers or too few rows for its random
 effects.
 \item \code{speaker_tone_note}: \code{NULL}, or the sentence saying why the
 speaker-by-tone term was left out (also shown as a message).
+\item \code{item_tone}: logical; does the model have the item-by-tone term?
+\code{FALSE} when \code{random_slope_item_tone = FALSE}, or when it was left out.
+\item \code{item_tone_note}: \code{NULL}, or the sentences saying why the item-by-tone
+term was left out (also shown as a message).
 \item \code{counts}: the number of observations, speakers, items, tokens and
 tones in the rows the model fits, as a named integer vector.
 }
@@ -101,7 +125,7 @@ tones in the rows the model fits, as a named integer vector.
 Fits a Growth Curve Analysis model to f0 contours: a linear mixed-effects
 regression of f0 on orthogonal polynomial terms of time, interacted with
 tone, with conventional by-speaker, by-speaker-and-tone and by-item
-random effects. GCA is a
+random effects, and on request by-item-and-tone ones. GCA is a
 standard analysis framework for time-varying dynamic speech data
 (Mirman 2014; Xu & Zhang 2024) and is the recommended approach when
 you want statistical inference about per-tone shape parameters such as
@@ -133,7 +157,11 @@ finite value, above 0 in a column in Hz that \code{\link[=hz_f0_columns]{hz_f0_c
 finds) and a tone, and a speaker and item where the model has a term
 for them. With fewer than 3 speakers in these rows, or no more rows
 than the speaker-by-tone term has random effects, leave that term out
-(see \code{random_slope_speaker_tone}). Build orthogonal polynomial terms
+(see \code{random_slope_speaker_tone}). Leave the item-by-tone term out
+when the rows have no items, when it cannot be told apart from tone,
+when it would repeat by-item slopes or the by-item intercept, or when
+the rows are too few for it (see \code{random_slope_item_tone}). Build
+orthogonal polynomial terms
 \code{ot1}, \code{ot2}, ..., \code{otK} on the normalised time of these rows using
 \code{\link[stats:poly]{stats::poly()}}, caching the basis coefficients so that
 \code{\link[=predict_gca]{predict_gca()}} can reuse them. Each term is scaled to a standard
@@ -198,6 +226,20 @@ their standard errors come out too small. On \link{sample_f0} they were 2 to
 5 times smaller for \code{ot1} and \code{ot2}. Add by-item slopes if items vary
 systematically in shape, or drop random slopes when convergence is
 difficult.
+
+An item can carry one tone (a character, \code{char} in \link{sample_f0}) or
+occur with several (a syllable read in more than one tone, \code{ipa}). In
+the second case a word is an item in a tone, and the by-item terms give
+an item the same effect in all its tones. \code{random_slope_item_tone = TRUE} adds \code{(1 + ot1 + ... + otK | item:tone)}, so that each word also
+gets its own height and shape. With by-item slopes too, the model
+separates what an item shares across its tones, in height and shape,
+from how it differs in each tone. With only the by-item intercept, an
+item shares just its height across its tones. On \link{sample_f0} (\code{f0_st},
+the default model with \code{ipa} as the item), the standard errors of the
+tone differences were about 4 times smaller without the term for
+height, and about 2 times smaller for shape. With one tone per item,
+\code{item:tone} is the same grouping as \code{item}, so the term is the same as
+by-item slopes. Use \code{random_slope_item = TRUE} for such items.
 
 With f0 already centred on each speaker (\code{f0_st}, z-scores or log
 z-scores from \code{\link[=normalise_f0]{normalise_f0()}}), the speaker-by-tone intercepts take up
