@@ -190,23 +190,23 @@ be spotted.
 
 ### The part of the contour that is read
 
-By default the onset and offset digits are read at the first and last
-f0, 0 and 1 on the time axis. The ends of a contour can carry effects of
-the neighbouring consonants and of the voice starting and stopping, so
-some studies leave them out and others keep them. There is no agreed
-amount. `start_at` and `end_at` set where reading starts and stops: with
-0.05 and 0.95, the first and last 5% of each contour are left out. The
-f0 range, the turning point (between 10% and 90%) and the timing (at
-50%) are then all taken from the part between them, as if it were the
-whole contour. A value at `start_at` or `end_at` that falls between two
-time points is interpolated.
+By default the onset and offset digits are read at 0 and 1 on the time
+axis, the two ends of each contour as extracted. These ends can carry
+effects of neighbouring consonants and of voicing starting or stopping,
+so some studies leave them out. There is no agreed amount. `start_at`
+and `end_at` set where reading starts and stops: with 0.05 and 0.95, the
+first and last 5% of each contour are left out. The f0 range, the
+turning point (between 10% and 90%) and the timing (at 50%) are then all
+taken from the part between them, as if it were the whole contour. A
+value at `start_at` or `end_at` that falls between two time points is
+interpolated.
 
 At most a quarter can be left out at each end, so the middle half is
-always read. Leaving out more than a tenth can remove part of the tone
-itself, such as the start of a fall. Choose the two values before
-looking at the numerals, use the same ones for all tones, and report
-them. Speaker normalisation and model fitting come before this step, so
-they still use all of the f0.
+always read. Leaving out too much can remove part of the tone itself,
+such as the start of a fall. Choose the two values before looking at the
+numerals, use the same ones for all tones, and report them. Speaker
+normalisation and model fitting come before this step, so they still use
+all of the f0.
 
 ### Timing of rises and falls
 
