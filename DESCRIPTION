@@ -29,12 +29,15 @@ Imports:
     dplyr,
     rlang
 Suggests:
+    base64enc,
     bslib,
     cluster,
     DT,
     emmeans,
     ggplot2,
     gridExtra,
+    htmltools,
+    jsonlite,
     knitr,
     lme4,
     mclust,
@@ -45,12 +48,14 @@ Suggests:
     RColorBrewer,
     rmarkdown,
     rPraat,
+    scales,
     systemfonts,
     testthat (>= 3.0.0),
     thematic,
     tuneR,
     utf8,
     uwot,
+    withr,
     wrassp
 Config/testthat/edition: 3
 VignetteBuilder: knitr
