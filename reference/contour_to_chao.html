@@ -144,8 +144,8 @@ it exceeds <code>threshold</code>; it adds a middle digit where that digit shows
 the turn (see Details).</p></li>
 <li><p><code>move</code>: the change from onset to offset, in Chao units on the
 reference-line scale (positive for a rise, negative for a fall).</p></li>
-<li><p><code>progress</code>, <code>timing</code>: the share of <code>move</code> done at 50% of the time
-axis, and its name, <code>"early"</code> (above 0.75), <code>"mid"</code> or <code>"late"</code> (below
+<li><p><code>progress</code>, <code>timing</code>: the share of <code>move</code> done halfway between
+<code>start_at</code> and <code>end_at</code> (0.5 by default), and its name, <code>"early"</code> (above 0.75), <code>"mid"</code> or <code>"late"</code> (below
 0.25). <code>NA</code> for a movement under half a unit or a sampled turning
 point (see Details).</p></li>
 <li><p><code>t_first</code>, <code>t_last</code>: the first and last time at which the tone's
@@ -273,8 +273,9 @@ still use all of the f0.</p>
 late rise between the same levels get the same digits. So for a rise or
 a fall the function also reports how much of the movement is done at the
 middle of the contour. <code>move</code> is the change from onset to offset, and
-<code>progress</code> is the share of it covered at 50% of the time axis, which on
-the axes of <code><a href="compute_mean_contour.html">compute_mean_contour()</a></code>, <code><a href="normalise_time_token.html">normalise_time_token()</a></code> and
+<code>progress</code> is the share of it covered halfway between <code>start_at</code> and
+<code>end_at</code>. By default this is 0.5 on the time axis, which on the axes of
+<code><a href="compute_mean_contour.html">compute_mean_contour()</a></code>, <code><a href="normalise_time_token.html">normalise_time_token()</a></code> and
 <code><a href="normalise_time_landmarks.html">normalise_time_landmarks()</a></code> is halfway between the first and last f0:
 0.5 for a movement spread evenly over the contour, 0 for a contour that
 stays level until 50% and then moves, and 1 for one that has finished

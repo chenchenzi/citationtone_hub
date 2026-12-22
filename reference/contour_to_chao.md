@@ -109,10 +109,10 @@ A data frame with one row per tone, containing:
 - `move`: the change from onset to offset, in Chao units on the
   reference-line scale (positive for a rise, negative for a fall).
 
-- `progress`, `timing`: the share of `move` done at 50% of the time
-  axis, and its name, `"early"` (above 0.75), `"mid"` or `"late"` (below
-  0.25). `NA` for a movement under half a unit or a sampled turning
-  point (see Details).
+- `progress`, `timing`: the share of `move` done halfway between
+  `start_at` and `end_at` (0.5 by default), and its name, `"early"`
+  (above 0.75), `"mid"` or `"late"` (below 0.25). `NA` for a movement
+  under half a unit or a sampled turning point (see Details).
 
 - `t_first`, `t_last`: the first and last time at which the tone's
   contour has f0. When `t_first` is above 0 or `t_last` is below 1, the
@@ -234,8 +234,8 @@ The numerals give pitch levels, not when a contour moves: an early and a
 late rise between the same levels get the same digits. So for a rise or
 a fall the function also reports how much of the movement is done at the
 middle of the contour. `move` is the change from onset to offset, and
-`progress` is the share of it covered at 50% of the time axis, which on
-the axes of
+`progress` is the share of it covered halfway between `start_at` and
+`end_at`. By default this is 0.5 on the time axis, which on the axes of
 [`compute_mean_contour()`](https://chenchenzi.github.io/citationtone_hub/reference/compute_mean_contour.md),
 [`normalise_time_token()`](https://chenchenzi.github.io/citationtone_hub/reference/normalise_time_token.md)
 and
