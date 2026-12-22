@@ -166,16 +166,15 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
                      "see Xu &amp; Zhang (2024)."))
         ),
         tags$p(style = note_style,
-          HTML(paste("<strong>Start and end:</strong> the onset and offset digits are read at the first and last f0",
-                     "(0% and 100% of the contour, or the two ends of a 0\u20131 time variable such as time_prop). These ends can carry effects of the neighbouring consonants and of",
-                     "the voice starting and stopping (\u5f2f\u5934\u964d\u5c3e). Some studies leave them out and others keep them, and there is",
-                     "no agreed amount. With <em>Start at</em> 5 and <em>End at</em> 95, for example, the first and last 5% are left out,",
-                     "and the f0 range, turning points and timing are taken from the rest. Leaving out more than 10%",
-                     "can remove part of the tone itself, such as the start of a fall, and 25% at each end is the most",
-                     "the app allows. Choose the two values before looking at the numerals, and report them."))
+          HTML(paste("<strong>Start and end:</strong> 0% and 100% are the two ends of each contour as you extracted it.",
+                     "These ends can carry effects of neighbouring consonants and of voicing starting or stopping, and some",
+                     "studies leave them out. There is no agreed amount. <em>Start at</em> and <em>End at</em> choose the part of",
+                     "each contour to read. The f0 range, turning points and timing are all taken from this part.",
+                     "Leaving out too much can cut into the tone itself.",
+                     "Set the values before looking at the numerals, and report them."))
         ),
         tags$p(style = note_style,
-          HTML(paste("<strong>Turning points:</strong> a dip or peak (between 10% and 90% of the tone) that goes more than the",
+          HTML(paste("<strong>Turning points:</strong> a dip or peak (between 10% and 90% of the part read) that goes more than the",
                      "<em>turning-point threshold</em> (default 0.5) beyond both endpoints adds a middle digit, e.g. 214 rather than 24,",
                      "if that digit differs from both endpoint digits. A middle digit that repeats an endpoint digit merges into it",
                      "(23, not 223). <em>Dip / peak</em> sizes near the threshold are in <span style='color:#d9534f; font-weight:bold;'>red</span>."))
@@ -194,7 +193,7 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
                   " the best choice. The model\u2019s population-level contours allow for differences between speakers and ",
                   "items and for unequal numbers of tokens, which plain averages do not. Check first that its curves follow the ",
                   "observed f0: a quadratic GCA, for example, can miss a dip that a cubic one shows. Available after fitting a model.")),
-          tags$li(nows(tags$strong("Normalised or Curated + normalised f0"), rec, tags$strong(":"),
+          tags$li(nows(tags$strong("Normalised or Curated + normalised f0:"),
                   " mean contours on the scale chosen in the Normalise tab, each token resampled to 21 points. ",
                   "Semitones or LZ suit Chao numerals; z-scores are linear in Hz.")),
           tags$li(tags$strong("Uploaded or curated f0, converted to LZ here:"),
@@ -329,8 +328,7 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
             numericInput("sum_end_at", "End at (%):",
                          value = keep_num("sum_end_at", 100), min = 75, max = 100, step = 5))),
         tags$div(style = "font-size: 0.75rem; color: #888; margin: -8px 0 10px 0;",
-                 "0 is the first f0 and 100 the last, or the two ends of a 0\u20131 time variable such as time_prop.",
-                 "To leave out effects at the two ends, try 5 and 95."),
+                 "0 and 100 are the two ends of each contour as extracted. To leave out the edges, try 5 and 95."),
         uiOutput("sum_read_note"),
 
         # --- Fuzzy boundary threshold ---
