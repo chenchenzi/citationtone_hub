@@ -780,7 +780,8 @@ test_that("Curate's faceted plot keeps one panel shape: equal panels, a height t
   skip_if_not_installed("plotly")
   env <- dp_env()
   f <- env$facet_px
-  # The pixel height gives panels 1.5 times as wide as tall, up to 400 tall
+  # The pixel height gives panels 1.5 times as wide as tall, at the width
+  # the page gives the plot
   panel <- function(w, rows, cols) {
     h <- env$facet_plot_px(w, rows, cols)
     c(w = (w - f$left - f$right - (cols - 1) * f$col_gap) / cols,
@@ -788,18 +789,39 @@ test_that("Curate's faceted plot keeps one panel shape: equal panels, a height t
   }
   for (w in c(300, 600, 1000, 1600)) for (rc in list(c(5, 3), c(2, 2), c(1, 3), c(3, 3), c(1, 1))) {
     p <- panel(w, rc[1], rc[2])
-    expect_lt(abs(p[["h"]] - min(max(p[["w"]] / 1.5, 30), 400)), 1)
+    expect_lt(abs(p[["h"]] - max(p[["w"]] / 1.5, 30)), 1)
   }
   expect_equal(panel(1000, 5, 3)[["w"]] / panel(1000, 5, 3)[["h"]], 1.5, tolerance = 0.01)
-  expect_lt(abs(panel(1600, 1, 1)[["h"]] - 400), 1)
-  # The CSS height is the same formula on the box's width (100cqw)
+  expect_equal(panel(1600, 1, 1)[["w"]] / panel(1600, 1, 1)[["h"]], 1.5, tolerance = 0.01)
+  # The CSS height is the same formula on the box's width (100cqw), with a
+  # panel at most as tall as the window allows (100vh)
   css <- env$facet_plot_css(5, 3)
   expect_match(css, "^calc\\(.*100cqw.*\\)$")
+  expect_true(endsWith(css, paste0(env$facet_panel_cap_css, "))")))
   num <- as.numeric(regmatches(css, gregexpr("[0-9.]+", css))[[1]])
-  # calc(A px + rows * clamp(min px, k * (100cqw - B px), max px))
-  at <- function(w) num[1] + num[2] * min(max(num[4] * (w - num[6]), num[3]), num[7])
-  for (w in c(200, 600, 1000, 1600, 2600))
-    expect_lt(abs(at(w) - env$facet_plot_px(w, 5, 3)), 1)
+  # calc(A px + rows * clamp(min px, k * (100cqw - B px), max(C px, 100vh - D px)))
+  cap <- function(vh) max(num[7], vh - num[9])
+  at <- function(w, vh) num[1] + num[2] * min(max(num[4] * (w - num[6]), num[3]), cap(vh))
+  for (w in c(200, 600, 1000, 1600, 2600)) for (vh in c(400, 900, 1300))
+    expect_lt(abs(at(w, vh) - env$facet_plot_px(w, 5, 3, max_panel = cap(vh))), 1)
+  # The cap: the window's height less the plot's margins and 120 pixels for
+  # the page's navigation bar, and at least 300 pixels
+  expect_identical(c(num[7], num[9]), c(300, f$top + f$bottom + 120))
+  # Where the cap applies, the box is as wide as panels of that height need,
+  # so the height from the width alone (the server's) is the browser's
+  for (cols in 1:3) {
+    mw <- env$facet_plot_max_width_css(cols)
+    expect_true(startsWith(mw, paste0("calc(", cols * 1.5, " * ", env$facet_panel_cap_css, " + ")))
+    expect_match(mw, " \\+ [0-9]+px\\)$")
+    m <- as.numeric(regmatches(mw, gregexpr("[0-9.]+", mw))[[1]])
+    # calc(k * max(C px, 100vh - D px) + B px)
+    for (vh in c(400, 900, 1300)) {
+      W <- m[1] * max(m[2], vh - m[4]) + m[5]
+      for (rows in 1:3)
+        expect_lt(abs(env$facet_plot_px(W, rows, cols) -
+                      (f$top + f$bottom + (rows - 1) * f$row_gap + rows * cap(vh))), 1)
+    }
+  }
   # A very narrow plot still gets panels 30 pixels tall
   expect_identical(env$facet_plot_px(100, 2, 3), 42 + 90 + 45 + 2 * 30)
 
@@ -844,7 +866,9 @@ test_that("Curate's faceted plot keeps one panel shape: equal panels, a height t
     # The size comes from the page, not from the plot
     expect_null(w$layout$width); expect_null(w$layout$height)
     # The legend sits at the bottom edge at any height
-    expect_identical(w$layout$legend$yref, "container")
+    expect_equal(w$layout$legend[c("yref", "y", "yanchor")],
+                 list(yref = "container", y = 0, yanchor = "bottom"))
+    expect_equal(m$b, f$bottom)
     # Strips and their labels moved with their panels: each strip sits on
     # top of a panel and spans it; each label is centred over a panel
     strips <- Filter(function(s) identical(s$ysizemode, "pixel"), w$layout$shapes)
@@ -860,12 +884,27 @@ test_that("Curate's faceted plot keeps one panel shape: equal panels, a height t
     # before it for browsers without container units
     html <- as.character(output$curate_plot_holder$html)
     expect_match(html, "container-type: inline-size", fixed = TRUE)
-    expect_match(html, paste0("height:", H, "px;height:", env$facet_plot_css(5, 3), ";"), fixed = TRUE)
+    expect_match(html, paste0("max-width:", env$facet_plot_max_width_css(3), ";height:", H,
+                              "px;height:", env$facet_plot_css(5, 3), ";"), fixed = TRUE)
     expect_match(html, paste0('data-height="', env$facet_plot_css(5, 3), '"'), fixed = TRUE)
 
-    # One panel without Facet by: a fixed height, as before
+    # One panel without Facet by: the same box for one panel, laid out at
+    # the same size, and the legend at the bottom too
     session$setInputs(curate_facet_by = "__none__")
-    expect_match(as.character(output$curate_plot_holder$html), "height:520px", fixed = TRUE)
+    html <- as.character(output$curate_plot_holder$html)
+    expect_match(html, paste0("max-width:", env$facet_plot_max_width_css(1), ";height:",
+                              env$facet_plot_px(W, 1, 1), "px;height:",
+                              env$facet_plot_css(1, 1), ";"), fixed = TRUE)
+    expect_match(html, paste0('data-height="', env$facet_plot_css(1, 1), '"'), fixed = TRUE)
+    one <- jsonlite::fromJSON(output$curate_plot, simplifyVector = FALSE)
+    expect_identical(nrow(dp_panel_boxes(output$curate_plot)), 1L)
+    expect_null(one$x$layout$width); expect_null(one$x$layout$height)
+    expect_equal(one$x$layout$legend[c("yref", "y", "yanchor")],
+                 list(yref = "container", y = 0, yanchor = "bottom"))
+    expect_equal(one$jsHooks$render[[1]]$data$height, env$facet_plot_px(W, 1, 1))
+    # No strip, but facet_px's top margin all the same (ggplotly() would
+    # give it less), so its panel has the shape of one speaker's
+    expect_equal(one$x$layout$margin[c("t", "b")], list(t = f$top, b = f$bottom))
   }))
 
   # 6 items: 2 rows of 3. ggplotly() makes a gap a fraction of the whole
@@ -965,6 +1004,86 @@ test_that("Curate draws a faceted plot again at a new width, in the same holder"
   }))
 })
 
+test_that("Curate lays a plot out at once for the width of its new box", {
+  skip_if_not_installed("plotly")
+  env <- dp_env()
+  f <- env$facet_px
+  # Each draw of the plot calls ggplotly() once
+  k <- 0L
+  real <- plotly::ggplotly
+  testthat::local_mocked_bindings(ggplotly = function(...) { k <<- k + 1L; real(...) },
+                                  .package = "plotly")
+  # The box's width from the column's width and the window's height: one
+  # column of panels is capped by the window's height (panels at most
+  # 1000 - 252 = 748 tall: 1.5 * 748 + 69 = 1191), three columns are not
+  cap <- 1000 - f$top - f$bottom - 120
+  expect_equal(env$facet_plot_box_px(1666.5, 1000, 1), 1.5 * cap + f$left + f$right)
+  expect_equal(env$facet_plot_box_px(1666.5, 1000, 3), 1666.5)
+  expect_equal(env$facet_plot_box_px(800, 1000, 1), 800)
+  expect_equal(env$facet_plot_box_px(1666.5, 400, 1), 1.5 * 300 + f$left + f$right)  # at least 300
+  # Two or three columns capped by a short window: their gaps count too
+  # (panels at most 700 - 252 = 448 tall)
+  expect_equal(env$facet_plot_box_px(1666.5, 700, 2), 3 * 448 + f$left + f$right + f$col_gap)
+  expect_equal(env$facet_plot_box_px(5000, 700, 3), 4.5 * 448 + f$left + f$right + 2 * f$col_gap)
+  # The same width as the box's CSS max-width, min(column, max-width), at
+  # any column, window height and number of columns
+  for (cols in 1:3) {
+    m <- as.numeric(regmatches(env$facet_plot_max_width_css(cols),
+                               gregexpr("[0-9.]+", env$facet_plot_max_width_css(cols)))[[1]])
+    # calc(K * max(least px, 100vh - less px) + B px)
+    for (vh in c(300, 552, 700, 1000, 1440)) for (col in c(400, 900, 1666.5, 4000))
+      expect_equal(env$facet_plot_box_px(col, vh, cols),
+                   min(col, m[1] * max(m[2], vh - m[4]) + m[5]), label = paste(cols, vh, col))
+  }
+  # The CSS has the same numbers
+  expect_identical(env$facet_panel_cap_css, sprintf("max(300px, 100vh - %gpx)", 1000 - cap))
+  mk <- function(tok, item, base) data.frame(
+    token = tok, time = round(0.005 + 0.01 * (0:5), 4), f0 = base + 0:5, speaker = "S1",
+    item = item, tone = "T6", stringsAsFactors = FALSE)
+  items <- paste0("w", 1:6)
+  d <- do.call(rbind, unlist(lapply(seq_along(items), function(i) lapply(1:2, function(j)
+    mk(sprintf("S1_%s_%d", items[i], j), items[i], 100 * i + 10 * j))), recursive = FALSE))
+  d <- suppressMessages(drop_rows_without_f0(d))
+  dp_quiet(shiny::testServer(dp_curate(env, d), {
+    # Shiny reports the plot's width; once the page has reported the room
+    # the plot has, the width comes from that
+    session$clientData <- shiny::reactiveValues(output_curate_plot_width = 1666.5)
+    dp_curate_view(session, tone = "T6")
+    session$setInputs(curate_plot_room = list(w = 1666.5, h = 1000))
+    height <- function() jsonlite::fromJSON(output$curate_plot, simplifyVector = FALSE)$jsHooks$render[[1]]$data$height
+    holder <- function() as.character(output$curate_plot_holder$html)
+    one <- env$facet_plot_box_px(1666.5, 1000, 1)
+    expect_equal(height(), env$facet_plot_px(one, 1, 1))
+    # One panel to six (2 rows of 3): drawn once, at the full width, in a
+    # new holder whose height in pixels is for that width
+    k0 <- k
+    session$setInputs(curate_facet_by = "__item__", curate_item_var = "item")
+    expect_equal(height(), env$facet_plot_px(1666.5, 2, 3))
+    expect_match(holder(), paste0(";height:", env$facet_plot_px(1666.5, 2, 3), "px;"), fixed = TRUE)
+    expect_identical(k, k0 + 1L)
+    # And back: drawn once, at the narrower width
+    session$setInputs(curate_facet_by = "__none__")
+    expect_equal(height(), env$facet_plot_px(one, 1, 1))
+    expect_identical(k, k0 + 2L)
+    # A shorter window narrows the one panel's box: drawn again
+    session$setInputs(curate_plot_room = list(w = 1666.5, h = 700))
+    expect_equal(height(), env$facet_plot_px(env$facet_plot_box_px(1666.5, 700, 1), 1, 1))
+    expect_identical(k, k0 + 3L)
+    # With six panels, a taller window leaves the box as wide as the
+    # column, so the plot is not drawn again
+    session$setInputs(curate_facet_by = "__item__")
+    k1 <- k
+    session$setInputs(curate_plot_room = list(w = 1666.5, h = 1100))
+    invisible(output$curate_plot)
+    expect_identical(k, k1)
+    # Sizes that are not positive are left out
+    session$setInputs(curate_plot_room = list(w = 0, h = 1100))
+    invisible(output$curate_plot)
+    expect_identical(k, k1)
+    expect_equal(height(), env$facet_plot_px(1666.5, 2, 3))
+  }))
+})
+
 test_that("Curate draws the plot holder again only when the panels' rows or columns change", {
   skip_if_not_installed("plotly")
   env <- dp_env()
@@ -999,6 +1118,9 @@ test_that("Curate draws the plot holder again only when the panels' rows or colu
     session$setInputs(curate_view_speaker = "S1"); holder()
     expect_identical(n, n2 + 1L)
     session$setInputs(curate_view_speaker = "S2"); holder()   # still 1 panel
+    expect_identical(n, n2 + 1L)
+    # Without facets: 1 panel, so the same holder
+    session$setInputs(curate_facet_by = "__none__"); holder()
     expect_identical(n, n2 + 1L)
   }))
 })
@@ -1520,6 +1642,108 @@ next(0);
   }
   for (k in c("echo", "click", "dragging"))
     expect_length(c(B[[k]]$relayouts, B[[k]]$restyles), 0)
+})
+
+test_that("Curate's page tells the server the plot's room: at once when it is first shown or a tab is shown, else a moment after a change", {
+  skip_if_not_installed("plotly")
+  skip_if(!nzchar(Sys.which("node")), "node not found")
+  env <- dp_env()
+  d   <- suppressMessages(drop_rows_without_f0(dp_raw()))
+  got <- new.env()
+  dp_quiet(shiny::testServer(dp_curate(env, d), {
+    dp_curate_view(session)
+    got$html <- paste(as.character(output$curate_discovery$html), collapse = "")
+  }))
+  js <- dp_cur_js(got$html)
+  out <- dp_node(paste0(dp_page_js, "var curJs = ", jsonlite::toJSON(js, auto_unbox = TRUE), ";\n", r"(
+// The holder (the column the plot sits in) and its width, the window's
+// height as CSS's 100vh (read from a probe element), the window's and
+// jQuery's listeners, and a ResizeObserver that reports at once the
+// holder it is given (as browsers do) and then each change it is told of
+var holderW = 0, winH = 900, probes = 0;
+function holder() { return {getBoundingClientRect: function() { return {width: holderW, height: 10}; }}; }
+var H1 = holder(), H2 = holder(), current = H1;
+var get0 = document.getElementById;
+document.getElementById = function(id) { return id === 'curate_plot_holder' ? current : get0(id); };
+document.createElement = function(tag) { probes++; return {tag: tag, style: {}, isConnected: true,
+  getBoundingClientRect: function() { return {width: 0, height: winH}; }}; };
+document.body.appendChild = function(c) { c.appended = true; };
+var winListeners = {}, tabHandlers = [], observers = [];
+window.addEventListener = function(t, f) { (winListeners[t] = winListeners[t] || []).push(f); };
+window.jQuery = function(target) { return {on: function(ev, f) {
+  if (ev === 'shown.bs.tab' && target === document) tabHandlers.push(f); }}; };
+window.ResizeObserver = function(f) {
+  var o = {f: f, els: [], on: true}; observers.push(o);
+  this.observe = function(el) { o.els.push(el); setTimeout(function() { if (o.on) { o.fired = true; f([]); } }, 0); };
+  this.disconnect = function() { o.on = false; };
+};
+function resized() { observers.forEach(function(o) { if (o.on && o.els.indexOf(current) >= 0) o.f([]); }); }
+function windowResized() { (winListeners.resize || []).forEach(function(f) { f(); }); }
+function wait(ms) { return new Promise(function(r) { setTimeout(r, ms); }); }
+// Waits until the script watches its holder (it starts a moment after it
+// runs), however slow the machine is
+async function watching(k) {
+  for (var i = 0; i < 600 && !(observers.length === k && observers[k - 1].fired); i++) await wait(5);
+}
+function rooms() {
+  return log.inputs.filter(function(i) { return i[0] === 'curate_plot_room'; }).map(function(i) { return i[1]; });
+}
+var out = {};
+(async function() {
+  // The Curate page is drawn while its tab is hidden: nothing is sent
+  eval(curJs);
+  await watching(1);
+  out.hidden = rooms().length;
+  // The plot is shown for the first time: sent at once
+  holderW = 800; resized();
+  out.shown = rooms().slice();
+  // A narrower column: sent a moment later, not at once
+  holderW = 600; resized();
+  out.narrowAtOnce = rooms().length;
+  await wait(320);
+  out.narrow = rooms().slice(-1)[0];
+  // Changes in a row (the window, then the column): one send, for the last
+  var n = rooms().length;
+  winH = 700; windowResized();
+  await wait(100);
+  holderW = 640; resized();
+  await wait(320);
+  out.burst = rooms().slice(n);
+  // The plot is hidden (another tab): nothing is sent, even when the
+  // window changes
+  n = rooms().length;
+  holderW = 0; resized(); winH = 650; windowResized();
+  await wait(320);
+  out.whileHidden = rooms().length - n;
+  // A tab is shown: sent at once, so it reaches the server with the news
+  // that the plot is shown
+  holderW = 640;
+  tabHandlers.forEach(function(f) { f({}); });
+  out.tabShown = rooms().slice(n);
+  // The Curate page is drawn again, with a new holder: the script watches
+  // the new holder only, and adds no second window or tab listener
+  current = H2; holderW = 700;
+  eval(curJs);
+  await watching(2);
+  await wait(320);
+  out.redrawn = rooms().slice(-1)[0];
+  out.observers = observers.map(function(o) { return {on: o.on, holder: o.els[0] === H2 ? 2 : 1}; });
+  out.listeners = {resize: (winListeners.resize || []).length, tab: tabHandlers.length};
+  out.probes = probes;
+  console.log(JSON.stringify(out));
+})();
+)"))
+  expect_identical(out$hidden, 0L)
+  expect_equal(out$shown, list(list(w = 800, h = 900)))
+  expect_identical(out$narrowAtOnce, 1L)
+  expect_equal(out$narrow, list(w = 600, h = 900))
+  expect_equal(out$burst, list(list(w = 640, h = 700)))
+  expect_identical(out$whileHidden, 0L)
+  expect_equal(out$tabShown, list(list(w = 640, h = 650)))
+  expect_equal(out$redrawn, list(w = 700, h = 650))
+  expect_equal(out$observers, list(list(on = FALSE, holder = 1), list(on = TRUE, holder = 2)))
+  expect_equal(out$listeners, list(resize = 1, tab = 1))
+  expect_identical(out$probes, 1L)
 })
 
 # ---- Visualise, aligned by a TextGrid tier ----------------------------------

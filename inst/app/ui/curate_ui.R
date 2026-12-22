@@ -629,44 +629,63 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
     list(col = fc, n = n, cols = cols, rows = ceiling(n / cols))
   })
 
-  # The plot's width in the page, as Shiny reports it (Shiny waits until
-  # a window has stopped being resized). The pixel height ggplotly() lays
-  # the panels out at follows from it (facet_plot_px()). The browser keeps
-  # the panels' shape as the window changes (facet_plot_css()), but the
-  # gaps between panels are fractions of the old size, while the strips
-  # and tick labels keep their size in pixels: on a narrower plot the
-  # strips would run into the panel above. So a faceted plot is drawn
-  # again at a new width, keeping its zoom and selection. Shiny reports no
-  # width for a hidden plot; anything but a positive width is left out.
+  # The panels' rows and columns (1 and 1 for a plot without facets), set
+  # only when they change. The holder is drawn again only then: each time
+  # it is drawn it makes a new plot element, which plotly then draws twice.
+  holder_shape <- reactiveVal("not yet")
+  observe({
+    fs <- facet_shape()
+    holder_shape(list(rows = as.integer(fs$rows %||% 1L), cols = as.integer(fs$cols %||% 1L)))
+  }, priority = 1)
+
+  # The plot's width in the page. The pixel height ggplotly() lays the
+  # panels out at follows from it (facet_plot_px()). The browser keeps the
+  # panels' shape as the window changes (facet_plot_css()), but the gaps
+  # between panels are fractions of the old size, while the strips and
+  # tick labels keep their size in pixels: on a narrower plot the strips
+  # would run into the panel above. So the plot is drawn again at a new
+  # width, keeping its zoom and selection.
+  # The page reports the width of the column the plot sits in and the
+  # window's height (curate_plot_room, a moment after a window has stopped
+  # being resized). The width follows from them and from the panels'
+  # columns (facet_plot_box_px()): when the window's height limits the
+  # panels, one column of panels has a narrower box than three. So a plot
+  # with a new number of columns is laid out at once for the width its new
+  # box will have, and drawn once. Until the page has reported them, the
+  # width Shiny reports for the plot is used. Neither is sent for a hidden
+  # plot; anything but positive sizes is left out. The width is set only
+  # when it changes, so a new window height that leaves it as it is does
+  # not draw the plot again.
+  plot_room <- reactiveVal(NULL)
+  observe({
+    r <- unlist(input$curate_plot_room)
+    if (is.numeric(r) && all(c("w", "h") %in% names(r)) && all(is.finite(r[c("w", "h")])) &&
+        all(r[c("w", "h")] > 0))
+      plot_room(r[c("w", "h")])
+  }, priority = 3)
   plot_width_now <- reactiveVal(NULL)
   observe({
-    w <- session$clientData$output_curate_plot_width
+    fs <- holder_shape(); req(!identical(fs, "not yet"))
+    r <- plot_room()
+    w <- if (!is.null(r)) facet_plot_box_px(r[["w"]], r[["h"]], fs$cols)
+         else session$clientData$output_curate_plot_width
     if (is.numeric(w) && length(w) == 1 && is.finite(w) && w > 0) plot_width_now(w)
   }, priority = 2)
   plot_width <- function() plot_width_now() %||% 1000
 
-  # The panels' rows and columns (NULL for a single panel), set only when
-  # they change. The holder is drawn again only then: each time it is
-  # drawn it makes a new plot element, which plotly then draws twice.
-  holder_shape <- reactiveVal("not yet")
-  observe({
-    fs <- facet_shape()
-    holder_shape(if (!is.null(fs)) fs[c("rows", "cols")])
-  }, priority = 1)
-
-  # A faceted plot's height follows its width, so each panel stays 1.5
-  # times as wide as it is tall, however many panels there are and however
-  # wide the window is (from 30 to 400 pixels tall, see facet_plot_px()).
-  # data-height is that height, which the page adds to when a wrapped
-  # legend takes more room (window.curatePlot). A single panel keeps a
-  # fixed height.
+  # The plot's height follows its width, so each panel stays 1.5 times as
+  # wide as it is tall, with one panel or many, however wide the window is.
+  # A panel is at most as tall as the window allows; on a wide window the
+  # box is then narrower than the page, with blank space to its right
+  # (facet_plot_max_width_css()). data-height is the height, which the page
+  # adds to when a wrapped legend takes more room (window.curatePlot).
   output$curate_plot_holder <- renderUI({
     fs <- holder_shape(); req(!identical(fs, "not yet"))
-    if (is.null(fs)) return(plotly::plotlyOutput("curate_plot", height = "520px"))
     css <- facet_plot_css(fs$rows, fs$cols)
     tags$div(style = "container-type: inline-size;",
       tags$div(class = "curate-plot-box", `data-height` = css,
-               style = paste0("height:", facet_plot_px(isolate(plot_width()), fs$rows, fs$cols),
+               style = paste0("max-width:", facet_plot_max_width_css(fs$cols),
+                              ";height:", facet_plot_px(isolate(plot_width()), fs$rows, fs$cols),
                               "px;height:", css, ";"),
         plotly::plotlyOutput("curate_plot", height = "100%")))
   })
@@ -736,28 +755,24 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
       p <- p + ggplot2::facet_wrap(ggplot2::vars(.data[[fs$col]]), scales = "free_y",
                                    ncol = fs$cols)
 
-    # ggplotly() lays the panels out for the height it is given, the one
-    # the holder gives the plot at this width (see facet_plot_px()). The
-    # plot then takes its width and height from the page.
-    w <- if (faceted) plot_width()
-    h <- if (faceted) facet_plot_px(w, fs$rows, fs$cols)
-    gg <- if (faceted) plotly::ggplotly(p, tooltip = "text", width = w, height = h) else
-      plotly::ggplotly(p, tooltip = "text")
-    # A horizontal legend at the top sits exactly where facet-strip labels are
-    # drawn, hiding the first row of panel headings. When faceted, drop the
-    # legend to the bottom edge of the plot (yref = "container", so it stays
-    # there at any height) and the strip row stays readable; keep it top-left
-    # for the single (unfaceted) view where there is no strip to collide with.
-    if (faceted) {
-      gg <- plotly::layout(gg, dragmode = "select",
-                           margin = list(b = 90),
-                           legend = list(orientation = "h", x = 0.5, xanchor = "center",
-                                         yref = "container", y = 0, yanchor = "bottom"))
-    } else {
-      gg <- plotly::layout(gg, dragmode = "select",
-                           legend = list(orientation = "h", x = 0, y = 1.02,
-                                         xanchor = "left", yanchor = "bottom"))
-    }
+    # ggplotly() lays the panels out for the size it is given, the one the
+    # holder gives the plot at this width (see facet_plot_px()). The plot
+    # then takes its width and height from the page.
+    w <- plot_width()
+    h <- facet_plot_px(w, if (faceted) fs$rows else 1, if (faceted) fs$cols else 1)
+    gg <- plotly::ggplotly(p, tooltip = "text", width = w, height = h)
+    # A horizontal legend at the top would sit where the strip labels are
+    # drawn, hiding the first row of panel headings. The legend goes to the
+    # bottom edge of the plot (yref = "container", so it stays there at any
+    # height), with or without facets. A plot without facets has no strip,
+    # and ggplotly() gives it a smaller top margin; it gets facet_px's, so
+    # the plot has the same fixed parts either way and its one panel the
+    # same shape as one speaker's.
+    gg <- plotly::layout(gg, dragmode = "select",
+                         margin = c(list(b = facet_px$bottom),
+                                    if (!faceted) list(t = facet_px$top)),
+                         legend = list(orientation = "h", x = 0.5, xanchor = "center",
+                                       yref = "container", y = 0, yanchor = "bottom"))
     gg <- plotly::config(gg, displayModeBar = TRUE,
                          modeBarButtonsToAdd = list("select2d", "lasso2d"))
     gg$x$source <- "curate_plot"
@@ -875,7 +890,7 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
         'stroke-linecap=\"round\" stroke-linejoin=\"round\" opacity=\"0.85\"/>';
     }
     function cursor(el, c) { el.querySelectorAll('.nsewdrag').forEach(function(n) { n.style.cursor = c; }); }
-    // A faceted plot's box is as tall as its panels need with 90 pixels
+    // The plot's box is as tall as its panels need with 90 pixels
     // below them for the x axis and the legend (data-height, see
     // facet_plot_css()). plotly makes that margin as tall as the x axis's
     // share plus the legend, so when the legend wraps onto more lines on a
@@ -1040,7 +1055,56 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
           return;
       }
     });
-  }"
+  }
+  // The room the plot has, for the server (curate_plot_room): the width of
+  // the column it sits in (the holder) and the window's height, measured as
+  // CSS's 100vh, which caps the panels (facet_plot_css()). Sent at once the
+  // first time, then a moment after a change. A tab that is shown sends it
+  // at once too, so a window resized while the plot was hidden reaches the
+  // server with the news that the plot is shown, and the plot is drawn
+  // once. Nothing is sent while the plot is hidden. This runs each time
+  // the Curate page is drawn, and watches the holder it has drawn.
+  (function() {
+    var R = window._curateRoom = window._curateRoom || {};
+    function vh() {
+      if (!document.createElement || !document.body || !document.body.appendChild) return 0;
+      if (!R.probe || !R.probe.isConnected) {
+        R.probe = document.createElement('div');
+        R.probe.style.cssText = 'position:fixed;top:0;left:0;width:0;height:100vh;' +
+          'visibility:hidden;pointer-events:none;';
+        document.body.appendChild(R.probe);
+      }
+      return R.probe.getBoundingClientRect().height;
+    }
+    function send() {
+      clearTimeout(R.timer);
+      R.timer = null;
+      var el = document.getElementById('curate_plot_holder');
+      if (!el || !el.getBoundingClientRect || !window.Shiny || !Shiny.setInputValue) return;
+      var w = el.getBoundingClientRect().width, h = vh();
+      if (!(w > 0 && h > 0)) return;
+      R.sent = true;
+      Shiny.setInputValue('curate_plot_room', {w: w, h: h});
+    }
+    function soon() {
+      if (!R.sent) { send(); return; }
+      clearTimeout(R.timer);
+      R.timer = setTimeout(send, 250);
+    }
+    if (!R.listening && window.addEventListener) {
+      R.listening = true;
+      window.addEventListener('resize', soon);
+      if (window.jQuery) window.jQuery(document).on('shown.bs.tab', send);
+    }
+    setTimeout(function() {
+      var el = document.getElementById('curate_plot_holder');
+      if (!el || el === R.el || !window.ResizeObserver) { soon(); return; }
+      if (R.ro) R.ro.disconnect();
+      R.el = el;
+      R.ro = new window.ResizeObserver(soon);
+      R.ro.observe(el);
+    }, 0);
+  })();"
 
   # priority = "event": each box, lasso or click counts, also one that sends
   # the same points as the one before (box a group, Q, box it again); with

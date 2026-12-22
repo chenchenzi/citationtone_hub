@@ -1,10 +1,13 @@
 # shinytone (development version)
 
-* Curate: the panels of a faceted plot (by speaker, by item, or All tones)
-  keep one shape, about 1.5 times as wide as they are tall (a little
-  narrower when the y tick labels are wide), at most 400 and at least 30
-  pixels tall. The plot's height follows its width, so the shape holds
-  however many panels there are and however wide the window is. Before,
+* Curate: the plot's panels keep one shape, about 1.5 times as wide as
+  they are tall (a little narrower when the y tick labels are wide), with
+  one panel or many (by speaker, by item, or All tones). The plot's height
+  follows its width, so the shape holds however many panels there are and
+  however wide the window is. A panel is at least 30 pixels tall and at
+  most as tall as the window allows: on a wide window, one panel (one
+  speaker, or Facet by None) leaves blank space to the right of the plot
+  instead of stretching across it. Before,
   the height was set by the number of rows, and plotly worked out the gaps
   between rows for a smaller plot: with many rows the gaps grew and the
   panels shrank to thin strips that were hard to select on. All panels are
@@ -13,9 +16,9 @@
   is clear of the panel above it on a short plot too, and the y tick
   labels keep their room between columns. Once the window has
   stopped changing, the plot is drawn again at its new width, with its
-  zoom and selection kept. The legend stays at the bottom of the plot; when
-  it wraps onto more lines, the plot grows taller and the panels keep
-  their size.
+  zoom and selection kept. The legend stays at the bottom of the plot,
+  with or without facets; when it wraps onto more lines, the plot grows
+  taller and the panels keep their size.
 * Normalise: a toast names the f0 columns a run replaced when the data
   already had them, as a file saved after an earlier run does. The time
   toast says *Remade* for time columns the data already had. On the

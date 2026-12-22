@@ -822,41 +822,68 @@ plotly_facet_ncol <- function(n, max_cols = 3) {
 }
 
 # ---------------------------------------------------------------------------
-# The height of a faceted ggplot that plotly draws, so that each panel keeps
-# one shape at any page width: `ratio` times as wide as it is tall, up to
-# `max_panel` pixels tall (so that one or two panels on a wide page do not
-# run off the screen) and at least `min_panel` (so that a very narrow plot
-# still has room for its panels). The height is the fixed parts (margins and
-# the gaps between rows) plus the panels, whose height follows their width.
-# facet_px holds those fixed parts in pixels, as ggplotly() draws the app's
-# facet plots with the legend below: margins of 42 at the top, 90 at the
-# bottom (axis and legend), about 58 on the left and 11 on the right, 48
-# between columns (the y tick labels) and 45 between rows (the strip, and
-# room so that a strip is clear of the panel above). plotly_even_facets()
-# (below) makes the gaps at least these sizes, and wider where the y tick
-# labels need more room. The left margin also grows with the width of the
-# y tick labels, so the shape is close to `ratio`, not exact.
+# The height of a ggplotly() plot of one or more panels (Curate's), so
+# that each panel keeps one shape at any page size: `ratio` times as wide
+# as it is tall, and at least `min_panel` pixels tall (so that a very narrow
+# plot still has room for its panels). The height is the fixed parts
+# (margins and the gaps between rows) plus the panels, whose height follows
+# their width. facet_px holds those fixed parts in pixels, as ggplotly()
+# draws the app's facet plots with the legend below: margins of 42 at the
+# top, 90 at the bottom (axis and legend), about 58 on the left and 11 on
+# the right, 48 between columns (the y tick labels) and 45 between rows
+# (the strip, and room so that a strip is clear of the panel above).
+# plotly_even_facets() (below) makes the gaps at least these sizes, and
+# wider where the y tick labels need more room. The left margin also grows
+# with the width of the y tick labels, so the shape is close to `ratio`,
+# not exact.
+# A panel is at most as tall as the window allows (facet_panel_cap_css: the
+# window's height less the plot's margins and room for the page's
+# navigation bar, and at least 300 pixels), so that one or two panels on a
+# wide page keep their shape on the screen. The page does that in CSS: the
+# box the plot sits in is at most as wide as panels of that height need
+# (facet_plot_max_width_css()), and narrower than the page when the window
+# is wide, with blank space to its right.
 # facet_plot_css() is the height as a CSS calc() on the width of the box
 # the plot sits in (100cqw), so the browser keeps the shape as the window
 # changes. That box needs container-type: inline-size. A legend that wraps
 # onto more lines needs a taller bottom margin than 90, and on a very
 # narrow plot it can be taller than the panels; the page then makes the
 # box taller (window.curatePlot in curate_ui.R).
-# facet_plot_px() is the height at one width: ggplotly() lays the plot out
-# for it, and it is the height in browsers without cqw.
+# facet_plot_px() is the height at one width, the width the page gives the
+# plot: ggplotly() lays the plot out for it, and it is the height in
+# browsers without cqw. It needs no cap of its own: where the window's cap
+# applies, the box is as wide as panels of that height need.
+# facet_plot_box_px() is the width of that box in pixels, from the width of
+# the column it sits in and the window's height, as the page reports them.
+# So the server knows the width a plot of a new number of columns will
+# have before the page has drawn its box.
 # ---------------------------------------------------------------------------
 facet_px <- list(top = 42, bottom = 90, left = 58, right = 11, col_gap = 48, row_gap = 45)
-facet_plot_px <- function(width, rows, cols, ratio = 1.5, min_panel = 30, max_panel = 400) {
+facet_cap_px <- list(least = 300, less = facet_px$top + facet_px$bottom + 120)
+facet_panel_cap_css <- sprintf("max(%gpx, 100vh - %gpx)", facet_cap_px$least, facet_cap_px$less)
+facet_plot_box_px <- function(column, window_h, cols, ratio = 1.5) {
+  f <- facet_px
+  cap <- max(facet_cap_px$least, window_h - facet_cap_px$less)
+  min(column, cols * ratio * cap + f$left + f$right + (cols - 1) * f$col_gap)
+}
+facet_plot_px <- function(width, rows, cols, ratio = 1.5, min_panel = 30, max_panel = Inf) {
   f <- facet_px
   panel_w <- (width - f$left - f$right - (cols - 1) * f$col_gap) / cols
   panel_h <- min(max(panel_w / ratio, min_panel), max_panel)
   round(f$top + f$bottom + (rows - 1) * f$row_gap + rows * panel_h)
 }
-facet_plot_css <- function(rows, cols, ratio = 1.5, min_panel = 30, max_panel = 400) {
+facet_plot_css <- function(rows, cols, ratio = 1.5, min_panel = 30, max_panel = facet_panel_cap_css) {
   f <- facet_px
-  sprintf("calc(%gpx + %d * clamp(%gpx, %.5f * (100cqw - %gpx), %gpx))",
+  if (is.numeric(max_panel)) max_panel <- sprintf("%gpx", max_panel)
+  sprintf("calc(%gpx + %d * clamp(%gpx, %.5f * (100cqw - %gpx), %s))",
           f$top + f$bottom + (rows - 1) * f$row_gap, as.integer(rows), min_panel,
           1 / (cols * ratio), f$left + f$right + (cols - 1) * f$col_gap, max_panel)
+}
+facet_plot_max_width_css <- function(cols, ratio = 1.5, max_panel = facet_panel_cap_css) {
+  f <- facet_px
+  if (is.numeric(max_panel)) max_panel <- sprintf("%gpx", max_panel)
+  sprintf("calc(%g * %s + %gpx)", cols * ratio, max_panel,
+          f$left + f$right + (cols - 1) * f$col_gap)
 }
 
 # ---------------------------------------------------------------------------
