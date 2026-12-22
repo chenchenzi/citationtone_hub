@@ -2,6 +2,16 @@
 
 ## shinytone (development version)
 
+- Curate: the panels of a faceted plot (by speaker, by item, or All
+  tones) keep one shape, 1.5 times as wide as they are tall and at most
+  400 pixels tall. The plot’s height follows its width, so the shape
+  holds however many panels there are and however wide the window is.
+  Before, the height was set by the number of rows, and plotly worked
+  out the gaps between rows for a smaller plot: with many rows the gaps
+  grew and the panels shrank to thin strips that were hard to select on.
+  All panels are now the same size (plotly made the first and last row
+  and column larger), a strip no longer touches the panel above it, and
+  the legend stays at the bottom of the plot.
 - Normalise: a toast names the f0 columns a run replaced when the data
   already had them, as a file saved after an earlier run does. The time
   toast says *Remade* for time columns the data already had. On the
