@@ -447,8 +447,9 @@ chao_to_letters <- function(x) {
 #' late rise between the same levels get the same digits. So for a rise or
 #' a fall the function also reports how much of the movement is done at the
 #' middle of the contour. `move` is the change from onset to offset, and
-#' `progress` is the share of it covered at 50% of the time axis, which on
-#' the axes of [compute_mean_contour()], [normalise_time_token()] and
+#' `progress` is the share of it covered halfway between `start_at` and
+#' `end_at`. By default this is 0.5 on the time axis, which on the axes of
+#' [compute_mean_contour()], [normalise_time_token()] and
 #' [normalise_time_landmarks()] is halfway between the first and last f0:
 #' 0.5 for a movement spread evenly over the contour, 0 for a contour that
 #' stays level until 50% and then moves, and 1 for one that has finished
@@ -534,8 +535,8 @@ chao_to_letters <- function(x) {
 #'   the turn (see Details).
 #' * `move`: the change from onset to offset, in Chao units on the
 #'   reference-line scale (positive for a rise, negative for a fall).
-#' * `progress`, `timing`: the share of `move` done at 50% of the time
-#'   axis, and its name, `"early"` (above 0.75), `"mid"` or `"late"` (below
+#' * `progress`, `timing`: the share of `move` done halfway between
+#'   `start_at` and `end_at` (0.5 by default), and its name, `"early"` (above 0.75), `"mid"` or `"late"` (below
 #'   0.25). `NA` for a movement under half a unit or a sampled turning
 #'   point (see Details).
 #' * `t_first`, `t_last`: the first and last time at which the tone's

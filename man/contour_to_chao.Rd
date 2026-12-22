@@ -73,8 +73,8 @@ it exceeds \code{threshold}; it adds a middle digit where that digit shows
 the turn (see Details).
 \item \code{move}: the change from onset to offset, in Chao units on the
 reference-line scale (positive for a rise, negative for a fall).
-\item \code{progress}, \code{timing}: the share of \code{move} done at 50\% of the time
-axis, and its name, \code{"early"} (above 0.75), \code{"mid"} or \code{"late"} (below
+\item \code{progress}, \code{timing}: the share of \code{move} done halfway between
+\code{start_at} and \code{end_at} (0.5 by default), and its name, \code{"early"} (above 0.75), \code{"mid"} or \code{"late"} (below
 0.25). \code{NA} for a movement under half a unit or a sampled turning
 point (see Details).
 \item \code{t_first}, \code{t_last}: the first and last time at which the tone's
@@ -207,8 +207,9 @@ The numerals give pitch levels, not when a contour moves: an early and a
 late rise between the same levels get the same digits. So for a rise or
 a fall the function also reports how much of the movement is done at the
 middle of the contour. \code{move} is the change from onset to offset, and
-\code{progress} is the share of it covered at 50\% of the time axis, which on
-the axes of \code{\link[=compute_mean_contour]{compute_mean_contour()}}, \code{\link[=normalise_time_token]{normalise_time_token()}} and
+\code{progress} is the share of it covered halfway between \code{start_at} and
+\code{end_at}. By default this is 0.5 on the time axis, which on the axes of
+\code{\link[=compute_mean_contour]{compute_mean_contour()}}, \code{\link[=normalise_time_token]{normalise_time_token()}} and
 \code{\link[=normalise_time_landmarks]{normalise_time_landmarks()}} is halfway between the first and last f0:
 0.5 for a movement spread evenly over the contour, 0 for a contour that
 stays level until 50\% and then moves, and 1 for one that has finished

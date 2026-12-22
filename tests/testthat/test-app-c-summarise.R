@@ -369,7 +369,7 @@ test_that("Summarise marks a tone whose contour does not reach 0 or 1 (F5)", {
                   start_cols = shiny::reactive(list(token = "token", time = "time", f0 = "f0")))
   shiny::testServer(srv, {
     guide <- sum_html(output$summarise_guide)
-    expect_match(guide, "halfway between its first and last f0 (0.5 on the time axis)", fixed = TRUE)
+    expect_match(guide, "done at the middle of the part read, halfway between <em>Start at</em> and <em>End at</em>", fixed = TRUE)
     expect_match(guide, "<em>late 0.11</em> means that only 11% of the rise or fall is done by the middle", fixed = TRUE)
     expect_match(guide, "A dash means that the tone has a turning point or moves by less than 0.5 Chao units.", fixed = TRUE)
     expect_match(guide, "which runs from each syllable's first f0 (0) to its last f0 (1)", fixed = TRUE)
