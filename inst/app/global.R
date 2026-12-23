@@ -836,13 +836,14 @@ plotly_facet_ncol <- function(n, max_cols = 3) {
 # wider where the y tick labels need more room. The left margin also grows
 # with the width of the y tick labels, so the shape is close to `ratio`,
 # not exact.
-# A panel is at most as tall as the window allows (facet_panel_cap_css: the
-# window's height less the plot's margins and room for the page's
-# navigation bar, and at least 300 pixels), so that one or two panels on a
-# wide page keep their shape on the screen. The page does that in CSS: the
-# box the plot sits in is at most as wide as panels of that height need
-# (facet_plot_max_width_css()), and narrower than the page when the window
-# is wide, with blank space to its right.
+# A panel is at most three quarters as tall as the window allows
+# (facet_panel_cap_css: 0.75 times the window's height less the plot's
+# margins and room for the page's navigation bar, and at least 300
+# pixels), so that one or two panels on a wide page keep their shape and
+# the whole plot fits on the screen, with the controls above it. The page
+# does that in CSS: the box the plot sits in is at most as wide as panels
+# of that height need (facet_plot_max_width_css()), and narrower than the
+# page when the window is wide, with blank space to its right.
 # facet_plot_css() is the height as a CSS calc() on the width of the box
 # the plot sits in (100cqw), so the browser keeps the shape as the window
 # changes. That box needs container-type: inline-size. A legend that wraps
@@ -859,12 +860,15 @@ plotly_facet_ncol <- function(n, max_cols = 3) {
 # have before the page has drawn its box.
 # ---------------------------------------------------------------------------
 facet_px <- list(top = 42, bottom = 90, left = 58, right = 11, col_gap = 48, row_gap = 45)
-facet_cap_px <- list(least = 300, less = facet_px$top + facet_px$bottom + 120)
-facet_panel_cap_css <- sprintf("max(%gpx, 100vh - %gpx)", facet_cap_px$least, facet_cap_px$less)
+facet_cap_px <- list(least = 300, share = 0.75, less = facet_px$top + facet_px$bottom + 120)
+facet_panel_cap_css <- sprintf("max(%gpx, %g * (100vh - %gpx))",
+                               facet_cap_px$least, facet_cap_px$share, facet_cap_px$less)
+facet_panel_cap_px <- function(window_h) {
+  max(facet_cap_px$least, facet_cap_px$share * (window_h - facet_cap_px$less))
+}
 facet_plot_box_px <- function(column, window_h, cols, ratio = 1.5) {
   f <- facet_px
-  cap <- max(facet_cap_px$least, window_h - facet_cap_px$less)
-  min(column, cols * ratio * cap + f$left + f$right + (cols - 1) * f$col_gap)
+  min(column, cols * ratio * facet_panel_cap_px(window_h) + f$left + f$right + (cols - 1) * f$col_gap)
 }
 facet_plot_px <- function(width, rows, cols, ratio = 1.5, min_panel = 30, max_panel = Inf) {
   f <- facet_px

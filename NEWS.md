@@ -5,7 +5,8 @@
   one panel or many (by speaker, by item, or All tones). The plot's height
   follows its width, so the shape holds however many panels there are and
   however wide the window is. A panel is at least 30 pixels tall and at
-  most as tall as the window allows: on a wide window, one panel (one
+  most three quarters as tall as the window allows, so a plot of one panel
+  fits on the screen with room to spare. On a wide window, one panel (one
   speaker, or Facet by None) leaves blank space to the right of the plot
   instead of stretching across it. Before,
   the height was set by the number of rows, and plotly worked out the gaps

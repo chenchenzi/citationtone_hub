@@ -675,8 +675,10 @@ curate_ui <- function(input, output, session, dataset_in, normalised_data = NULL
 
   # The plot's height follows its width, so each panel stays 1.5 times as
   # wide as it is tall, with one panel or many, however wide the window is.
-  # A panel is at most as tall as the window allows; on a wide window the
-  # box is then narrower than the page, with blank space to its right
+  # A panel is at most three quarters as tall as the window allows, so a
+  # plot of one panel fits on the screen with room to spare; on a wide
+  # window the box is then narrower than the page, with blank space to its
+  # right
   # (facet_plot_max_width_css()). data-height is the height, which the page
   # adds to when a wrapped legend takes more room (window.curatePlot).
   output$curate_plot_holder <- renderUI({

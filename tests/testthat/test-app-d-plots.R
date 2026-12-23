@@ -794,19 +794,21 @@ test_that("Curate's faceted plot keeps one panel shape: equal panels, a height t
   expect_equal(panel(1000, 5, 3)[["w"]] / panel(1000, 5, 3)[["h"]], 1.5, tolerance = 0.01)
   expect_equal(panel(1600, 1, 1)[["w"]] / panel(1600, 1, 1)[["h"]], 1.5, tolerance = 0.01)
   # The CSS height is the same formula on the box's width (100cqw), with a
-  # panel at most as tall as the window allows (100vh)
+  # panel at most three quarters as tall as the window allows (100vh)
   css <- env$facet_plot_css(5, 3)
   expect_match(css, "^calc\\(.*100cqw.*\\)$")
   expect_true(endsWith(css, paste0(env$facet_panel_cap_css, "))")))
   num <- as.numeric(regmatches(css, gregexpr("[0-9.]+", css))[[1]])
-  # calc(A px + rows * clamp(min px, k * (100cqw - B px), max(C px, 100vh - D px)))
-  cap <- function(vh) max(num[7], vh - num[9])
+  # calc(A px + rows * clamp(min px, k * (100cqw - B px), max(C px, s * (100vh - D px))))
+  cap <- function(vh) max(num[7], num[8] * (vh - num[10]))
   at <- function(w, vh) num[1] + num[2] * min(max(num[4] * (w - num[6]), num[3]), cap(vh))
   for (w in c(200, 600, 1000, 1600, 2600)) for (vh in c(400, 900, 1300))
     expect_lt(abs(at(w, vh) - env$facet_plot_px(w, 5, 3, max_panel = cap(vh))), 1)
-  # The cap: the window's height less the plot's margins and 120 pixels for
-  # the page's navigation bar, and at least 300 pixels
-  expect_identical(c(num[7], num[9]), c(300, f$top + f$bottom + 120))
+  # The cap: three quarters of the window's height less the plot's margins
+  # and 120 pixels for the page's navigation bar, and at least 300 pixels;
+  # the server's facet_panel_cap_px() is the same
+  expect_identical(c(num[7], num[8], num[10]), c(300, 0.75, f$top + f$bottom + 120))
+  for (vh in c(300, 652, 900, 994, 1440)) expect_equal(env$facet_panel_cap_px(vh), cap(vh))
   # Where the cap applies, the box is as wide as panels of that height need,
   # so the height from the width alone (the server's) is the browser's
   for (cols in 1:3) {
@@ -814,9 +816,9 @@ test_that("Curate's faceted plot keeps one panel shape: equal panels, a height t
     expect_true(startsWith(mw, paste0("calc(", cols * 1.5, " * ", env$facet_panel_cap_css, " + ")))
     expect_match(mw, " \\+ [0-9]+px\\)$")
     m <- as.numeric(regmatches(mw, gregexpr("[0-9.]+", mw))[[1]])
-    # calc(k * max(C px, 100vh - D px) + B px)
+    # calc(k * max(C px, s * (100vh - D px)) + B px)
     for (vh in c(400, 900, 1300)) {
-      W <- m[1] * max(m[2], vh - m[4]) + m[5]
+      W <- m[1] * max(m[2], m[3] * (vh - m[5])) + m[6]
       for (rows in 1:3)
         expect_lt(abs(env$facet_plot_px(W, rows, cols) -
                       (f$top + f$bottom + (rows - 1) * f$row_gap + rows * cap(vh))), 1)
@@ -1015,28 +1017,29 @@ test_that("Curate lays a plot out at once for the width of its new box", {
                                   .package = "plotly")
   # The box's width from the column's width and the window's height: one
   # column of panels is capped by the window's height (panels at most
-  # 1000 - 252 = 748 tall: 1.5 * 748 + 69 = 1191), three columns are not
-  cap <- 1000 - f$top - f$bottom - 120
+  # 0.75 * (1000 - 252) = 561 tall: 1.5 * 561 + 69 = 910.5), three columns
+  # are not
+  cap <- 0.75 * (1000 - f$top - f$bottom - 120)
   expect_equal(env$facet_plot_box_px(1666.5, 1000, 1), 1.5 * cap + f$left + f$right)
   expect_equal(env$facet_plot_box_px(1666.5, 1000, 3), 1666.5)
   expect_equal(env$facet_plot_box_px(800, 1000, 1), 800)
   expect_equal(env$facet_plot_box_px(1666.5, 400, 1), 1.5 * 300 + f$left + f$right)  # at least 300
   # Two or three columns capped by a short window: their gaps count too
-  # (panels at most 700 - 252 = 448 tall)
-  expect_equal(env$facet_plot_box_px(1666.5, 700, 2), 3 * 448 + f$left + f$right + f$col_gap)
-  expect_equal(env$facet_plot_box_px(5000, 700, 3), 4.5 * 448 + f$left + f$right + 2 * f$col_gap)
+  # (panels at most 0.75 * (800 - 252) = 411 tall)
+  expect_equal(env$facet_plot_box_px(1666.5, 800, 2), 3 * 411 + f$left + f$right + f$col_gap)
+  expect_equal(env$facet_plot_box_px(5000, 800, 3), 4.5 * 411 + f$left + f$right + 2 * f$col_gap)
   # The same width as the box's CSS max-width, min(column, max-width), at
   # any column, window height and number of columns
   for (cols in 1:3) {
     m <- as.numeric(regmatches(env$facet_plot_max_width_css(cols),
                                gregexpr("[0-9.]+", env$facet_plot_max_width_css(cols)))[[1]])
-    # calc(K * max(least px, 100vh - less px) + B px)
-    for (vh in c(300, 552, 700, 1000, 1440)) for (col in c(400, 900, 1666.5, 4000))
+    # calc(K * max(least px, s * (100vh - less px)) + B px)
+    for (vh in c(300, 652, 700, 1000, 1440)) for (col in c(400, 900, 1666.5, 4000))
       expect_equal(env$facet_plot_box_px(col, vh, cols),
-                   min(col, m[1] * max(m[2], vh - m[4]) + m[5]), label = paste(cols, vh, col))
+                   min(col, m[1] * max(m[2], m[3] * (vh - m[5])) + m[6]), label = paste(cols, vh, col))
   }
   # The CSS has the same numbers
-  expect_identical(env$facet_panel_cap_css, sprintf("max(300px, 100vh - %gpx)", 1000 - cap))
+  expect_identical(env$facet_panel_cap_css, "max(300px, 0.75 * (100vh - 252px))")
   mk <- function(tok, item, base) data.frame(
     token = tok, time = round(0.005 + 0.01 * (0:5), 4), f0 = base + 0:5, speaker = "S1",
     item = item, tone = "T6", stringsAsFactors = FALSE)
