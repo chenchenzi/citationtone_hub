@@ -599,14 +599,13 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         uiOutput("gamm_diagnose_ui"),
         tags$hr(),
         h5("Download"),
-        textInput("gamm_filename", "Enter filename (without extension):",
+        # The name each download on this page starts with. Each plot has its
+        # own button under it; the model's is here.
+        textInput("gamm_filename", "Filename for this page's downloads (without extension):",
                   value = if (!is.null(input$dataset_name) && nzchar(input$dataset_name))
                             paste0(input$dataset_name, "_gamm")
                           else "gamm_plot"),
-        downloadButton("gamm_download", "Download Plot"),
-        div(style = "margin-top: 6px;",
-          downloadButton("gamm_download_model", "Download Model (.rds)")
-        )
+        downloadButton("gamm_download_model", "Download Model (.rds)")
       )
     )
   })
@@ -1778,6 +1777,35 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
   # print and for readers who do not see the colours apart. gamm_line_types
   # starts again after its eighth.
   gamm_line_types <- c("solid", "22", "11", "4212", "72", "421212", "44", "7212")
+
+  # The rows of the key under the plot. ggplot2 puts at most five tones in a
+  # row; with long tone names, durations in brackets or line types, five can
+  # be wider than the saved plot (8 inches), and the key is cut at its
+  # edges. ggplot2 centres the key under the panel, which starts right of
+  # the y axis, so the key stays inside the image while it is no wider than
+  # the panel, about 7 inches. So the key takes as few more rows as keep it
+  # within 7 inches, on the page too. The widths are estimates, in inches,
+  # for the app's theme (base size 16), at or a little above those that
+  # ragg measures: a column of the key takes 0.5 besides its widest label,
+  # 0.28 more with line types; a label 0.095 a character and 0.18 a Chinese,
+  # Japanese or Korean one; the title 1.25 times as much, and
+  # 0.29 besides. ggplot2 fills a key column by column. NULL: ggplot2's own
+  # rows fit.
+  gamm_key_rows <- function(labels, title, types) {
+    n <- length(labels)
+    if (n < 2) return(NULL)
+    wide   <- function(x) nchar(gsub("[^\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]", "", x))
+    text_w <- function(x) 0.095 * (nchar(x) - wide(x)) + 0.18 * wide(x)
+    lw     <- text_w(labels)
+    key_w  <- function(rows)
+      0.29 + 1.25 * text_w(title) +
+        sum(vapply(split(lw, ceiling(seq_len(n) / rows)),
+                   function(w) 0.5 + (if (types) 0.28 else 0) + max(w), numeric(1)))
+    first <- ceiling(n / 5)
+    rows  <- first
+    while (rows < n && key_w(rows) > 7) rows <- rows + 1
+    if (rows > first) rows
+  }
   gamm_prediction_plot <- function(pdat, fit, types = FALSE) {
     cn       <- if (!is.null(fit)) fit$col_names else list()
     f0_var   <- if (!is.null(cn$f0))   cn$f0   else input$gamm_f0_var
@@ -1794,6 +1822,14 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     # Chinese tone names in their traditional order; ggplot2 would sort the
     # labels by code point.
     pdat$tone <- factor(pdat$tone, levels = unique(as.character(pdat$tone)))
+    # With duration x tone, the key gives the duration each tone is drawn at,
+    # in brackets: "2 (0.280)" (gamm_dur_caption_text() says so)
+    at <- attr(pdat, "duration_at")
+    if (length(at)) {
+      lv <- levels(pdat$tone)
+      levels(pdat$tone) <- ifelse(lv %in% names(at),
+                                  paste0(lv, " (", gamm_sig3(at[lv]), ")"), lv)
+    }
     p <- ggplot(pdat, aes(x = time, y = f0_predicted, colour = tone, fill = tone))
     if (seq_axis) {
       if (n_seg > 1) {
@@ -1824,6 +1860,12 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         scale_linetype_manual(values = rep_len(gamm_line_types, nlevels(pdat$tone))) +
         theme(legend.key.width = grid::unit(2.6, "lines"))
     }
+    # The same rows for colour, fill and line type, so the key stays one
+    rows <- gamm_key_rows(levels(pdat$tone), tone_var, types)
+    if (!is.null(rows)) {
+      key <- guide_legend(nrow = rows)
+      p <- p + do.call(guides, c(list(colour = key, fill = key), if (types) list(linetype = key)))
+    }
     if (seq_axis) {
       p <- p + scale_x_continuous(limits = c(0, n_seg), breaks = seq(0, n_seg, by = 0.5))
     }
@@ -1838,33 +1880,41 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
   output$gamm_plot <- renderPlot({
     req(gamm_plot_data())
     gamm_prediction_plot(gamm_plot_data(), gamm_fit_obj(), isTRUE(input$gamm_line_by_tone))
-  }, width = 800, height = 500)
+  }, width = 800, height = 600)
 
   output$gamm_plot_title <- renderUI({
     req(gamm_plot_data())
     tags$h4(style = "margin-top: 18px;", "Predicted tone contours")
   })
+  # Under the title, above the plot: its line types
   output$gamm_plot_options <- renderUI({
     req(gamm_plot_data())
     tagList(
       checkboxInput("gamm_line_by_tone", "Different line type for each tone (for print)",
                     value = isTRUE(isolate(input$gamm_line_by_tone)), width = "100%"),
       if (length(unique(gamm_plot_data()$tone)) > length(gamm_line_types))
-        tags$p(style = "font-size: 0.8rem; color: #6b6b6b;", "The line types repeat after the eighth tone."))
+        tags$p(style = "font-size: 0.8rem; color: #6b6b6b; margin-top: -10px;",
+               "The line types repeat after the eighth tone."))
+  })
+  # Under the plot, its download, as each plot on this page has its own
+  # download button under it
+  output$gamm_plot_download <- renderUI({
+    req(gamm_plot_data())
+    tags$div(style = "margin: 4px 0 12px;", downloadButton("gamm_download", "Download contour plot"))
   })
 
   # Three significant digits, trailing zeros kept (0.250, 12.0, 231)
   gamm_sig3 <- function(x)
     sub("[.]$", "", formatC(signif(x, 3), digits = 3, format = "fg", flag = "#"))
 
-  # With duration x tone: the duration each tone's curve is drawn at
-  # (predict_gamm()'s duration_at), in the column's own units. NULL without.
+  # With duration x tone: each tone's curve is drawn at its median duration
+  # (predict_gamm()'s duration_at), which the key gives in brackets, in the
+  # column's own units (gamm_prediction_plot()). NULL without.
   gamm_dur_caption_text <- function(pdat, fit) {
     at <- attr(pdat, "duration_at")
     if (is.null(pdat) || !length(at) || is.null(fit)) return(NULL)
-    sprintf("Each tone is drawn at its own median duration (%s). %s.",
-            fit$col_names$duration,
-            paste0(names(at), ": ", gamm_sig3(at), collapse = ", "))
+    sprintf("Each tone is drawn at its own median duration (%s), in brackets in the key.",
+            fit$col_names$duration)
   }
 
   # Under the plot, the line above
@@ -1875,12 +1925,10 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
   })
 
   # A saved plot has no line under it, so the PNG gets that line as a
-  # caption, wrapped to the plot's width. A tone and its duration ("2: 0.280")
-  # stay on one line.
+  # caption, wrapped to the plot's width
   gamm_png_caption <- function(txt, width = 90) {
     if (is.null(txt)) return(NULL)
-    lines <- gsub("\001", " ", strwrap(gsub(": ", ":\001", txt), width), fixed = TRUE)
-    labs(caption = paste(lines, collapse = "\n"))
+    labs(caption = paste(strwrap(txt, width), collapse = "\n"))
   }
 
   # The x axis of a small-panel plot. On a sequential landmark axis: a
@@ -2342,7 +2390,7 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       cap <- gamm_png_caption(gamm_dur_caption_text(gamm_plot_data(), gamm_fit_obj()))
       # Each line of the caption makes the image a little taller
       extra <- if (is.null(cap)) 0 else 0.25 * length(strsplit(cap$caption, "\n")[[1]])
-      ggsave(file, plot = p + cap, width = 8, height = 5 + extra, dpi = 300)
+      ggsave(file, plot = p + cap, width = 8, height = 6 + extra, dpi = 300)
       showNotification(paste("Plot saved as", paste0(input$gamm_filename, ".png")),
                        type = "message", duration = 4)
     }

@@ -102,6 +102,11 @@ test_that("GAMM: the token and f0 menus default to the Start columns; normalised
     # Time keeps its own default
     expect_identical(gamm_c_selected(html, "gamm_time_var"), "time")
     expect_match(html, 'id="gamm_f0_note"', fixed = TRUE)
+    # The sidebar names the page's downloads and saves the model; each plot's
+    # download is under the plot
+    expect_match(html, "Filename for this page's downloads (without extension):", fixed = TRUE)
+    expect_match(html, 'id="gamm_download_model"', fixed = TRUE)
+    expect_no_match(html, 'id="gamm_download"', fixed = TRUE)
 
     # Normalised data: its f0_st comes first, as before
     nd <- d
@@ -586,7 +591,7 @@ test_that("GAMM: Duration x tone reaches the fit, the tables, the caption and th
   med <- vapply(split(tok$dur, tok$tone), stats::median, numeric(1))
 
   for (st in c("difference", "separate")) {
-    srv <- gamm_c_server(d)
+    srv <- gamm_c_server(d, plots = TRUE)
     shiny::testServer(srv$server, {
       inp <- utils::modifyList(gamm_c_fit_inputs, list(
         gamm_dur_var = "dur", gamm_dur_by_tone = TRUE, gamm_smooth_type = st,
@@ -605,13 +610,16 @@ test_that("GAMM: Duration x tone reaches the fit, the tables, the caption and th
       expect_false(any(grepl(".duration", sm, fixed = TRUE)), info = st)
       expect_match(gamm_c_html(output$gamm_summary), ti_by, fixed = TRUE, info = st)
 
-      # The curves: each tone at its own median duration, named in the caption
+      # The curves: each tone at its own median duration, in brackets in
+      # the key, as the line under the plot says
       curves <- gamm_plot_data()
       expect_equal(attr(curves, "duration_at"), med, info = st)
       cap <- gamm_c_html(output$gamm_dur_caption)
-      expect_match(cap, sprintf("Each tone is drawn at its own median duration (dur). T1: %s, T2: %s.",
-                                gamm_sig3(med[["T1"]]), gamm_sig3(med[["T2"]])),
+      expect_match(cap, "Each tone is drawn at its own median duration (dur), in brackets in the key.",
                    fixed = TRUE, info = st)
+      key <- levels(ggplot2::ggplot_build(gamm_prediction_plot(curves, gamm_fit_obj()))$plot$data$tone)
+      expect_identical(key, sprintf("%s (%s)", c("T1", "T2"),
+                                    c(gamm_sig3(med[["T1"]]), gamm_sig3(med[["T2"]]))), info = st)
 
       # The R code fits the same model and draws the same curves
       session$setInputs(dataset_name = sub("[.]csv$", "", csv), gamm_show_code = 1)
@@ -883,17 +891,18 @@ test_that("GAMM: Duration x tone adds the duration plot; the R code draws it and
     expect_identical(b$layout$panel_params[[1]]$x$get_labels(), c("0", "0.5", "1"))
     expect_s3_class(p$theme$panel.spacing.x, "unit")
 
-    # The saved main plot gives the durations as a caption, a tone and its
-    # duration on one line, and is taller for it
+    # The saved main plot says what the key's brackets are, as a caption
+    # wrapped to the plot's width, and is taller for it
     txt <- gamm_dur_caption_text(gamm_plot_data(), fit)
-    expect_match(txt, "^Each tone is drawn at its own median duration \\(dur\\)\\. T1: ")
-    cap <- gamm_png_caption(paste(txt, txt), width = 40)$caption
-    expect_false(any(grepl(":$", strsplit(cap, "\n")[[1]])))
-    expect_identical(gsub("\n", " ", cap), paste(txt, txt))
+    expect_identical(txt, "Each tone is drawn at its own median duration (dur), in brackets in the key.")
+    cap <- gamm_png_caption(txt, width = 40)$caption
+    expect_length(strsplit(cap, "\n")[[1]], 2)
+    expect_identical(gsub("\n", " ", cap), txt)
     session$setInputs(gamm_filename = "toy")
     png_path <- output$gamm_download
     hdr <- readBin(png_path, "raw", 24)
-    expect_gt(sum(as.integer(hdr[21:24]) * 256^(3:0)), 1500)
+    # 6 inches at 300 dpi without a caption
+    expect_gt(sum(as.integer(hdr[21:24]) * 256^(3:0)), 1800)
 
     # The duration curves and the heatmaps download as they are on the page
     # (800 pixels wide there, at 72 to the inch), at 300 dpi
@@ -1778,11 +1787,16 @@ test_that("GAMM: the tone contour plot has a title and, when ticked, a line type
   shiny::testServer(gamm_c_server(d, plots = TRUE)$server, {
     expect_error(output$gamm_plot_title, class = "shiny.silent.error")
     expect_error(output$gamm_plot_options, class = "shiny.silent.error")
+    expect_error(output$gamm_plot_download, class = "shiny.silent.error")
     do.call(session$setInputs, gamm_c_fit_inputs)
     session$setInputs(gamm_button = 1, gamm_filename = "x", dataset_name = sub("[.]csv$", "", csv))
     expect_match(gamm_c_html(output$gamm_plot_title), "Predicted tone contours", fixed = TRUE)
     expect_match(gamm_c_html(output$gamm_plot_options), "Different line type for each tone (for print)", fixed = TRUE)
     expect_no_match(gamm_c_html(output$gamm_plot_options), "checked", fixed = TRUE)
+    # The plot's download is under it, named for the plot, not in the sidebar
+    expect_match(gamm_c_html(output$gamm_plot_download), 'id="gamm_download"', fixed = TRUE)
+    expect_match(gamm_c_html(output$gamm_plot_download), "Download contour plot", fixed = TRUE)
+    expect_no_match(gamm_c_html(output$gamm_plot_options), "gamm_download", fixed = TRUE)
 
     expect_no_match(gamm_c_html(output$gamm_plot_options), "repeat after", fixed = TRUE)
     lines <- function(...) {
@@ -1806,6 +1820,35 @@ test_that("GAMM: the tone contour plot has a title and, when ticked, a line type
     session$flushReact()
     expect_identical(as.character(lines(types = TRUE)$linetype), gamm_line_types[c(1:8, 1)])
     expect_match(gamm_c_html(output$gamm_plot_options), "The line types repeat after the eighth tone.", fixed = TRUE)
+
+    # The key takes more rows only when ggplot2's own (at most five tones in
+    # a row) would be wider than the saved plot. Nine tones with durations
+    # in brackets and line types take three rows, in one key; six numbered
+    # tones keep ggplot2's two
+    dur <- function(x) paste0(x, " (0.280)")
+    yue <- c("\u9634\u5e73", "\u9634\u4e0a", "\u9634\u53bb", "\u9633\u5e73", "\u9633\u4e0a",
+             "\u9633\u53bb", "\u4e0a\u9634\u5165", "\u4e0b\u9634\u5165", "\u9633\u5165")
+    expect_null(gamm_key_rows(dur(1:6), "tone", TRUE))
+    expect_null(gamm_key_rows(as.character(1:9), "tone", TRUE))
+    expect_identical(gamm_key_rows(dur(yue), "tone", FALSE), 3)
+    expect_null(gamm_key_rows(yue, "tone", TRUE))
+    expect_identical(gamm_key_rows(dur(yue), "tone", TRUE), 3)
+    expect_identical(gamm_key_rows(dur(yue[1:4]), "tone", TRUE), 2)
+    expect_identical(gamm_key_rows(dur(paste0("T", 1:5)), "tone", FALSE), 2)
+    expect_null(gamm_key_rows(dur(1), "tone", TRUE))
+    key_rows <- function(p) {
+      grDevices::pdf(NULL); on.exit(grDevices::dev.off())
+      g    <- ggplot2::ggplotGrob(p)
+      box  <- g$grobs[[which(grepl("^guide-box", g$layout$name) &
+                             !vapply(g$grobs, inherits, TRUE, "zeroGrob"))]]
+      legs <- box$grobs[box$layout$name == "guides"]
+      nm   <- legs[[1]]$layout$name
+      c(keys = length(legs), rows = length(unique(sub("^key-(\\d+)-.*", "\\1", nm[grepl("^key-.*-bg$", nm)]))))
+    }
+    attr(many, "duration_at") <- stats::setNames(rep(0.28, 9), paste0("T", 1:9))
+    expect_identical(key_rows(gamm_prediction_plot(many, gamm_fit_obj(), types = TRUE)), c(keys = 1L, rows = 3L))
+    expect_identical(key_rows(gamm_prediction_plot(old, gamm_fit_obj(), types = TRUE)),
+                     c(keys = 1L, rows = as.integer(ceiling(length(tones) / 5))))
     gamm_plot_data(old)
     session$flushReact()
 

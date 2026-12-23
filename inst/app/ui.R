@@ -2050,11 +2050,12 @@ ui <- fluidPage(
                                                tags$div(class = "plot-spinner-wrap",
                                                  uiOutput("gamm_summary"),
                                                  uiOutput("gamm_plot_title"),
-                                                 plotOutput("gamm_plot", height = "500px", width = "800px"),
+                                                 uiOutput("gamm_plot_options"),
+                                                 plotOutput("gamm_plot", height = "600px", width = "800px"),
                                                  tags$div(class = "plot-spinner")
                                                ),
                                                uiOutput("gamm_dur_caption"),
-                                               uiOutput("gamm_plot_options"),
+                                               uiOutput("gamm_plot_download"),
                                                uiOutput("gamm_dur_effect_ui"),
                                                uiOutput("gamm_pairs_ui"),
                                                uiOutput("gamm_compare_ui"),
@@ -2068,6 +2069,7 @@ ui <- fluidPage(
                                                  plotOutput("summarise_plot", height = "auto", width = "auto"),
                                                  tags$div(class = "plot-spinner")
                                                ),
+                                               uiOutput("sum_plot_download"),
                                                uiOutput("summarise_r_code"))
                           )
                         )

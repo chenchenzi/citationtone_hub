@@ -579,12 +579,23 @@ test_that("Summarise reads the part of the contours from Start at to End at", {
   f <- withr::local_tempfile(fileext = ".csv")
   utils::write.csv(d, f, row.names = FALSE)
   shiny::testServer(sum_bind(env, dataset = shiny::reactiveVal(d)), {
+    # Before a conversion, no plot and so no plot download
+    expect_error(output$sum_plot_download, class = "shiny.silent.error")
     session$setInputs(sum_source = "raw_hz", dataset_name = sub("\\.csv$", "", f), sum_filename = "x",
                       sum_raw_token_var = "rec", sum_raw_f0_var = "f0", sum_raw_time_var = "time",
                       sum_raw_tone_var = "tone", sum_raw_speaker_var = "speaker",
                       sum_start_at = 0, sum_end_at = 100, sum_button = 1, sum_show_code = 1)
     tab <- function() utils::read.csv(output$sum_download_csv, check.names = FALSE,
                                       colClasses = "character")
+    # The table's download is under the table, the plot's under the plot; the
+    # sidebar names them
+    expect_match(sum_html(output$summarise_summary), 'id="sum_download_csv"', fixed = TRUE)
+    expect_match(sum_html(output$summarise_summary), "Download table (CSV)", fixed = TRUE)
+    expect_match(sum_html(output$sum_plot_download), 'id="sum_download_plot"', fixed = TRUE)
+    expect_match(sum_html(output$sum_plot_download), "Download plot", fixed = TRUE)
+    side <- sum_html(output$ui_summarise)
+    expect_match(side, "Filename for this page's downloads (without extension):", fixed = TRUE)
+    expect_no_match(side, "sum_download_", fixed = TRUE)
     # The whole contour: as contour_to_chao() by default, and no cut in the code
     whole <- contour_to_chao(mc)
     expect_identical(tab()$`Ref Numeral`, whole$refline)

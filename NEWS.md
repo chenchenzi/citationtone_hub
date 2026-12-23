@@ -20,6 +20,15 @@
   zoom and selection kept. The legend stays at the bottom of the plot,
   with or without facets; when it wraps onto more lines, the plot grows
   taller and the panels keep their size.
+* GAMM: the box for a line type for each tone is under the title of the
+  predicted tone contours, above the plot. With *Duration × tone*, the key
+  gives each tone's median duration in brackets, as "2 (0.280)", in place
+  of a list of them under the plot. The plot is taller: 800 × 600 pixels
+  on the page, 8 × 6 inches when saved. Its download button is under it,
+  and the sidebar keeps the file name that the page's downloads share.
+* Summarise: the table and the plot each have a download button under
+  them, *Download table (CSV)* and *Download plot*. Before, both were in
+  the sidebar, where it was not clear what they saved.
 * Normalise: a toast names the f0 columns a run replaced when the data
   already had them, as a file saved after an earlier run does. The time
   toast says *Remade* for time columns the data already had. On the

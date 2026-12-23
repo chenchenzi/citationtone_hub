@@ -364,15 +364,13 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         tags$hr(),
 
         # --- Download ---
+        # The name each download on this page starts with. The table and the
+        # plot each have their own button under them.
         h5("Download"),
-        textInput("sum_filename", "Enter filename (without extension):",
+        textInput("sum_filename", "Filename for this page's downloads (without extension):",
                   value = if (!is.null(input$dataset_name) && nzchar(input$dataset_name))
                             paste0(input$dataset_name, "_summary")
-                          else "chao_summary"),
-        downloadButton("sum_download_csv", "Download CSV"),
-        div(style = "margin-top: 6px;",
-          downloadButton("sum_download_plot", "Download Plot")
-        )
+                          else "chao_summary")
       )
     )
   })
@@ -1096,7 +1094,10 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         whole_note,
         turn_note,
         drop_note,
-        edge_note
+        edge_note,
+        # Under the table and its notes, the table's download
+        tags$div(style = "margin-top: 10px;",
+          downloadButton("sum_download_csv", "Download table (CSV)"))
       )
     )
   })
@@ -1162,6 +1163,12 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
   output$summarise_plot <- renderPlot({
     draw_sum_plot()
   }, height = function() { if (!is.null(sum_norm_contours())) 440 else 1 })
+
+  # Under the plot, its download
+  output$sum_plot_download <- renderUI({
+    req(sum_norm_contours())
+    tags$div(style = "margin: 6px 0 12px;", downloadButton("sum_download_plot", "Download plot"))
+  })
 
   # --- Download handlers ---
   output$sum_download_csv <- downloadHandler(
