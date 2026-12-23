@@ -7,20 +7,31 @@
   with one panel or many (by speaker, by item, or All tones). The plot’s
   height follows its width, so the shape holds however many panels there
   are and however wide the window is. A panel is at least 30 pixels tall
-  and at most as tall as the window allows: on a wide window, one panel
-  (one speaker, or Facet by None) leaves blank space to the right of the
-  plot instead of stretching across it. Before, the height was set by
-  the number of rows, and plotly worked out the gaps between rows for a
-  smaller plot: with many rows the gaps grew and the panels shrank to
-  thin strips that were hard to select on. All panels are now the same
-  size (plotly made the first and last row and column larger), and the
-  gaps between them keep their size in pixels, so a strip is clear of
-  the panel above it on a short plot too, and the y tick labels keep
+  and at most three quarters as tall as the window allows, so a plot of
+  one panel fits on the screen with room to spare. On a wide window, one
+  panel (one speaker, or Facet by None) leaves blank space to the right
+  of the plot instead of stretching across it. Before, the height was
+  set by the number of rows, and plotly worked out the gaps between rows
+  for a smaller plot: with many rows the gaps grew and the panels shrank
+  to thin strips that were hard to select on. All panels are now the
+  same size (plotly made the first and last row and column larger), and
+  the gaps between them keep their size in pixels, so a strip is clear
+  of the panel above it on a short plot too, and the y tick labels keep
   their room between columns. Once the window has stopped changing, the
   plot is drawn again at its new width, with its zoom and selection
   kept. The legend stays at the bottom of the plot, with or without
   facets; when it wraps onto more lines, the plot grows taller and the
   panels keep their size.
+- GAMM: the box for a line type for each tone is under the title of the
+  predicted tone contours, above the plot. With *Duration × tone*, the
+  key gives each tone’s median duration in brackets, as “2 (0.280)”, in
+  place of a list of them under the plot. The plot is taller: 800 × 600
+  pixels on the page, 8 × 6 inches when saved. Its download button is
+  under it, and the sidebar keeps the file name that the page’s
+  downloads share.
+- Summarise: the table and the plot each have a download button under
+  them, *Download table (CSV)* and *Download plot*. Before, both were in
+  the sidebar, where it was not clear what they saved.
 - Normalise: a toast names the f0 columns a run replaced when the data
   already had them, as a file saved after an earlier run does. The time
   toast says *Remade* for time columns the data already had. On the
