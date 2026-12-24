@@ -770,9 +770,14 @@ server <- function(input, output, session) {
   # f0 processing tab modules
   fp_start_ui(input, output, session, fp_audio_data)
   # F0 Extraction returns the function its downloads use to add landmark and
-  # metadata columns, so F0 Correction's downloads carry the same columns.
-  fp_decorate_download <- fp_extraction_ui(input, output, session, fp_audio_data, fp_f0_data, fp_pitch_candidates, fp_metadata, fp_corrected_data)
-  fp_correction_ui(input, output, session, fp_audio_data, fp_f0_data, fp_pitch_candidates, fp_corrected_data, fp_decorate_download)
+  # metadata columns, so F0 Correction's downloads carry the same columns,
+  # and the metadata of each extracted token and the per-token columns of a
+  # loaded f0 CSV, which F0 Correction's speaker and tone filter reads.
+  fp_ext <- fp_extraction_ui(input, output, session, fp_audio_data, fp_f0_data, fp_pitch_candidates, fp_metadata, fp_corrected_data)
+  fp_correction_ui(input, output, session, fp_audio_data, fp_f0_data, fp_pitch_candidates, fp_corrected_data,
+                   fp_decorate_download = fp_ext$decorate,
+                   fp_token_metadata = fp_ext$token_metadata,
+                   fp_file_columns = fp_ext$file_columns)
   fp_praat_script_ui(input, output, session)
 
   # Feature-card navigation from the About tab.

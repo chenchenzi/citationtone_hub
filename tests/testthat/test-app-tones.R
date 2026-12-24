@@ -735,12 +735,14 @@ test_that("F0 Correction's Keep tones list and discard breakdown use one tone or
     cs <- one_order[[nm]]
     toks <- paste0("tok", seq_along(cs$x))
     flagged <- data.frame(token = toks, speaker = "S1", tone = cs$x, stringsAsFactors = FALSE)
-    # tokX has no row in the flagged-token CSV: "(no metadata)", last
+    # tokX has no row in the flagged-token CSV: "(no metadata)", last, in
+    # the keep-list and the breakdown
     f0 <- data.frame(token = rep(c(toks, "tokX"), each = 3), time = rep(1:3 / 100, length(toks) + 1),
                      f0 = 200, stringsAsFactors = FALSE)
     srv <- bind_module(env, "fp_correction_ui", fp_audio_data = shiny::reactiveVal(NULL),
                        fp_f0_data = shiny::reactiveVal(f0), fp_pitch_candidates = NULL,
                        fp_corrected_data = NULL, fp_decorate_download = NULL,
+                       fp_token_metadata = NULL, fp_file_columns = NULL,
                        showNotification = function(...) invisible(NULL))
     quiet_events(shiny::testServer(srv, {
       fp_flagged_raw(flagged)
@@ -748,7 +750,8 @@ test_that("F0 Correction's Keep tones list and discard breakdown use one tone or
                         fp_corr_speaker_col = "")
       html <- paste(as.character(output$fp_corr_tone_keep_picker$html), collapse = " ")
       boxes <- regmatches(html, gregexpr('<input[^>]*type="checkbox"[^>]*>', html))[[1]]
-      expect_identical(sub('.*value="([^"]*)".*', "\\1", boxes), cs$want, info = nm)
+      expect_identical(sub('.*value="([^"]*)".*', "\\1", boxes), c(cs$want, "(no metadata)"),
+                       info = nm)
       # Tone only, then speaker x tone: the tone columns in the same order
       expect_identical(th_text(discard_breakdown_ui(toks[1])),
                        c("Tone", cs$want, "(no metadata)", "All"), info = nm)

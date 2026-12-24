@@ -73,7 +73,7 @@ fp_extraction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
       # ---- Metadata (optional) ----
       h5("Metadata"),
       tags$p(style = "color: #777; font-size: 0.8rem; margin-bottom: 6px;",
-        "Attach metadata to each audio file so the downloaded dataframe is ready for F0 Analysis."),
+        "Attach metadata to each audio file. The download then carries it for F0 Analysis, and F0 Correction can filter tokens by it."),
       radioButtons("fp_meta_source", NULL,
                    choices = c("None"                    = "none",
                                "Upload metadata CSV"     = "csv",
@@ -1384,6 +1384,37 @@ fp_extraction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
   })
   outputOptions(output, "fp_f0_csv_col_pickers", suspendWhenHidden = FALSE)
 
+  # The per-token columns of the loaded f0 CSV `df` for the tokens of `out`
+  # (see fp_file_cols above). The token, time and f0 columns, the edit
+  # history and the export's computed columns are left out. Values are
+  # compared in their own type; only each token's first value is turned
+  # into text.
+  file_token_columns <- function(df, out, tcol, scol, fcol) {
+    own  <- c("token", "time", "f0", "f0_corrected", "f0_original", "edited",
+              "token_dropped", "intensity", "intensity_db", "rms", "energy",
+              "n_missing", "has_gap", "point", "time_prop", "voiced_run")
+    cand <- setdiff(names(df)[!(tolower(names(df)) %in% own)], c(tcol, scol, fcol))
+    if (!length(cand) || nrow(out) == 0) return(NULL)
+    toks <- unique(as.character(out$token))
+    tok  <- as.character(df[[tcol]])
+    rows <- tok %in% toks
+    tid  <- match(tok[rows], toks)
+    # A token's first value, or NULL when a token has two values
+    one_per_token <- function(v) {
+      v  <- v[rows]
+      nn <- !is.na(v)
+      if (is.character(v)) nn <- nn & nzchar(trimws(v))
+      if (!any(nn)) return(NULL)
+      t <- tid[nn]; v <- v[nn]
+      f <- match(seq_along(toks), t)   # each token's first row with a value
+      if (any(v != v[f[t]])) NULL else as.character(v[f])
+    }
+    cols <- Filter(Negate(is.null), lapply(stats::setNames(cand, cand),
+                                           function(cl) one_per_token(df[[cl]])))
+    if (!length(cols)) return(NULL)
+    data.frame(token = toks, cols, stringsAsFactors = FALSE, check.names = FALSE)
+  }
+
   # Auto-load fp_f0_data whenever the CSV + column picks are valid and audio
   # is uploaded.
   observe({
@@ -1510,6 +1541,8 @@ fp_extraction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
     # Only fire the success toast when fp_f0_data is actually changing.
     cur <- isolate(fp_f0_data())
     same <- !is.null(cur) && identical(cur, out)
+    if (!same || is.null(isolate(fp_file_cols())))
+      fp_file_cols(file_token_columns(df, out, tcol, scol, fcol))
     fp_f0_data(out)
     if (!is.null(fp_pitch_candidates)) fp_pitch_candidates(list())
     if (!same) {
@@ -1569,6 +1602,7 @@ fp_extraction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
       # Wipe any previous extraction so the user sees a clean transition,
       # and announce that work has started (the progress bar can be subtle).
       fp_f0_data(NULL)
+      fp_file_cols(NULL)
       showNotification(sprintf("Running wrassp extraction on %d file(s)…", nrow(wavs)),
                        type = "message", duration = 3, id = "fp_extract_starting")
 
@@ -1636,6 +1670,7 @@ fp_extraction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
 
       # Wipe any previous extraction and announce start.
       fp_f0_data(NULL)
+      fp_file_cols(NULL)
       showNotification(sprintf("Parsing %d Praat pitch file(s)…", nrow(has_praat)),
                        type = "message", duration = 3, id = "fp_extract_starting")
 
@@ -1792,6 +1827,36 @@ fp_extraction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
     }
     d
   }
+
+  # The active metadata with one row per extracted token, for F0
+  # Correction's speaker and tone filter (server.R hands it over), so that
+  # filter needs no upload. Its "matched" attribute counts the tokens the
+  # metadata covers. NULL with no metadata or no extracted f0.
+  fp_token_metadata <- reactive({
+    f0 <- fp_f0_data()
+    md <- if (!is.null(fp_metadata)) fp_metadata() else NULL
+    keycol <- active_keycol()
+    if (is.null(f0) || nrow(f0) == 0 || is.null(md) || nrow(md) == 0 ||
+        is.null(keycol) || !(keycol %in% names(md))) return(NULL)
+    toks <- data.frame(token = unique(as.character(f0$token)), stringsAsFactors = FALSE)
+    res <- tryCatch(metadata_join(toks, md, keycol,
+                                  strip_ext = isTRUE(input$fp_meta_strip_ext)),
+                    error = function(e) NULL)
+    if (is.null(res)) return(NULL)
+    out <- res$joined
+    attr(out, "matched") <- if (is.null(res$matched)) 0L else res$matched
+    out
+  })
+
+  # The columns of the f0 CSV loaded in "Upload existing f0 CSV" mode that
+  # hold one value per token, one row per extracted token, for the same
+  # filter. A resumed all_correctedf0.csv holds the metadata its download
+  # added, and other f0 files often hold speaker or tone columns; the user
+  # picks which is which in F0 Correction. Set by the CSV loader together
+  # with fp_f0_data and cleared when Run extraction replaces it, so they
+  # follow the f0 data, not the f0 source radio. NULL with no such column.
+  fp_file_cols <- reactiveVal(NULL)
+  fp_file_columns <- reactive(fp_file_cols())
 
   # ---- Results area ----
   output$fp_extraction_results <- renderUI({
@@ -2048,6 +2113,10 @@ fp_extraction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
     }
   )
 
-  # Returned for F0 Correction's downloads (see fp_decorate_download above).
-  invisible(fp_decorate_download)
+  # Returned for F0 Correction: the function its downloads use (see
+  # fp_decorate_download above), the metadata of each extracted token, and
+  # the per-token columns of a loaded f0 CSV.
+  invisible(list(decorate = fp_decorate_download,
+                 token_metadata = fp_token_metadata,
+                 file_columns = fp_file_columns))
 }

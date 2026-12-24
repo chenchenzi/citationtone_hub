@@ -469,8 +469,9 @@ test_that("the F0 Correction filter pickers and notes say variable, not column",
               "Tone category variable (optional)",
               "Values of this variable must match the audio file basenames ",
               "Loaded CSV: %d rows, %d columns. Pick the token variable below.",
-              "tone variables picked in the filter", "variables from the dropdowns.",
-              "speaker / tone variables.")) {
+              "tone variables picked in the filter",
+              "Upload the CSV and pick its token ID variable.",
+              "variables under Filter by speaker or tone. They come from")) {
     expect_true(s %in% strs, label = s)
   }
   for (o in c("Token column", "Speaker column", "Tone column", "this column",

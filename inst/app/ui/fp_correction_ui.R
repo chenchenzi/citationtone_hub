@@ -57,7 +57,9 @@ fit_tier_label <- function(s, avail, size = 14) {
 fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
                              fp_pitch_candidates = NULL,
                              fp_corrected_data = NULL,
-                             fp_decorate_download = NULL) {
+                             fp_decorate_download = NULL,
+                             fp_token_metadata = NULL,
+                             fp_file_columns = NULL) {
 
   # ---- Reactive state ----
   # Named list: token -> data.frame(time, f0)  (corrected contour)
@@ -823,13 +825,28 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
                      title = "Next token  (.)")
       ),
 
-      # ---- CSV-based filters (collapsible, optional) ----
-      # Filters that need an uploaded Inspect-tab CSV: flagged-token
-      # subset, speaker keep-list, tone keep-list. All AND together with
-      # the edit-status filter below and with each other.
+      # ---- Speaker / tone filter (collapsible, optional) ----
+      # Reads the metadata added in F0 Extraction and the per-token columns
+      # of an f0 CSV loaded there, so it needs no upload, then the
+      # Inspect-tab CSV of the drawer below. All filters AND together.
       tags$details(style = "margin-top: 8px; margin-bottom: 4px;",
         tags$summary(style = "cursor:pointer; font-size: 0.85rem; color: #4a7868; font-weight: 600;",
-                     icon("filter"), " Filter by speaker, tone, or potential f0 artefacts"),
+                     icon("filter"), " Filter by speaker or tone"),
+        div(style = "padding: 6px 0 0 0;",
+          uiOutput("fp_corr_group_source_note"),
+          uiOutput("fp_corr_speaker_col_picker"),
+          uiOutput("fp_corr_speaker_keep_picker"),
+          uiOutput("fp_corr_tone_col_picker"),
+          uiOutput("fp_corr_tone_keep_picker")
+        )
+      ),
+
+      # ---- Artefact filter (collapsible, optional) ----
+      # Needs an uploaded Inspect-tab CSV: flagged-token subset, flag types
+      # and the bulk discard.
+      tags$details(style = "margin-top: 4px; margin-bottom: 4px;",
+        tags$summary(style = "cursor:pointer; font-size: 0.85rem; color: #4a7868; font-weight: 600;",
+                     icon("triangle-exclamation"), " Filter by potential f0 artefacts"),
         div(style = "padding: 6px 0 0 0;",
           fileInput("fp_corr_flagged_csv", NULL,
                     accept = c(".csv", "text/csv"),
@@ -838,10 +855,6 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
             HTML("Either the <strong>full</strong> or the <strong>flagged-only</strong> ",
                  "download from the Inspect tab works.")),
           uiOutput("fp_corr_flagged_col_picker"),
-          uiOutput("fp_corr_speaker_col_picker"),
-          uiOutput("fp_corr_speaker_keep_picker"),
-          uiOutput("fp_corr_tone_col_picker"),
-          uiOutput("fp_corr_tone_keep_picker"),
           uiOutput("fp_corr_flag_type_picker"),
           checkboxInput("fp_corr_only_flagged",
                         "Only show flagged tokens", value = FALSE),
@@ -884,7 +897,7 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
       tags$div(style = "margin-top: 4px;",
         actionButton("fp_corr_clear_filters", "Clear filters",
                      icon = icon("filter-circle-xmark"),
-                     title = "Reset all filters (CSV stays uploaded)",
+                     title = "Reset all filters. An uploaded CSV stays loaded.",
                      class = "btn-sm")
       ),
 
@@ -1143,8 +1156,9 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
     df <- fp_f0_data()
     n_all <- if (is.null(df)) 0L else length(unique(as.character(df$token)))
     showNotification(
-      sprintf("Filters cleared. Now showing all %d token%s (the uploaded CSV stays loaded).",
-              n_all, if (n_all == 1L) "" else "s"),
+      sprintf("Filters cleared. Now showing all %d token%s%s.",
+              n_all, if (n_all == 1L) "" else "s",
+              if (!is.null(fp_flagged_raw())) " (the uploaded CSV stays loaded)" else ""),
       type = "message", duration = 4)
   })
 
@@ -1192,55 +1206,126 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
     )
   })
 
-  # ---- Speaker column picker (optional) ----
-  output$fp_corr_speaker_col_picker <- renderUI({
-    df <- fp_flagged_raw()
-    if (is.null(df)) return(NULL)
-    cols <- c("(none)" = "", names(df))
-    guess <- names(df)[grepl("^(speaker|spk|talker|subject|participant)$",
-                             names(df), ignore.case = TRUE)]
-    default <- if (length(guess)) guess[1] else ""
-    selectInput("fp_corr_speaker_col",
-                "Speaker variable (optional)",
-                choices = cols, selected = default, width = "100%")
+  # ---- Speaker / tone filter: where its variables come from ----
+  # Read in this order, so the filter needs no upload when F0 Extraction
+  # has them: the metadata added in F0 Extraction, one row per extracted
+  # token (NULL when there is none, or it matches no token); the columns of
+  # an f0 CSV loaded there that hold one value per token, such as those of a
+  # resumed all_correctedf0.csv; the uploaded Inspect-tab CSV. A variable in
+  # more than one is read from the first.
+  corr_meta <- reactive({
+    md <- if (is.function(fp_token_metadata)) fp_token_metadata() else NULL
+    if (is.null(md) || nrow(md) == 0 || !("token" %in% names(md)) ||
+        !isTRUE(attr(md, "matched") > 0)) return(NULL)
+    md
+  })
+  corr_file <- reactive({
+    fc <- if (is.function(fp_file_columns)) fp_file_columns() else NULL
+    if (is.null(fc) || nrow(fc) == 0 || !("token" %in% names(fc)) || ncol(fc) < 2) return(NULL)
+    fc
+  })
+  meta_vars <- function(md) if (is.null(md)) character(0) else setdiff(names(md), "token")
+  group_vars <- reactive({
+    raw <- fp_flagged_raw()
+    unique(c(meta_vars(corr_meta()), meta_vars(corr_file()), if (!is.null(raw)) names(raw)))
   })
 
-  # ---- Speaker keep-list (only when speaker column is picked) ----
-  output$fp_corr_speaker_keep_picker <- renderUI({
-    df <- fp_flagged_raw()
-    col <- input$fp_corr_speaker_col
-    if (is.null(df) || is.null(col) || !nzchar(col) || !(col %in% names(df))) return(NULL)
-    levs <- sort(unique(as.character(df[[col]])))
-    levs <- levs[!is.na(levs) & nzchar(levs)]
-    checkboxGroupInput("fp_corr_speaker_keep",
-                       "Keep speakers:",
-                       choices = levs, selected = levs, inline = TRUE)
+  # The value of `col` for each extracted token, named by token: NA where
+  # the token has no row or an empty value. NULL when no source has `col`.
+  # The sources are checked in order, so a variable F0 Extraction holds
+  # does not depend on the Inspect-tab CSV and its pickers.
+  group_values_of <- function(col) {
+    df <- fp_f0_data()
+    if (is.null(df) || is.null(col) || !nzchar(col)) return(NULL)
+    toks <- unique(as.character(df$token))
+    pick <- function(tok, val, key_of) {
+      ok  <- !is.na(tok) & !is.na(val) & nzchar(trimws(val))
+      tok <- key_of(tok[ok]); val <- val[ok]
+      first <- !duplicated(tok)   # one row per token: the CSV has one per frame
+      stats::setNames(val[first][match(key_of(toks), tok[first])], toks)
+    }
+    md <- corr_meta()
+    if (col %in% meta_vars(md))
+      return(pick(as.character(md$token), as.character(md[[col]]), identity))
+    fc <- corr_file()
+    if (col %in% meta_vars(fc))
+      return(pick(as.character(fc$token), as.character(fc[[col]]), identity))
+    raw <- fp_flagged_raw()
+    key <- input$fp_corr_flagged_col
+    if (is.null(raw) || !(col %in% names(raw)) || is.null(key) || !(key %in% names(raw)))
+      return(NULL)
+    strip <- isTRUE(input$fp_corr_strip_ext)
+    pick(as.character(raw[[key]]), as.character(raw[[col]]),
+         function(x) make_corr_key(x, strip))
+  }
+  corr_speaker_values <- reactive(group_values_of(input$fp_corr_speaker_col))
+  corr_tone_values    <- reactive(group_values_of(input$fp_corr_tone_col))
+  # Tokens with no value for the variable, in the keep-lists and the
+  # discard breakdown
+  NO_GROUP <- "(no metadata)"
+
+  output$fp_corr_group_source_note <- renderUI({
+    md     <- if (is.function(fp_token_metadata)) fp_token_metadata() else NULL
+    has_md <- !is.null(corr_meta())
+    from <- c(if (has_md) "the metadata added in F0 Extraction",
+              if (!is.null(corr_file()))
+                if (has_md) "the f0 CSV loaded there" else "the f0 CSV loaded in F0 Extraction",
+              if (!is.null(fp_flagged_raw())) "the Inspect-tab CSV below")
+    srcs <- if (length(from) > 1)
+      paste(paste(from[-length(from)], collapse = ", "), "and", from[length(from)])
+    else from
+    more <- if (length(from) == 2) " A variable in both is read from the first."
+            else if (length(from) > 2) " A variable in more than one is read from the first."
+            else ""
+    txt <- if (!is.null(md) && !has_md)
+      paste0("The metadata added in F0 Extraction matches none of the extracted ",
+             "tokens. Check its filename column there.",
+             if (length(from)) paste0(" The variables come from ", srcs, ".", more))
+    else if (length(from))
+      paste0("From ", srcs, ".", more)
+    else
+      paste("Add metadata in F0 Extraction, from the filenames or a CSV, and its",
+            "variables show here. An Inspect-tab CSV uploaded below works too.")
+    tags$div(style = "color: #888; font-size: 0.75rem; font-style: italic; margin-bottom: 6px;", txt)
   })
 
-  # ---- Tone column picker (optional) ----
-  output$fp_corr_tone_col_picker <- renderUI({
-    df <- fp_flagged_raw()
-    if (is.null(df)) return(NULL)
-    cols <- c("(none)" = "", names(df))
-    guess <- names(df)[grepl("^(tone|tone_cat|tonecat|category|tonal_category)$",
-                             names(df), ignore.case = TRUE)]
-    default <- if (length(guess)) guess[1] else ""
-    selectInput("fp_corr_tone_col",
-                "Tone category variable (optional)",
-                choices = cols, selected = default, width = "100%")
-  })
+  # A variable picker guesses its variable while the user has not picked
+  # one, so a guess follows the choices (say, filename parts named after the
+  # first render). A pick of the user's, "(none)" included, is kept when the
+  # choices change, as long as it is still one of them. `auto_pick` holds
+  # what each picker last chose by itself.
+  auto_pick <- new.env()
+  group_col_picker <- function(id, label, pattern) {
+    vars <- group_vars()
+    if (length(vars) == 0) return(NULL)
+    cur   <- isolate(input[[id]])
+    guess <- vars[grepl(pattern, vars, ignore.case = TRUE)]
+    guess <- if (length(guess)) guess[1] else ""
+    users <- !is.null(cur) && !identical(cur, auto_pick[[id]]) && (cur == "" || cur %in% vars)
+    sel <- if (users) cur else guess
+    if (!users) auto_pick[[id]] <- sel
+    selectInput(id, label, choices = c("(none)" = "", vars), selected = sel, width = "100%")
+  }
+  # Keep-list for one variable: its values over the extracted tokens, all
+  # ticked, then "(no metadata)" when some tokens have no value.
+  group_keep_picker <- function(id, label, v, tone = FALSE) {
+    if (is.null(v)) return(NULL)
+    lv   <- unique(v[!is.na(v)])
+    levs <- if (tone) sort_tones(lv) else sort(lv)   # tones in the F0 Analysis order
+    if (anyNA(v)) levs <- c(levs, NO_GROUP)
+    checkboxGroupInput(id, label, choices = levs, selected = levs, inline = TRUE)
+  }
 
-  # ---- Tone keep-list (only when tone column is picked) ----
-  output$fp_corr_tone_keep_picker <- renderUI({
-    df <- fp_flagged_raw()
-    col <- input$fp_corr_tone_col
-    if (is.null(df) || is.null(col) || !nzchar(col) || !(col %in% names(df))) return(NULL)
-    levs <- sort_tones(df[[col]])   # the tone order of the F0 Analysis tabs
-    levs <- levs[!is.na(levs) & nzchar(levs)]
-    checkboxGroupInput("fp_corr_tone_keep",
-                       "Keep tones:",
-                       choices = levs, selected = levs, inline = TRUE)
-  })
+  output$fp_corr_speaker_col_picker <- renderUI(
+    group_col_picker("fp_corr_speaker_col", "Speaker variable (optional)",
+                     "^(speaker|spk|talker|subject|participant)$"))
+  output$fp_corr_speaker_keep_picker <- renderUI(
+    group_keep_picker("fp_corr_speaker_keep", "Keep speakers:", corr_speaker_values()))
+  output$fp_corr_tone_col_picker <- renderUI(
+    group_col_picker("fp_corr_tone_col", "Tone category variable (optional)",
+                     "^(tone|tone_cat|tonecat|category|tonal_category)$"))
+  output$fp_corr_tone_keep_picker <- renderUI(
+    group_keep_picker("fp_corr_tone_keep", "Keep tones:", corr_tone_values(), tone = TRUE))
 
   # ---- Flag-type keep-list (only when the CSV carries flag_notes) ----
   output$fp_corr_flag_type_picker <- renderUI({
@@ -1260,9 +1345,10 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
 
   # The filter drawer's child uiOutputs sit inside a <details> element that is
   # closed on first render. Without suspendWhenHidden = FALSE, Shiny suspends
-  # them and skips re-evaluation when fp_flagged_raw() updates (CSV upload),
-  # so the speaker / tone column pickers never appear.
+  # them and skips re-evaluation when fp_flagged_raw() (CSV upload) or the
+  # F0 Extraction metadata updates, so the speaker / tone pickers never appear.
   outputOptions(output, "fp_corr_flagged_col_picker",  suspendWhenHidden = FALSE)
+  outputOptions(output, "fp_corr_group_source_note",   suspendWhenHidden = FALSE)
   outputOptions(output, "fp_corr_speaker_col_picker",  suspendWhenHidden = FALSE)
   outputOptions(output, "fp_corr_speaker_keep_picker", suspendWhenHidden = FALSE)
   outputOptions(output, "fp_corr_tone_col_picker",     suspendWhenHidden = FALSE)
@@ -1492,8 +1578,10 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
   # Filters AND together (intersected with the set of extracted tokens):
   #   - flagged-tokens checkbox (token IDs from the CSV's token column)
   #   - flag-type keep-list (when the CSV carries flag_notes)
-  #   - speaker keep-list (when a speaker column is picked)
-  #   - tone keep-list    (when a tone column is picked)
+  #   - speaker keep-list (when a speaker variable is picked, from the
+  #     metadata added in F0 Extraction, the f0 CSV loaded there, or the
+  #     Inspect-tab CSV; see group_values_of())
+  #   - tone keep-list    (same, for the tone variable)
   #   - edit status, then discard status
   # All comparisons normalise via make_corr_key() so case + extension
   # differences don't cause silent mismatches.
@@ -1504,9 +1592,6 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
     strip_ext <- isTRUE(input$fp_corr_strip_ext)
     all_key <- make_corr_key(all_t, strip_ext)
     keep <- all_t
-
-    raw       <- fp_flagged_raw()
-    token_col <- input$fp_corr_flagged_col
 
     # 1) Flagged-tokens checkbox
     if (isTRUE(input$fp_corr_only_flagged)) {
@@ -1526,33 +1611,22 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
       all_key <- make_corr_key(keep, strip_ext)
     }
 
-    # 3) Speaker keep-list, applied only when both the column AND the keep-list
-    # input have been registered. NULL means "input not loaded yet" (transient
-    # state right after CSV upload before the keep-list renderUI completes);
-    # we skip the filter so the dropdown doesn't briefly empty out. An empty
-    # character(0) means "user actively unchecked all", which DOES filter to
-    # nothing — we honour that.
-    spk_col  <- input$fp_corr_speaker_col
-    spk_keep <- input$fp_corr_speaker_keep
-    if (!is.null(raw) && !is.null(spk_col) && nzchar(spk_col) &&
-        spk_col %in% names(raw) && !is.null(token_col) && token_col %in% names(raw) &&
-        !is.null(spk_keep)) {
-      m  <- as.character(raw[[spk_col]]) %in% spk_keep
-      ok <- make_corr_key(unique(as.character(raw[[token_col]])[m]), strip_ext)
-      keep <- keep[all_key %in% ok]
-      all_key <- make_corr_key(keep, strip_ext)
+    # 3) Speaker and 4) tone keep-lists, from the metadata added in F0
+    # Extraction, the f0 CSV loaded there, or the Inspect-tab CSV (see
+    # group_values_of()). Applied
+    # only once the variable AND its keep-list are registered. A NULL
+    # keep-list is skipped: just after a pick, before the keep-list
+    # renderUI completes, so the dropdown doesn't briefly empty out, and
+    # when every box is unticked, as Shiny reports an empty checkbox group
+    # as NULL. Tokens with no value are "(no metadata)" in the keep-list.
+    by_group <- function(vals, kept) {
+      if (is.null(vals) || is.null(kept)) return(keep)
+      g <- unname(vals[as.character(keep)])
+      g[is.na(g)] <- NO_GROUP
+      keep[g %in% kept]
     }
-
-    # 4) Tone keep-list, same logic
-    tone_col  <- input$fp_corr_tone_col
-    tone_keep <- input$fp_corr_tone_keep
-    if (!is.null(raw) && !is.null(tone_col) && nzchar(tone_col) &&
-        tone_col %in% names(raw) && !is.null(token_col) && token_col %in% names(raw) &&
-        !is.null(tone_keep)) {
-      m  <- as.character(raw[[tone_col]]) %in% tone_keep
-      ok <- make_corr_key(unique(as.character(raw[[token_col]])[m]), strip_ext)
-      keep <- keep[all_key %in% ok]
-    }
+    keep <- by_group(corr_speaker_values(), input$fp_corr_speaker_keep)
+    keep <- by_group(corr_tone_values(),    input$fp_corr_tone_keep)
 
     # 5) Edit-status filter ("All" / "Only unedited" / "Only edited").
     # Uses the combined set of edited tokens (in-session + uploaded CSV),
@@ -1598,8 +1672,14 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
       # Data exists but the active filter(s) exclude everything.
       active <- character(0)
       if (isTRUE(input$fp_corr_only_flagged)) active <- c(active, "flagged list")
-      if (!is.null(input$fp_corr_speaker_col) && nzchar(input$fp_corr_speaker_col)) active <- c(active, "speaker")
-      if (!is.null(input$fp_corr_tone_col)    && nzchar(input$fp_corr_tone_col))    active <- c(active, "tone")
+      # A speaker or tone variable counts only when its keep-list hides a value
+      hides <- function(vals, kept) {
+        if (is.null(vals) || is.null(kept)) return(FALSE)
+        levs <- unique(c(vals[!is.na(vals)], if (anyNA(vals)) NO_GROUP))
+        !all(levs %in% kept)
+      }
+      if (hides(corr_speaker_values(), input$fp_corr_speaker_keep)) active <- c(active, "speaker")
+      if (hides(corr_tone_values(),    input$fp_corr_tone_keep))    active <- c(active, "tone")
       if (!is.null(flag_type_keys()))         active <- c(active, "flag type")
       if (!is.null(input$fp_corr_edit_filter) && input$fp_corr_edit_filter != "all")
         active <- c(active, "edit status")
@@ -3236,13 +3316,14 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
                      tags$span(style = "color: #b08a35; font-weight: 400; font-size: 0.82rem;",
                                "(click to expand)")),
         tags$p(style = "margin: 10px 0 0 0; color: #5a4d2c; font-size: 0.88rem;",
-          "Each filter reads from a column in a CSV you upload. ",
-          tags$strong("Speaker and tone"), " come from your audio metadata; ",
-          tags$strong("potential f0 artefacts"),
-          " (tokens that pitch-tracking may have got wrong, e.g. octave ",
-          "jumps or out-of-range values) come from the ",
+          tags$strong("Speaker and tone"),
+          " come from the metadata added in F0 Extraction, or from the f0 CSV ",
+          "loaded there, with no upload here. ",
+          tags$strong("Potential f0 artefacts"),
+          " (tokens that pitch tracking may have got wrong, such as octave ",
+          "jumps or out-of-range values) come from a CSV you download from the ",
           tags$span(class = "tab-chip", "Inspect"),
-          " tab in F0 Analysis."),
+          " tab in F0 Analysis and upload here."),
         tags$div(class = "resume-flow",
 
           # ----- Step 1: Extract + tag metadata -----
@@ -3300,10 +3381,12 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
               tags$span(class = "tab-chip", "F0 Correction")),
             tags$ol(class = "resume-steps",
               tags$li("Open the ",
-                      tags$strong("Filter by speaker, tone, or potential f0 artefacts"),
+                      tags$strong("Filter by potential f0 artefacts"),
                       " drawer in the sidebar."),
-              tags$li("Upload the CSV. Pick the speaker / tone / token ",
-                      "variables from the dropdowns."),
+              tags$li("Upload the CSV and pick its token ID variable."),
+              tags$li("The speaker and tone filter needs no upload. Under ",
+                      tags$strong("Filter by speaker or tone"),
+                      ", it reads the metadata from Step 1."),
               tags$li("Filters become live, and tokens with frame-level ",
                       "artefact flags get a ",
                       tags$strong("●"),
@@ -3325,8 +3408,9 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
             "border-radius: 4px; font-size: 0.85rem; color: #5a4d2c;"),
           tags$strong(icon("bolt"), " Shortcut:"),
           " if you only need ", tags$em("speaker"), " or ",
-          tags$em("tone"), " filtering (no artefact flagging), skip step 2. ",
-          "Upload the metadata-tagged CSV from step 1 directly in step 3."
+          tags$em("tone"), " filtering (no artefact flagging), skip steps 2 ",
+          "and 3. ", tags$strong("Filter by speaker or tone"),
+          " reads the metadata from step 1."
         )
       ),
 
@@ -3387,7 +3471,7 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
               tags$span(class = "tab-chip", "F0 Correction")),
             tags$ol(class = "resume-steps",
               tags$li(nows("Upload the CSV in the ",
-                           tags$strong("Filter by speaker, tone, or potential f0 artefacts"),
+                           tags$strong("Filter by potential f0 artefacts"),
                            " drawer.")),
               tags$li(nows("Optionally untick some ",
                            tags$strong("Keep flag types"),
@@ -4005,31 +4089,18 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
   # that tone goes unrepresented for that speaker. The breakdown shows
   # dropped / total per group so this is visible before (confirm modal) and
   # after (Breakdown button) a bulk discard. Groups come from the speaker /
-  # tone columns picked for the flagged-token CSV in the filter drawer —
-  # the extracted f0 data itself carries no speaker / tone columns.
+  # tone variables picked under "Filter by speaker or tone": the metadata
+  # added in F0 Extraction, the f0 CSV loaded there, or the Inspect-tab CSV
+  # (see group_values_of()).
   corr_group_map <- reactive({
-    df  <- fp_flagged_raw()
-    col <- input$fp_corr_flagged_col
-    if (is.null(df) || is.null(col) || !nzchar(col) || !(col %in% names(df)))
-      return(NULL)
-    scol <- input$fp_corr_speaker_col
-    tcol <- input$fp_corr_tone_col
-    has_s <- !is.null(scol) && nzchar(scol) && scol %in% names(df)
-    has_t <- !is.null(tcol) && nzchar(tcol) && tcol %in% names(df)
-    if (!has_s && !has_t) return(NULL)
-    map <- data.frame(
-      key     = make_corr_key(df[[col]], isTRUE(input$fp_corr_strip_ext)),
-      speaker = if (has_s) as.character(df[[scol]]) else NA_character_,
-      tone    = if (has_t) as.character(df[[tcol]]) else NA_character_,
-      stringsAsFactors = FALSE)
-    # The CSV is typically long format (one row per frame) — one row per
-    # token is enough for a token -> group lookup.
-    map <- map[!duplicated(map$key), , drop = FALSE]
-    list(map = map, has_speaker = has_s, has_tone = has_t)
+    sv <- corr_speaker_values()
+    tv <- corr_tone_values()
+    if (is.null(sv) && is.null(tv)) return(NULL)
+    list(speaker = sv, tone = tv, has_speaker = !is.null(sv), has_tone = !is.null(tv))
   })
 
-  # "(no metadata)" groups tokens with no row in the CSV; keep it last so
-  # real groups read first. Tones go in sort_tones() order, as in the Keep
+  # "(no metadata)" groups tokens with no value for the variable; keep it
+  # last so real groups read first. Tones go in sort_tones() order, as in the Keep
   # tones list and the F0 Analysis tabs.
   breakdown_levels <- function(x, tone = FALSE) {
     lv   <- unique(x[x != "(no metadata)"])
@@ -4056,14 +4127,12 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
     if (is.null(gm)) {
       return(tagList(total_line,
         tags$p(style = "color: #888; font-size: 0.8rem; font-style: italic;",
-          paste("To break this down by speaker and tone, upload a",
-                "flagged-token CSV in the filter drawer and pick its",
-                "speaker / tone variables."))))
+          paste("To break this down by speaker and tone, pick their",
+                "variables under Filter by speaker or tone. They come from",
+                "F0 Extraction or an Inspect-tab CSV."))))
     }
 
-    idx <- match(make_corr_key(toks, isTRUE(input$fp_corr_strip_ext)),
-                 gm$map$key)
-    grp <- function(v) { v <- v[idx]; v[is.na(v) | !nzchar(v)] <- "(no metadata)"; v }
+    grp <- function(v) { v <- unname(v[toks]); v[is.na(v) | !nzchar(v)] <- NO_GROUP; v }
     d <- toks %in% dropped
 
     hd_css   <- "padding: 2px 8px; text-align: left; border-bottom: 1px solid #ddd; font-weight: 600;"
@@ -4082,8 +4151,8 @@ fp_correction_ui <- function(input, output, session, fp_audio_data, fp_f0_data,
                    tags$span(style = "color: #888;", sprintf("(%.0f%%)", pct))))
     }
 
-    spk <- if (gm$has_speaker) grp(gm$map$speaker) else NULL
-    tn  <- if (gm$has_tone)    grp(gm$map$tone)    else NULL
+    spk <- if (gm$has_speaker) grp(gm$speaker) else NULL
+    tn  <- if (gm$has_tone)    grp(gm$tone)    else NULL
 
     tbl <- if (gm$has_speaker && gm$has_tone) {
       spk_levs <- breakdown_levels(spk)
