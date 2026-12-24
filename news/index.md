@@ -2,6 +2,20 @@
 
 ## shinytone (development version)
 
+- F0 Correction’s speaker and tone filter reads the metadata added in F0
+  Extraction, from the filenames or a CSV, so it needs no upload. It has
+  its own drawer, *Filter by speaker or tone*, which says where its
+  variables come from. With an f0 CSV loaded in F0 Extraction, such as a
+  resumed `all_correctedf0.csv`, its columns that hold one value per
+  token are offered too, so its speaker and tone columns can be picked.
+  The Inspect-tab CSV goes in *Filter by potential f0 artefacts* and
+  still gives the speaker and tone variables F0 Extraction lacks. A
+  variable in more than one is read from the metadata first, then the f0
+  CSV. Tokens with no value for the picked variable are listed as “(no
+  metadata)” in its keep-list, ticked, so picking a variable hides no
+  token. Before, a token with no row in the CSV was hidden as soon as a
+  speaker or tone variable was picked. The discard breakdown uses the
+  same variables.
 - One numeral per syllable, without editing the file. When Normalise
   normalises time by a tier, it now also adds `<tier>_position`, which
   splits each token by syllable (`w01_1`, `w01_2`), and `<tier>_tone`,
