@@ -60,8 +60,8 @@ the same prefix, or when a prefix or one of its columns is in
 the others are numbered in the byte order of their names. So tiers
 `syllable`, `Syllable` and `syllable!` give `syllable`, `syllable_2` and
 `syllable_3`, and a tier named `time` gives `time_2`. Columns made later
-from a prefix (`p_t01`, `p_tseq`, `p_tbound`, `p_f0_dur`) are kept apart
-too.
+from a prefix (`p_t01`, `p_tseq`, `p_tbound`, `p_f0_dur`, `p_position`,
+`p_tone`) are kept apart too.
 
 ## Examples
 

@@ -110,7 +110,9 @@ columns named below.</p></dd>
 
 <dt id="arg-tone">tone<a class="anchor" aria-label="anchor" href="#arg-tone"></a></dt>
 <dd><p>Name of the tone category column. Default <code>"tone"</code>. Only
-read when <code>mean_method = "weighted"</code>.</p></dd>
+read when <code>mean_method = "weighted"</code>. When the tones are not known
+yet (for example, before clustering contours to propose them), give
+<code>tone = NULL</code> with <code>mean_method = "simple"</code>.</p></dd>
 
 
 <dt id="arg-method">method<a class="anchor" aria-label="anchor" href="#arg-method"></a></dt>

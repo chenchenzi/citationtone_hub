@@ -2,7 +2,8 @@
 
 Puts each segment of a landmark set, such as each syllable, on its own
 0-1 time axis that runs from the segment's first f0 to its last f0, so
-contour shapes can be compared. Adds three columns, named from the set:
+contour shapes can be compared. Adds three time columns, named from the
+set, and two columns that split the token and the tone by segment:
 
 - `<set>_t01`: 0 at the segment's first f0 and 1 at its last f0.
 
@@ -23,10 +24,40 @@ contour shapes can be compared. Adds three columns, named from the set:
   keeps its length, split at the boundary between the segments on either
   side.
 
+- `<set>_position`: the token and the segment's number, as `w01_1`,
+  `w01_2`, so each segment can be a token of its own.
+
+- `<set>_tone` (with `tone`): the tone and the segment's number, as
+  `T1T4_1`, `T1T4_2`, so each segment's tone label says its place.
+
+With `<set>_t01` as the time, `<set>_position` as the token and
+`<set>_tone` as the tone, each syllable of a word is one contour from 0
+to 1.
+[`compute_mean_contour()`](https://chenchenzi.github.io/citationtone_hub/reference/compute_mean_contour.md)
+and
+[`fit_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gamm.md)
+then give one contour for each tone and place, and
+[`contour_to_chao()`](https://chenchenzi.github.io/citationtone_hub/reference/contour_to_chao.md)
+one numeral per syllable. Both columns need `<set>_i`. Neither is
+written over the `token` or `tone` column itself, or over the label
+column of another tier (one with its own `_start` and `_end` columns).
+That column is kept, with a message. Files extracted with shinytone
+1.1.0 or earlier from a tier named `syllable tone` next to a tier named
+`syllable` have such a `syllable_tone` column. Extraction now names that
+tier `syllable_tone_2` (see
+[`landmark_prefixes()`](https://chenchenzi.github.io/citationtone_hub/reference/landmark_prefixes.md)).
+
 ## Usage
 
 ``` r
-normalise_time_landmarks(df, time, set, f0 = "f0", token = "token")
+normalise_time_landmarks(
+  df,
+  time,
+  set,
+  f0 = "f0",
+  token = "token",
+  tone = NULL
+)
 ```
 
 ## Arguments
@@ -57,11 +88,20 @@ normalise_time_landmarks(df, time, set, f0 = "f0", token = "token")
   within each token, two tokens can have the same boundary values, so
   segments are always taken within a token.
 
+- tone:
+
+  Name of the tone column, or `NULL` (default). When given, `<set>_tone`
+  is added, with the row's tone and the segment's number, unless it
+  would be written over a column that is kept (see Description). A row
+  with no tone, or outside the tier, gets `NA`.
+
 ## Value
 
-`df` with `<set>_t01` added (or replaced), and `<set>_tseq` and
-`<set>_tbound` when `df` has a `<set>_i` column. Without `<set>_i`,
-these two are not added, with a message. A missing column is an error.
+`df` with `<set>_t01` added (or replaced), and `<set>_tseq`,
+`<set>_tbound`, `<set>_position` and (with `tone`) `<set>_tone` added or
+replaced when `df` has a `<set>_i` column, except a kept column (see
+Description). Without `<set>_i`, these are not added, with a message. A
+missing column is an error.
 
 ## Details
 
@@ -123,7 +163,8 @@ follow the jump, and the boundaries still line up across tokens.
 `token_t01` from
 [`normalise_time_token()`](https://chenchenzi.github.io/citationtone_hub/reference/normalise_time_token.md)
 keeps the gap too, but the boundary falls at a different point in each
-token. Or model each segment on `<set>_t01`, with one token per segment.
+token. Or model each segment on `<set>_t01`, with `<set>_position` as
+the token and `<set>_tone` as the tone.
 
 The first and last f0 are taken as they are: a lone sample cut off from
 the rest of the segment's contour by a gap counts.

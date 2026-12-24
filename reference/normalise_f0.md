@@ -47,7 +47,9 @@ normalise_f0(
 - tone:
 
   Name of the tone category column. Default `"tone"`. Only read when
-  `mean_method = "weighted"`.
+  `mean_method = "weighted"`. When the tones are not known yet (for
+  example, before clustering contours to propose them), give
+  `tone = NULL` with `mean_method = "simple"`.
 
 - method:
 
