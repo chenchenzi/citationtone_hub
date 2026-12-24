@@ -1670,7 +1670,7 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
          words = if (is.data.frame(words) && nrow(words) > 0)
            list(parts = if (is.data.frame(params$word_parts)) params$word_parts
                         else split_word_tones(pdat$tone),
-                joined = words, show = sum_word_show()))
+                joined = words, show = sum_word_show(), cols = sum_word_cols()))
   })
 
   # Word tones in the plot: all of them up to sum_word_max, else at first
@@ -1692,26 +1692,70 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
                ignoreNULL = FALSE, ignoreInit = TRUE)
   sum_word_show <- function() {
     all <- sum_params()$words$word
+    if (sum_by_first()) {
+      combos <- sum_word_combos()
+      return(intersect(all, combos$tone[combos$first == sum_first_pick()]))
+    }
     pick <- utils::head(intersect(sum_word_sel(), all), sum_word_cap)
     if (length(pick)) pick else utils::head(all, sum_word_max)
+  }
+  # One first tone at a time: with word tones of two or more syllables
+  # (tone_combos(), global.R), the plot can show the word tones that start
+  # with one first-syllable tone, each in the colour of its last syllable's
+  # tone (combo_tone_cols()), the same colour for every first tone and in
+  # the other tabs. sum_word_combos(): the split, or NULL. sum_by_first():
+  # that view is on. sum_first_pick(): its first tone, the first one until
+  # one is picked. sum_word_cols(): the colours of the word tones shown,
+  # NULL for the plot's own.
+  sum_word_combos <- function() {
+    w <- sum_params()$words$word
+    if (length(w) < 2) NULL else tone_combos(w)
+  }
+  sum_by_first <- function() identical(input$sum_plot_by, "first") && !is.null(sum_word_combos())
+  sum_first_pick <- function() {
+    fl <- attr(sum_word_combos(), "first_levels")
+    f  <- input$sum_plot_first
+    if (is.null(f) || !f %in% fl) fl[1] else f
+  }
+  sum_word_cols <- function() {
+    if (!sum_by_first()) return(NULL)
+    combos <- sum_word_combos(); show <- sum_word_show()
+    stats::setNames(unname(combo_tone_cols(attr(combos, "last_levels"))[
+      combos$last[match(show, combos$tone)]]), show)
   }
   output$sum_word_pick <- renderUI({
     p <- sum_params()
     req(is.data.frame(p$words), nrow(p$words) > 1)
     all <- p$words$word
+    combos <- sum_word_combos()
+    first  <- sum_by_first()
     # Kept from the last result where the same word tones are there
     sel <- isolate(sum_word_show())
     tags$div(style = "margin: 10px 0 4px;",
-      selectizeInput("sum_plot_words", "Word tones in the plot", choices = all, selected = sel,
-                     multiple = TRUE, width = "100%",
-                     options = list(plugins = list("remove_button"), maxItems = sum_word_cap)),
-      uiOutput("sum_word_pick_note"))
+      if (!is.null(combos))
+        radioButtons("sum_plot_by", NULL, inline = TRUE,
+                     choices = c("Word tones picked here" = "pick", "One first tone at a time" = "first"),
+                     selected = if (first) "first" else "pick"),
+      if (first) {
+        fl <- attr(combos, "first_levels")
+        tagList(
+          selectInput("sum_plot_first", NULL, choices = stats::setNames(fl, combo_panel_label(fl)),
+                      selected = isolate(sum_first_pick()), width = "240px"),
+          tags$div(style = "color: #888; font-size: 0.78rem; margin-top: -8px;",
+                   sprintf(paste("The word tones that start with this tone, each in the colour of",
+                                 "the tone of its %s, the same colour for every first tone. The",
+                                 "tables list them all."), combo_last_word(combos))))
+      } else tagList(
+        selectizeInput("sum_plot_words", "Word tones in the plot", choices = all, selected = sel,
+                       multiple = TRUE, width = "100%",
+                       options = list(plugins = list("remove_button"), maxItems = sum_word_cap)),
+        uiOutput("sum_word_pick_note")))
   })
   # The note under the menu follows the word tones shown, with no redraw of
   # the menu itself
   output$sum_word_pick_note <- renderUI({
     all <- sum_params()$words$word
-    req(length(all) > sum_word_max)
+    req(length(all) > sum_word_max, !sum_by_first())
     first <- identical(sum_word_show(), utils::head(all, sum_word_max))
     tags$div(style = "color: #888; font-size: 0.78rem; margin-top: -8px;",
              sprintf("%s %s The tables list them all.",

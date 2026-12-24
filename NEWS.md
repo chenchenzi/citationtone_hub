@@ -1,5 +1,19 @@
 # shinytone (development version)
 
+* Tones of words of two or more syllables, such as `T1T4`, `1-4` or
+  Normalise's `T1T4_1`, get a By-first-tone plot. It draws one panel per
+  tone of the first syllable, with each word tone coloured by the tone of
+  its second (or last) syllable. That tone has the same colour in every
+  panel, and a numbered tone, such as T4, has it in every tab too.
+  Visualise offers it under Graph options, where more than 12 tones are
+  drawn in one colour. GAMM and GCA offer it as a box above the plot,
+  which then shows every tone and grows to fit the panels. With word
+  tones, each syllable has a column of its own. The R code of Visualise
+  and GAMM draws the same plot. Summarise can show one first tone at a
+  time, in the same colours, as well as the word tones picked in its menu.
+  A word tone splits at one separator used in every label, or else before
+  each tone (`T1T4`). Labels that do not split this way, such as `T1` to
+  `T13` or Chao numerals like `214`, are drawn as before.
 * F0 Correction's speaker and tone filter reads the metadata added in F0
   Extraction, from the filenames or a CSV, so it needs no upload. It has
   its own drawer, *Filter by speaker or tone*, which says where its

@@ -1930,9 +1930,29 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     while (rows < n && key_w(rows) > 7) rows <- rows + 1
     if (rows > first) rows
   }
+  # The By-first-tone plot (combo_columns(), global.R): offered while the
+  # fit's tone labels are tones of words of two or more syllables
+  # (tone_combos()), and not for a duration x tone fit, whose key gives each
+  # tone's duration. gamm_first_on(): the plot draws it (the box is ticked).
+  # gamm_plot_height(): the plot's height in pixels, the panels in rows of
+  # two, or with word tones one row per first tone and one column per
+  # syllable.
+  gamm_combos <- function(pdat) {
+    if (is.null(pdat) || !nrow(pdat) || length(attr(pdat, "duration_at"))) return(NULL)
+    tone_combos(unique(as.character(pdat$tone)), word = isTRUE(attr(pdat, "word_tones")))
+  }
+  gamm_first_on <- function(pdat) isTRUE(input$gamm_first_panels) && !is.null(gamm_combos(pdat))
+  gamm_plot_height <- function(pdat) {
+    if (!gamm_first_on(pdat)) return(600)
+    combos <- gamm_combos(pdat)
+    n <- length(attr(combos, "first_levels"))
+    if (any(!is.na(combos$place))) 200 + 220 * n else 200 + 300 * combo_grid(n, 2)[2]
+  }
+
   # `show`: the picks of the menu above the plot (pred_tone_view(),
-  # global.R). Empty: every tone.
-  gamm_prediction_plot <- function(pdat, fit, types = FALSE, show = NULL) {
+  # global.R). Empty: every tone. `first`: the By-first-tone plot, with
+  # every tone (gamm_combos()).
+  gamm_prediction_plot <- function(pdat, fit, types = FALSE, show = NULL, first = FALSE) {
     cn       <- if (!is.null(fit)) fit$col_names else list()
     f0_var   <- if (!is.null(cn$f0))   cn$f0   else input$gamm_f0_var
     tone_var <- if (!is.null(cn$tone)) cn$tone else input$gamm_tone_var
@@ -1948,6 +1968,10 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     # Chinese tone names in their traditional order; ggplot2 would sort the
     # labels by code point.
     pdat$tone <- factor(pdat$tone, levels = unique(as.character(pdat$tone)))
+    combos <- if (isTRUE(first)) gamm_combos(pdat)
+    if (!is.null(combos))
+      return(gamm_first_plot(pdat, combos, types, tone_var, time_var, f0_var, seq_axis, n_seg,
+                             tier, seg_family))
     view <- pred_tone_view(levels(pdat$tone), show, isTRUE(attr(pdat, "word_tones")))
     idx  <- match(view$shown, levels(pdat$tone))
     # With duration x tone, the key gives the duration each tone is drawn at,
@@ -2019,11 +2043,102 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     q + cjk_family_theme(q)
   }
 
+  # The By-first-tone plot: one panel per first-syllable tone (with word
+  # tones, one row per first tone and one column per syllable), each curve
+  # coloured by its last syllable's tone, the same colour in every panel
+  # (combo_tone_cols(), global.R). Every tone shows. Line types, when
+  # ticked, follow the colours.
+  gamm_first_plot <- function(pdat, combos, types, tone_var, time_var, f0_var, seq_axis, n_seg,
+                              tier, seg_family) {
+    word  <- any(!is.na(combos$place))
+    pdat  <- combo_columns(pdat, combos, "tone", combo_word_set(pdat))
+    ll    <- attr(combos, "last_levels")
+    title <- paste0(tone_var, ", ", combo_last_word(combos))
+    cols  <- combo_tone_cols(ll)
+    p <- ggplot(pdat, aes(x = time, y = f0_predicted, colour = .last, fill = .last, group = tone))
+    if (seq_axis) {
+      if (n_seg > 1) {
+        p <- p + geom_vline(xintercept = seq_len(n_seg - 1), linetype = "dashed",
+                            colour = "grey55", linewidth = 0.6)
+      }
+      # The segment names as a layer of their own data, which the facets
+      # repeat in every panel (annotate() fails there with two or more)
+      seg <- data.frame(x = seq_len(n_seg) - 0.5, label = paste(tier, seq_len(n_seg)))
+      p <- p + do.call(geom_text, c(list(data = seg, mapping = aes(x = x, y = Inf, label = label),
+                                         inherit.aes = FALSE, vjust = 1.6, colour = "grey35",
+                                         size = 4.2),
+                                    if (nzchar(seg_family)) list(family = seg_family)))
+    }
+    p <- p +
+      geom_ribbon(aes(ymin = f0_predicted - 1.96 * se, ymax = f0_predicted + 1.96 * se),
+                  alpha = 0.2, colour = NA) +
+      (if (types) geom_line(aes(linetype = .last), linewidth = 1.2) else geom_line(linewidth = 1.2)) +
+      scale_colour_manual(values = cols) + scale_fill_manual(values = cols) +
+      labs(x = gamm_x_label(time_var, seq_axis), y = paste0("Predicted ", f0_axis_label(f0_var)),
+           colour = title, fill = title)
+    if (types)
+      p <- p + labs(linetype = title) +
+        scale_linetype_manual(values = stats::setNames(rep_len(gamm_line_types, length(ll)), ll)) +
+        theme(legend.key.width = grid::unit(2.6, "lines"))
+    rows <- gamm_key_rows(ll, title, types)
+    if (!is.null(rows)) {
+      key <- guide_legend(nrow = rows)
+      p <- p + do.call(guides, c(list(colour = key, fill = key), if (types) list(linetype = key)))
+    }
+    p <- p + (if (word) facet_grid(.first ~ .place)
+              else facet_wrap(~ .first, ncol = combo_grid(length(attr(combos, "first_levels")), 2)[1]))
+    if (seq_axis) p <- p + scale_x_continuous(limits = c(0, n_seg), breaks = seq(0, n_seg, by = 0.5))
+    q <- p + theme(legend.position = "bottom", panel.spacing.x = grid::unit(14, "pt"))
+    q + cjk_family_theme(q)
+  }
+
+  # The R code of the By-first-tone plot, as gamm_first_plot() draws it, on
+  # newdat's predictions: the columns of combo_code_lines() (global.R),
+  # then the panels, each curve coloured by its last syllable's tone.
+  gamm_first_code <- function(combos, tone_var, tone_var_pred, set, line_types, seq_axis,
+                              tseq_axis, x_lab, f0_var) {
+    word  <- any(!is.na(combos$place))
+    ll    <- attr(combos, "last_levels")
+    title <- paste0(tone_var, ", ", combo_last_word(combos))
+    q     <- function(x) encodeString(x, quote = '"')
+    paste0(
+      paste(combo_code_lines(combos, tone_var_pred, "newdat", set), collapse = "\n"), "\n",
+      'tone_cols <- ', combo_cols_code(ll), '\n',
+      'ggplot(newdat, aes(x = time_norm, y = fit,\n',
+      '                   colour = last_tone, fill = last_tone, group = ', tone_var_pred, ')) +\n',
+      if (seq_axis) paste0(
+      if (tseq_axis) '  # dashed line where one syllable\'s f0 ends and the next begins (1, 2, ...)\n'
+      else '  # dashed line at each TextGrid boundary (1, 2, ...)\n',
+      '  geom_vline(xintercept = seq_len(ceiling(max(dat$time_norm, na.rm = TRUE)) - 1),\n',
+      '             linetype = "dashed", colour = "grey55") +\n'),
+      '  geom_ribbon(aes(ymin = fit - 1.96 * se,\n',
+      '                  ymax = fit + 1.96 * se),\n',
+      '             alpha = 0.2, colour = NA) +\n',
+      if (line_types) paste0(
+      '  geom_line(aes(linetype = last_tone), linewidth = 1.2) +\n',
+      '  # a line type for each tone of the ', sub(" .*$", "", combo_last_word(combos)),
+      ' syllable, for print\n',
+      '  scale_linetype_manual(values = c(',
+      paste0(q(ll), ' = "', rep_len(gamm_line_types, length(ll)), '"', collapse = ', '), ')) +\n')
+      else '  geom_line(linewidth = 1.2) +\n',
+      '  scale_colour_manual(values = tone_cols) + scale_fill_manual(values = tone_cols) +\n',
+      if (word) '  facet_grid(first_tone ~ place) +\n'
+      else sprintf('  facet_wrap(~ first_tone, ncol = %d) +\n',
+                   combo_grid(length(attr(combos, "first_levels")), 2)[1]),
+      '  labs(x = "', x_lab, '",\n',
+      '       y = "Predicted ', f0_axis_label(f0_var), '",\n',
+      '       colour = ', q(title), ', fill = ', q(title),
+      if (line_types) paste0(', linetype = ', q(title)), ') +\n',
+      '  theme_bw(base_size = 14) +\n',
+      '  theme(legend.position = "bottom"',
+      if (line_types) ', legend.key.width = grid::unit(2.6, "lines")', ')\n\n')
+  }
+
   output$gamm_plot <- renderPlot({
     req(gamm_plot_data())
     gamm_prediction_plot(gamm_plot_data(), gamm_fit_obj(), isTRUE(input$gamm_line_by_tone),
-                         input$gamm_plot_tones)
-  }, width = 800, height = 600)
+                         input$gamm_plot_tones, gamm_first_on(gamm_plot_data()))
+  }, width = 800, height = function() gamm_plot_height(gamm_plot_data()))
 
   output$gamm_plot_title <- renderUI({
     req(gamm_plot_data())
@@ -2032,13 +2147,23 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
   # Under the title, above the plot: the tones it shows (all at first;
   # pred_tone_menu(), global.R) and its line types. The picks are kept while
   # the same tones are there.
+  # With tones of words of two or more syllables, a box for the
+  # By-first-tone plot (gamm_combos()), which shows every tone, so the menu
+  # is left out while it is ticked.
   output$gamm_plot_options <- renderUI({
     req(gamm_plot_data())
+    combos <- gamm_combos(gamm_plot_data())
+    first  <- isTRUE(input$gamm_first_panels) && !is.null(combos)
     tagList(
-      pred_tone_menu("gamm_plot_tones", gamm_plot_data(), isolate(input$gamm_plot_tones)),
+      if (!first)
+        pred_tone_menu("gamm_plot_tones", gamm_plot_data(), isolate(input$gamm_plot_tones)),
+      if (!is.null(combos))
+        checkboxInput("gamm_first_panels",
+                      paste0("By-first-tone plot: ", combo_plot_words(combos)),
+                      value = first, width = "100%"),
       checkboxInput("gamm_line_by_tone", "Different line type for each tone (for print)",
                     value = isTRUE(isolate(input$gamm_line_by_tone)), width = "100%"),
-      if (length(unique(gamm_plot_data()$tone)) > length(gamm_line_types))
+      if (!first && length(unique(gamm_plot_data()$tone)) > length(gamm_line_types))
         tags$p(style = "font-size: 0.8rem; color: #6b6b6b; margin-top: -10px;",
                "The line types repeat after the eighth tone, while all the tones are shown."))
   })
@@ -2533,11 +2658,12 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     content = function(file) {
       req(gamm_plot_data())
       p   <- gamm_prediction_plot(gamm_plot_data(), gamm_fit_obj(), isTRUE(input$gamm_line_by_tone),
-                                  input$gamm_plot_tones)
+                                  input$gamm_plot_tones, gamm_first_on(gamm_plot_data()))
       cap <- gamm_png_caption(gamm_dur_caption_text(gamm_plot_data(), gamm_fit_obj()))
       # Each line of the caption makes the image a little taller
       extra <- if (is.null(cap)) 0 else 0.25 * length(strsplit(cap$caption, "\n")[[1]])
-      ggsave(file, plot = p + cap, width = 8, height = 6 + extra, dpi = 300)
+      ggsave(file, plot = p + cap, width = 8,
+             height = gamm_plot_height(gamm_plot_data()) / 100 + extra, dpi = 300)
       showNotification(paste("Plot saved as", paste0(input$gamm_filename, ".png")),
                        type = "message", duration = 4)
     }
@@ -2604,7 +2730,10 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
                        all(unique(as.character(pd_now$tone)) %in% data_tones))
                      pred_tone_view(unique(as.character(pd_now$tone)), input$gamm_plot_tones,
                                     isTRUE(attr(pd_now, "word_tones")))
-    filtered    <- !is.null(tone_view$pos)
+    # The By-first-tone plot, as the app draws it (gamm_first_on()): every
+    # tone, so no picks
+    first_combos <- if (!is.null(tone_view) && gamm_first_on(pd_now)) gamm_combos(pd_now)
+    filtered    <- !is.null(tone_view$pos) && is.null(first_combos)
     q_named     <- function(v) paste0('c(', paste0('"', tone_view$shown, '" = "', v, '"',
                                                    collapse = ', '), ')')
     # The columns in the model besides time: rows without one of them are not
@@ -3009,6 +3138,10 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       'newdat$fit <- preds$fit\n',
       'newdat$se <- preds$se.fit\n\n',
       '# Plot predicted smooth curves with 95% CI\n',
+      if (!is.null(first_combos)) gamm_first_code(first_combos, tone_var, tone_var_pred,
+                                                  combo_word_set(pd_now), line_types, seq_axis,
+                                                  tseq_axis, x_lab, f0_var)
+      else paste0(
       if (filtered) paste0(
       '# Only the tones picked in the app ("Tones in the plot"), in the colours\n',
       '# the app gives them\n',
@@ -3042,7 +3175,7 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       if (line_types) paste0(', linetype = "', tone_var, '"'), ') +\n',
       '  theme_bw(base_size = 14) +\n',
       '  theme(legend.position = "bottom"',
-      if (line_types) ', legend.key.width = grid::unit(2.6, "lines")', ')\n\n')
+      if (line_types) ', legend.key.width = grid::unit(2.6, "lines")', ')\n\n'))
 
     # The small-panel plots below get a dashed line at each boundary of a
     # sequential axis too, as in the app

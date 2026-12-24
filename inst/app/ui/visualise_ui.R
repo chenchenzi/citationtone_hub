@@ -14,6 +14,19 @@ visualise_ui <- function(input, output, session, dataset, normalised_data, curat
                         "#8E6CA8", "#2FA89B", "#CB5E84", "#B5654A",
                         "#7E9B3E", "#5566A0", "#A88B2D", "#6E7177")
 
+  # --- By-first-tone plot ---
+  # Tones of words of two or more syllables (tone_combos(), global.R): the
+  # labels of the Tone variable split into the tones before the last
+  # syllable (one panel each) and the last syllable's tone (its colour, the
+  # same in every panel). NULL when they do not split, and the radio then
+  # leaves the choice out. Normalise's word-tone labels (T1T4_1) split by
+  # their word tone.
+  vis_combos <- function(d, tv) {
+    if (is.null(d) || is.null(tv) || !tv %in% names(d)) return(NULL)
+    tone_combos(d[[tv]], word = word_tone_labels(d, tv))
+  }
+  vis_combo_now <- reactive(vis_combos(vis_dataset(), input$tone_var))
+
   # The Start-page arguments are NULL when a caller leaves them out. A test may
   # bind this body to its own reactives without them, so look them up. This
   # tab keeps no results, so it has no use for data_version: the plot and the
@@ -338,11 +351,7 @@ visualise_ui <- function(input, output, session, dataset, normalised_data, curat
         ),
         tags$hr(),
         h5("Graph options"),
-        radioButtons("plot_facet", NULL,
-                     choices = c("All in one plot"         = "none",
-                                 "By-Tone plot"            = "tone",
-                                 "By-Speaker by-Tone plot" = "speaker_tone"),
-                     selected = "none"),
+        uiOutput("vis_facet_ui"),
         actionButton("plot_button", "Visualise f0 Contours"),
         downloadButton("save_plot_button", "Save Plot", icon = icon("download")),
         tags$hr(),
@@ -380,6 +389,25 @@ visualise_ui <- function(input, output, session, dataset, normalised_data, curat
     vis_align_hint(set, vis_set_has_i(set, names(d)))
   })
 
+  # The Graph options radio, with the By-first-tone plot while the Tone
+  # variable's labels split (vis_combo_now()), and a hint under it. It
+  # follows the Tone variable, and keeps the layout picked while it is
+  # still offered.
+  output$vis_facet_ui <- renderUI({
+    combos <- vis_combo_now()
+    ch <- c("All in one plot" = "none", "By-Tone plot" = "tone",
+            "By-Speaker by-Tone plot" = "speaker_tone")
+    if (!is.null(combos)) ch <- c(ch, "By-first-tone plot" = "first_tone")
+    sel <- isolate(input$plot_facet)
+    if (is.null(sel) || !sel %in% ch) sel <- "none"
+    tagList(
+      radioButtons("plot_facet", NULL, choices = ch, selected = sel),
+      if (!is.null(combos))
+        tags$div(style = "color:#888; font-size:0.76rem; margin:-6px 0 10px;",
+                 tags$em("By-first-tone plot"), ": ", combo_plot_words(combos), ".")
+    )
+  })
+
   # A note under the Y menu when the chosen column is not the one the Start
   # page screens and still has rows without f0.
   output$vis_f0_note <- renderUI(screened_f0_note(vis_dataset(), input$y_var, start_cols))
@@ -402,6 +430,15 @@ visualise_ui <- function(input, output, session, dataset, normalised_data, curat
     n_tone_lv      <- length(unique(plot_data[[input$tone_var]]))
     colour_by_tone <- n_tone_lv <= 12
     one_col        <- "#3b8a6e"
+    # By-first-tone plot: one panel per first-syllable tone, coloured by the
+    # last syllable's tone (vis_combo_now()), so as many tones as split
+    # take colours. Without a split (another Tone variable), all in one.
+    facet_mode <- input$plot_facet
+    if (is.null(facet_mode)) facet_mode <- "none"
+    combos <- if (identical(facet_mode, "first_tone")) vis_combo_now()
+    if (identical(facet_mode, "first_tone") && is.null(combos)) facet_mode <- "none"
+    if (!is.null(combos)) colour_by_tone <- TRUE
+    col_var <- if (is.null(combos)) input$tone_var else ".last"
 
     # The colour scale needs a discrete tone column, so factor it (text
     # labels, or integer codes 1..5) in the order of sort_tones(), as the
@@ -448,13 +485,16 @@ visualise_ui <- function(input, output, session, dataset, normalised_data, curat
       # gap. vis_line_groups() builds the same groups as the R code below.
       plot_data$.grp <- vis_line_groups(plot_data, tok_col, part = ic)
     }
+    # The panel and the colour of each row's tone ("T1 + ...", "T4"), in
+    # the order of sort_tones(); a row with no tone has neither
+    if (!is.null(combos)) plot_data <- combo_columns(plot_data, combos, input$tone_var)
 
     # Use aes() + .data[[var]] (the modern replacement for aes_string(),
     # which was deprecated in ggplot2 3.0). colour_by_tone / one_col were
     # computed above (before any factor coercion of the tone column).
     p <- if (colour_by_tone)
       ggplot(plot_data, aes(x = .data[[x_aes]], y = .data[[input$y_var]],
-                            color = .data[[input$tone_var]]))
+                            color = .data[[col_var]]))
     else
       ggplot(plot_data, aes(x = .data[[x_aes]], y = .data[[input$y_var]]))
 
@@ -474,10 +514,13 @@ visualise_ui <- function(input, output, session, dataset, normalised_data, curat
     }
     p <- p + (if (colour_by_tone) geom_point(alpha = 0.75)
               else geom_point(colour = one_col, alpha = 0.6))
-    if (colour_by_tone) p <- p + scale_color_manual(values = vis_tone_palette)
+    if (!is.null(combos))
+      p <- p + scale_color_manual(values = combo_tone_cols(attr(combos, "last_levels")))
+    else if (colour_by_tone) p <- p + scale_color_manual(values = vis_tone_palette)
     p <- p + labs(
       x = x_lab, y = f0_axis_label(input$y_var),
-      color = if (colour_by_tone) input$tone_var else NULL)
+      color = if (!is.null(combos)) paste0(input$tone_var, ", ", combo_last_word(combos))
+              else if (colour_by_tone) input$tone_var else NULL)
     # In sequence: each part's name at its middle ("syllable 1"); the
     # dashed lines mark the boundaries at 1, 2, ...
     if (seq_layout && is.finite(max_i)) {
@@ -486,16 +529,17 @@ visualise_ui <- function(input, output, session, dataset, normalised_data, curat
                                   minor_breaks = NULL)
     }
 
-    facet_mode <- input$plot_facet
-    if (is.null(facet_mode)) facet_mode <- "none"
     if (facet_mode == "tone") {
       p <- p + facet_wrap(reformulate(input$tone_var))
     } else if (facet_mode == "speaker_tone") {
       p <- p + facet_grid(get(input$speaker_var) ~ get(input$tone_var))
+    } else if (facet_mode == "first_tone") {
+      p <- p + facet_wrap(~ .first,
+                          ncol = combo_grid(length(attr(combos, "first_levels")))[1])
     }
     # Room between facets, so the last x label of one panel does not run
     # into the first of the next (wider digits in CJK fonts made 0.30.0).
-    if (facet_mode %in% c("tone", "speaker_tone"))
+    if (facet_mode %in% c("tone", "speaker_tone", "first_tone"))
       p <- p + theme(panel.spacing.x = grid::unit(14, "pt"))
 
     # Chinese labels need a CJK font in the PNG (cjk_family_theme(), global.R)
@@ -506,8 +550,11 @@ visualise_ui <- function(input, output, session, dataset, normalised_data, curat
   plot_height <- reactive({
     facet_mode <- input$plot_facet
     if (is.null(facet_mode)) facet_mode <- "none"
+    combos <- if (identical(facet_mode, "first_tone")) vis_combo_now()
     if (!is.null(vis_dataset()) && facet_mode == "speaker_tone") {
       300 + 100 * length(unique(vis_dataset()[[input$speaker_var]]))
+    } else if (!is.null(combos)) {
+      200 + 350 * combo_grid(length(attr(combos, "first_levels")))[2]
     } else {
       600
     }
@@ -516,9 +563,12 @@ visualise_ui <- function(input, output, session, dataset, normalised_data, curat
   plot_width <- reactive({
     facet_mode <- input$plot_facet
     if (is.null(facet_mode)) facet_mode <- "none"
+    combos <- if (identical(facet_mode, "first_tone")) vis_combo_now()
     if (!is.null(vis_dataset()) && facet_mode %in% c("tone", "speaker_tone")) {
       n_tones <- length(unique(vis_dataset()[[input$tone_var]]))
       max(400 + 100 * n_tones, 600)
+    } else if (!is.null(combos)) {
+      max(800, 260 + 300 * combo_grid(length(attr(combos, "first_levels")))[1])
     } else {
       800
     }
@@ -530,26 +580,38 @@ visualise_ui <- function(input, output, session, dataset, normalised_data, curat
   }, height = function() { plot_height() },
      width = function() { plot_width() })
 
-  # Warn above the plot when the chosen Tone variable has too many distinct
-  # values to colour by (usually a continuous column mis-selected as Tone, as
-  # happens with freshly-extracted f0 data that has no tone labels yet). The
-  # plot still renders, in a single colour.
+  # Warn above the plot when the chosen Tone variable has more values than
+  # the plot has colours, so that it is drawn in one colour. Tones of words
+  # of two or more syllables (vis_combo_now()): the By-first-tone plot
+  # colours them, and the box points to it. A number column: most likely a
+  # continuous column picked as Tone, as with freshly extracted f0 data that
+  # has no tone labels yet. Other labels: the By-Tone plot gives each a panel.
   output$vis_tone_warning <- renderUI({
     req(input$plot_button > 0, input$tone_var)
     d <- vis_dataset(); req(d)
     if (!input$tone_var %in% names(d)) return(NULL)
     n_lv <- length(unique(d[[input$tone_var]]))
     if (n_lv <= 12) return(NULL)
+    facet  <- input$plot_facet
+    combos <- vis_combo_now()
+    if (!is.null(combos) && identical(facet, "first_tone")) return(NULL)
+    lead <- sprintf(paste(" The <strong>Tone category</strong> variable <code>%s</code> has",
+                          "<strong>%d</strong> values, more than the 12 colours of this plot,",
+                          "so the contours are in one colour."),
+                    htmltools::htmlEscape(input$tone_var), n_lv)
+    more <- if (!is.null(combos))
+      sprintf(" The <strong>By-first-tone plot</strong> under Graph options gives %s.",
+              combo_plot_words(combos))
+    else if (is.numeric(d[[input$tone_var]]))
+      " It looks like a continuous variable rather than tone categories. Pick a categorical tone variable to colour by tone."
+    else if (identical(facet, "none"))
+      " The <strong>By-Tone plot</strong> under Graph options gives each one a panel of its own."
     tags$div(
       style = paste("background-color: #fff8e1; border-left: 4px solid #e0a800;",
                     "padding: 10px 14px; margin-bottom: 10px; border-radius: 4px;",
                     "color: #7a5d00; font-size: 0.88rem;"),
       icon("triangle-exclamation"),
-      HTML(sprintf(
-        paste(" The <strong>Tone category</strong> variable <code>%s</code> has <strong>%d</strong>",
-              "distinct values, which looks like a continuous variable rather than tone categories.",
-              "Contours are shown in a single colour. Pick a categorical tone variable to colour by tone."),
-        input$tone_var, n_lv))
+      HTML(paste0(lead, more))
     )
   })
 
@@ -635,6 +697,12 @@ visualise_ui <- function(input, output, session, dataset, normalised_data, curat
     # also for integer tone codes, and facets by tone use its order.
     cbt <- is.null(vis_dataset()) ||
            length(unique(vis_dataset()[[input$tone_var]])) <= 12
+    # By-first-tone plot: panels and colours from columns made below, as in
+    # the plot (current_plot())
+    combos <- if (identical(input$plot_facet, "first_tone") && !is.null(vis_dataset()))
+      vis_combo_now()
+    if (!is.null(combos)) cbt <- TRUE
+    col_code <- if (is.null(combos)) input$tone_var else "last_tone"
     tone_now <- if (!is.null(vis_dataset())) vis_dataset()[[input$tone_var]]
     if (is.null(vis_dataset()) ||
         vis_factor_tone(input, length(unique(vis_dataset()[[input$tone_var]])))) {
@@ -705,10 +773,12 @@ visualise_ui <- function(input, output, session, dataset, normalised_data, curat
       }
     }
 
+    if (!is.null(combos))
+      code_lines <- c(code_lines, combo_code_lines(combos, input$tone_var), "")
     code_lines <- c(code_lines, "# Create the plot")
     if (cbt) {
       code_lines <- c(code_lines,
-        paste0('p <- ggplot(dat, aes(x = ', x_code, ', y = ', input$y_var, ', color = ', input$tone_var, ')) +'))
+        paste0('p <- ggplot(dat, aes(x = ', x_code, ', y = ', input$y_var, ', color = ', col_code, ')) +'))
     } else {
       code_lines <- c(code_lines,
         paste0("# Tone variable '", input$tone_var, "' has too many values to colour by; using one colour."),
@@ -726,11 +796,15 @@ visualise_ui <- function(input, output, session, dataset, normalised_data, curat
     code_lines <- c(code_lines,
       if (cbt) "  geom_point(alpha = 0.75) +"
       else     '  geom_point(colour = "#3b8a6e", alpha = 0.6) +')
-    if (cbt) code_lines <- c(code_lines,
+    if (!is.null(combos)) code_lines <- c(code_lines,
+      paste0('  scale_color_manual(values = ', combo_cols_code(attr(combos, "last_levels")), ') +'))
+    else if (cbt) code_lines <- c(code_lines,
       paste0('  scale_color_manual(values = c(',
              paste0('"', vis_tone_palette, '"', collapse = ", "), ')) +'))
+    col_title <- if (is.null(combos)) input$tone_var
+                 else paste0(input$tone_var, ", ", combo_last_word(combos))
     code_lines <- c(code_lines,
-      if (cbt) paste0('  labs(x = "', x_lab_code, '", y = "', f0_axis_label(input$y_var), '", color = "', input$tone_var, '")')
+      if (cbt) paste0('  labs(x = "', x_lab_code, '", y = "', f0_axis_label(input$y_var), '", color = "', col_title, '")')
       else     paste0('  labs(x = "', x_lab_code, '", y = "', f0_axis_label(input$y_var), '")'))
     if (seqL && is.finite(n_seg)) {
       code_lines <- c(code_lines,
@@ -751,6 +825,15 @@ visualise_ui <- function(input, output, session, dataset, normalised_data, curat
         "",
         "# Add faceting by speaker and tone",
         paste0('p <- p + facet_grid(', input$speaker_var, ' ~ ', input$tone_var, ')')
+      )
+    } else if (!is.null(combos)) {
+      code_lines <- c(code_lines,
+        "",
+        sprintf("# One panel per %s",
+                if (identical(attr(combos, "n_syl"), 2L)) "tone of the first syllable"
+                else "tones of the syllables before the last"),
+        sprintf("p <- p + facet_wrap(~ first_tone, ncol = %d)",
+                combo_grid(length(attr(combos, "first_levels")))[1])
       )
     }
 

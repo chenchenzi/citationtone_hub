@@ -2039,7 +2039,7 @@ ui <- fluidPage(
                                                tags$div(class = "plot-spinner-wrap",
                                                  uiOutput("gca_summary"),
                                                  uiOutput("gca_plot_tones_ui"),
-                                                 plotOutput("gca_plot", height = "500px", width = "800px"),
+                                                 plotOutput("gca_plot", height = "auto", width = "800px"),
                                                  tags$div(class = "plot-spinner")
                                                ),
                                                uiOutput("gca_r_code")),
@@ -2052,7 +2052,7 @@ ui <- fluidPage(
                                                  uiOutput("gamm_summary"),
                                                  uiOutput("gamm_plot_title"),
                                                  uiOutput("gamm_plot_options"),
-                                                 plotOutput("gamm_plot", height = "600px", width = "800px"),
+                                                 plotOutput("gamm_plot", height = "auto", width = "800px"),
                                                  tags$div(class = "plot-spinner")
                                                ),
                                                uiOutput("gamm_dur_caption"),

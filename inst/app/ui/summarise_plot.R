@@ -184,7 +184,8 @@
 # outside it are drawn lighter. `words`: for word tones, a list of `parts`
 # (split_word_tones(), global.R: each tone label's word tone and place),
 # `joined` (join_word_numerals(): each word tone's numerals) and `show` (the
-# word tones to draw; NULL for all); NULL otherwise.
+# word tones to draw; NULL for all) and `cols` (their colours, named by
+# word tone; NULL for the plot's own); NULL otherwise.
 plot_chao_panels <- function(pdat, ref_point_df, int_point_df, tol, base_family = "",
                              read = c(0, 1), words = NULL) {
   st <- .chao_style; ge <- .chao_geom; W <- ge$label_w; .pt <- ggplot2::.pt
@@ -246,6 +247,12 @@ plot_chao_panels <- function(pdat, ref_point_df, int_point_df, tol, base_family 
   n_pal <- length(pal_levels)
   tone_cols <- stats::setNames(if (n_pal <= length(st$tones)) st$tones[seq_len(n_pal)]
                                else grDevices::hcl.colors(n_pal, "Dark 3"), pal_levels)[tone_levels]
+  # Colours given with the word tones (one first tone at a time, coloured
+  # by the last syllable's tone): those, where they name a word tone shown
+  if (wmode && length(words$cols)) {
+    given <- words$cols[tone_levels]
+    tone_cols[!is.na(given)] <- given[!is.na(given)]
+  }
   tone_ink <- vapply(tone_cols, .chao_readable_ink, "", target = st$ink_contrast)
   pdat <- as.data.frame(pdat, stringsAsFactors = FALSE)
   pdat$tone <- factor(as.character(pdat$tone), levels = tone_levels)

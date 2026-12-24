@@ -1224,8 +1224,9 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
   # The overlay points inherit the ggplot() aes (time / f0_predicted / tone),
   # which is why predict_gca() and compute_mean_contour() share that schema.
   # `show`: the picks of the menu above the plot (pred_tone_view(),
-  # global.R). Empty: every tone.
-  gca_build_plot <- function(pdat, obs, tone_var, f0_var, overlay, show = NULL) {
+  # global.R). Empty: every tone. `first`: the By-first-tone plot
+  # (gca_combos()), with every tone.
+  gca_build_plot <- function(pdat, obs, tone_var, f0_var, overlay, show = NULL, first = FALSE) {
     show_overlay <- isTRUE(overlay) && !is.null(obs) && nrow(obs) > 0
     # Format the f0 axis title the same way the Visualise tab does
     # (f0_axis_label(): "f₀ (Hz)" / "f₀ (st)" / "normalised f₀"). With the
@@ -1238,6 +1239,9 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     # Chinese tone names in their traditional order; ggplot2 would sort the
     # labels by code point.
     tone_lv <- unique(c(as.character(pdat$tone), if (show_overlay) as.character(obs$tone)))
+    combos  <- if (isTRUE(first)) gca_combos(pdat)
+    if (!is.null(combos))
+      return(gca_first_plot(pdat, if (show_overlay) obs, combos, tone_var, y_lab))
     # Only the tones picked, each in a colour of its own, named so that
     # hiding a tone does not recolour the others (pred_tone_view()). The
     # fit's tones decide, as in the menu (pred_tone_menu()): a tone with
@@ -1277,19 +1281,74 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     q + cjk_family_theme(q)
   }
 
+  # The By-first-tone plot (combo_columns(), global.R): offered while the
+  # fit's tone labels are tones of words of two or more syllables
+  # (tone_combos()). gca_first_on(): the plot draws it (the box is ticked).
+  # gca_plot_height(): the plot's height in pixels, the panels in rows of
+  # two, or with word tones one row per first tone and one column per
+  # syllable.
+  gca_combos <- function(pdat) {
+    if (is.null(pdat) || !nrow(pdat)) return(NULL)
+    tone_combos(unique(as.character(pdat$tone)), word = isTRUE(attr(pdat, "word_tones")))
+  }
+  gca_first_on <- function(pdat) isTRUE(input$gca_first_panels) && !is.null(gca_combos(pdat))
+  gca_plot_height <- function(pdat) {
+    if (!gca_first_on(pdat)) return(500)
+    combos <- gca_combos(pdat)
+    n <- length(attr(combos, "first_levels"))
+    if (any(!is.na(combos$place))) 150 + 210 * n else 150 + 280 * combo_grid(n, 2)[2]
+  }
+  # The By-first-tone plot: one panel per first-syllable tone (with word
+  # tones, one row per first tone and one column per syllable), each curve
+  # and its observed means coloured by its last syllable's tone, the same
+  # colour in every panel (combo_tone_cols(), global.R). Every tone with a
+  # curve shows; observed means of a tone with no curve are left out.
+  gca_first_plot <- function(pdat, obs, combos, tone_var, y_lab) {
+    word  <- any(!is.na(combos$place))
+    set   <- combo_word_set(pdat)
+    title <- paste0(tone_var, ", ", combo_last_word(combos))
+    pdat  <- combo_columns(pdat, combos, "tone", set)
+    p <- ggplot(pdat, aes(x = time, y = f0_predicted, colour = .last, group = tone)) +
+      scale_colour_manual(values = combo_tone_cols(attr(combos, "last_levels")))
+    if (!is.null(obs)) {
+      obs <- combo_columns(obs, combos, "tone", set)
+      obs <- obs[!is.na(obs$.first), , drop = FALSE]
+      p <- p + geom_point(data = obs, alpha = 0.4, size = 1.5, show.legend = FALSE)
+    }
+    q <- p +
+      geom_line(linewidth = 1.2) +
+      (if (word) facet_grid(.first ~ .place)
+       else facet_wrap(~ .first, ncol = combo_grid(length(attr(combos, "first_levels")), 2)[1])) +
+      labs(x = "Normalised time", y = y_lab, colour = title,
+           caption = if (!is.null(obs)) "Points: observed per-tone means \u00b7 Line: GCA model fit") +
+      theme(legend.position = "bottom", panel.spacing.x = grid::unit(14, "pt"))
+    q + cjk_family_theme(q)
+  }
+
   # --- Model plot ---
   output$gca_plot <- renderPlot({
     req(gca_plot_data())
     gca_build_plot(gca_plot_data(), gca_obs_data(),
                    input$gca_tone_var, input$gca_f0_var,
-                   isTRUE(input$gca_overlay), input$gca_plot_tones)
-  }, width = 800, height = 500)
+                   isTRUE(input$gca_overlay), input$gca_plot_tones,
+                   gca_first_on(gca_plot_data()))
+  }, width = 800, height = function() gca_plot_height(gca_plot_data()))
 
   # Above the plot: the tones it shows, all at first (pred_tone_menu(),
-  # global.R). The picks are kept while the same tones are there.
+  # global.R). The picks are kept while the same tones are there. With
+  # tones of words of two or more syllables, a box for the By-first-tone
+  # plot (gca_combos()), which shows every tone, so the menu is left out
+  # while it is ticked.
   output$gca_plot_tones_ui <- renderUI({
     req(gca_plot_data())
-    pred_tone_menu("gca_plot_tones", gca_plot_data(), isolate(input$gca_plot_tones))
+    combos <- gca_combos(gca_plot_data())
+    first  <- isTRUE(input$gca_first_panels) && !is.null(combos)
+    tagList(
+      if (!first)
+        pred_tone_menu("gca_plot_tones", gca_plot_data(), isolate(input$gca_plot_tones)),
+      if (!is.null(combos))
+        checkboxInput("gca_first_panels", paste0("By-first-tone plot: ", combo_plot_words(combos)),
+                      value = first, width = "100%"))
   })
 
   # --- Download handler (plot image) ---
@@ -1301,8 +1360,9 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
       req(gca_plot_data())
       p <- gca_build_plot(gca_plot_data(), gca_obs_data(),
                           input$gca_tone_var, input$gca_f0_var,
-                          isTRUE(input$gca_overlay), input$gca_plot_tones)
-      ggsave(file, plot = p, width = 8, height = 5, dpi = 300)
+                          isTRUE(input$gca_overlay), input$gca_plot_tones,
+                          gca_first_on(gca_plot_data()))
+      ggsave(file, plot = p, width = 8, height = gca_plot_height(gca_plot_data()) / 100, dpi = 300)
       showNotification(paste("Plot saved as", paste0(input$gca_filename, ".png")),
                        type = "message", duration = 4)
     }

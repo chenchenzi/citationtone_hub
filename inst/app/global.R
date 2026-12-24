@@ -1728,6 +1728,190 @@ split_word_tones <- function(labels) {
              stringsAsFactors = FALSE)
 }
 
+# ---------------------------------------------------------------------------
+# Tones of words of two or more syllables, drawn by their first syllables
+# and their last: one panel per first-syllable tone, and one colour per
+# last-syllable tone, the same in every panel, and for numbered tones
+# (T4) in every tab.
+#
+# tone_combos(): for tone labels that join the tones of a word's syllables
+# (T1T4, t1t4, 1-4, T1_T4, T1-T2-T3, 55-51), each label (`tone`) with its
+# word tone (`word`), its panel (`first`: the tones before the last
+# syllable, T1, or T1T2 in a word of three) and its colour (`last`: the
+# last syllable's tone, T4). With word = TRUE the labels are a word tone and
+# a place, as Normalise makes them and word_tone_labels() finds them
+# (T1T4_1): the place is set aside first (`place`, else NA), and the word
+# tone is split. A word tone splits at a separator (- _ + / , ; : |, the
+# same one in every label), else at spaces where no label has such a
+# separator, else before each letters-and-number part (T1T4). Bare numbers
+# (14, 55, 214) and a decimal point do not split: they read as one tone.
+# NULL unless every word tone splits into the same number of syllables, two
+# or more, with two or more first and two or more last tones, a tone found
+# at two places in the word (so that labels such as S1_T1, speaker and
+# tone, or high-level, do not count), and no more last tones
+# than combo_tone_colours has colours. Attributes: "first_levels" and
+# "last_levels", in the order of sort_tones(), and "n_syl".
+# ---------------------------------------------------------------------------
+combo_tone_colours <- c("#E69F00", "#009E73", "#0072B2", "#CC79A7", "#D55E00", "#56B4E9",
+                        "#8E6CA8", "#7E9B3E", "#B5654A", "#5566A0", "#999999", "#A88B2D")
+
+tone_combos <- function(labels, word = FALSE) {
+  lab <- unique(as.character(labels))
+  lab <- lab[!is.na(lab) & nzchar(trimws(lab))]
+  if (length(lab) < 2) return(NULL)
+  if (isTRUE(word)) {
+    sw <- split_word_tones(lab)
+    w <- sw$word[match(lab, sw$tone)]; place <- sw$part[match(lab, sw$tone)]
+  } else {
+    w <- trimws(lab); place <- rep(NA_integer_, length(lab))
+  }
+  wu  <- unique(w)
+  # Separators at either end set aside
+  wt  <- gsub("^[-_+/,;:|[:space:]]+|[-_+/,;:|[:space:]]+$", "", wu)
+  # At a separator, with or without spaces around it, the same one in every
+  # label (so that 1-4_1, a word tone and its place, is not three tones);
+  # else, with no such separator anywhere, at spaces (so that a tone name
+  # with a space, high level-mid rising, stays whole)
+  joins <- function(sep) {
+    j <- regmatches(wt, gregexpr(sep, wt))
+    all(lengths(j) >= 1) && length(unique(trimws(unlist(j)))) == 1
+  }
+  main <- "[[:space:]]*[-_+/,;:|]+[[:space:]]*"
+  sep  <- if (joins(main)) main
+          else if (!any(grepl(main, wt)) && joins("[[:space:]]+")) "[[:space:]]+"
+  if (!is.null(sep)) {
+    parts <- strsplit(wt, sep)
+    if (!all(nzchar(unlist(parts)))) return(NULL)
+    # The text before the last separator
+    at_sep <- gregexpr(sep, wt)
+    first  <- vapply(seq_along(wt), function(i) {
+      s <- at_sep[[i]]
+      substr(wt[i], 1, s[length(s)] - 1)
+    }, "")
+  } else if (all(grepl("^([A-Za-z]*[0-9]+)+$", wt))) {
+    # Before each letters-and-number part: T1T4 is T1 and T4
+    parts <- regmatches(wt, gregexpr("[A-Za-z]*[0-9]+", wt))
+    first <- substr(wt, 1, nchar(wt) - nchar(vapply(parts, function(p) p[length(p)], "")))
+  } else return(NULL)
+  k <- lengths(parts)
+  if (any(k < 2) || length(unique(k)) != 1) return(NULL)
+  last <- vapply(parts, function(p) p[length(p)], "")
+  # The tones found at each place in the word, one set per place
+  at <- lapply(seq_len(k[1]), function(j) unique(vapply(parts, `[`, "", j)))
+  if (length(unique(first)) < 2 || length(unique(last)) < 2 ||
+      length(unique(last)) > length(combo_tone_colours) ||
+      length(unique(unlist(at))) == length(unlist(at))) return(NULL)
+  m   <- match(w, wu)
+  out <- data.frame(tone = lab, word = w, first = first[m], last = last[m], place = place,
+                    stringsAsFactors = FALSE)
+  attr(out, "first_levels") <- sort_tones(unique(first))
+  attr(out, "last_levels")  <- sort_tones(unique(last))
+  attr(out, "n_syl")        <- k[1]
+  out
+}
+
+# The colour of each last-syllable tone (`last_levels`, from tone_combos()),
+# and the words for it: "second syllable" in words of two, else "last
+# syllable". combo_panel_label(): a panel's title, "T1 + ...".
+# Numbered tones (T0 to T11, or 0 to 11, each number once) take the colour
+# of their number, so that T4 has the same colour whatever the other tones
+# of a tab's data. Other tones take the colours in the order of
+# `last_levels`.
+combo_tone_cols <- function(last_levels) {
+  lv <- as.character(last_levels)
+  n  <- if (length(lv) && all(grepl("^[A-Za-z]*[0-9]{1,2}$", lv)))
+          as.integer(sub("^[A-Za-z]*", "", lv))
+  i  <- if (length(n) && all(n < length(combo_tone_colours)) && !anyDuplicated(n)) n + 1L
+        else seq_along(lv)
+  stats::setNames(combo_tone_colours[i], lv)
+}
+combo_last_word <- function(combos)
+  if (identical(attr(combos, "n_syl"), 2L)) "second syllable" else "last syllable"
+combo_panel_label <- function(first) paste(first, "+ \u2026")
+
+# combo_columns(): `d` with the columns of the plot by first tone for its
+# tone column `col`: .first (the panel, "T1 + ..."), .last (the colour) and,
+# for word tones (a `place` in `combos`), .place (the syllable, "syllable
+# 1", in the words of set_unit_word(set)), as factors in the app's order.
+# A row whose tone `combos` does not list has NA in each.
+combo_columns <- function(d, combos, col = "tone", set = "syllable") {
+  k <- match(as.character(d[[col]]), combos$tone)
+  first <- combo_panel_label(combos$first[k]); first[is.na(k)] <- NA
+  d$.first <- factor(first, levels = combo_panel_label(attr(combos, "first_levels")))
+  d$.last  <- factor(combos$last[k], levels = attr(combos, "last_levels"))
+  if (any(!is.na(combos$place))) {
+    u  <- set_unit_word(set)
+    pl <- sort(unique(combos$place[!is.na(combos$place)]))
+    place <- paste(u, combos$place[k]); place[is.na(k) | is.na(combos$place[k])] <- NA
+    d$.place <- factor(place, levels = paste(u, pl))
+  }
+  d
+}
+
+# The tier of a prediction plot's word-tone labels (<set>_tone, the
+# "word_col" fit_word_marks() gives), for the names of its syllable panels
+combo_word_set <- function(pdat) {
+  wc <- attr(pdat, "word_col")
+  if (is.character(wc) && length(wc) == 1 && grepl("_tone$", wc)) sub("_tone$", "", wc) else "syllable"
+}
+
+# The panels of a plot by first tone in rows of up to `max_cols`, as even
+# as can be: c(columns, rows)
+combo_grid <- function(n, max_cols = 4) {
+  nc <- if (n <= max_cols) n else ceiling(n / ceiling(n / max_cols))
+  c(nc, ceiling(n / nc))
+}
+
+# The menu text of the plot by first tone: "one panel per tone of the first
+# syllable, coloured by the tone of the second"
+combo_plot_words <- function(combos) {
+  if (identical(attr(combos, "n_syl"), 2L))
+    "one panel per tone of the first syllable, coloured by the tone of the second"
+  else "one panel per tones of the syllables before the last, coloured by the tone of the last"
+}
+
+# The "Show R code" lines that give data frame `d` (its name) the panel and
+# colour columns of tone_combos() for its tone column `var`: first_of and
+# last_of name each label's first syllables and last syllable, then
+# first_tone (with the panels' titles) and last_tone, in the app's order;
+# for word tones also place_of and place ("syllable 1", combo_columns()).
+# combo_cols_code(): the colours, as values for scale_colour_manual().
+combo_code_lines <- function(combos, var, d = "dat", set = "syllable") {
+  q   <- function(x) encodeString(as.character(x), quote = '"')
+  # Five labels to a line, so that a long list reads down the page
+  nv  <- function(name, v) {
+    e <- paste0(q(combos$tone), " = ", q(v))
+    rows <- split(e, ceiling(seq_along(e) / 5))
+    pad <- strrep(" ", nchar(name) + 6)
+    paste0(name, " <- c(", paste(vapply(rows, paste, "", collapse = ", "),
+                                 collapse = paste0(",\n", pad)), ")")
+  }
+  fl  <- attr(combos, "first_levels"); ll <- attr(combos, "last_levels")
+  col <- paste0(d, "$", var)
+  c(sprintf("# Each tone's %s (the panels) and %s (the colours)",
+            if (identical(attr(combos, "n_syl"), 2L)) "first syllable" else "syllables before the last",
+            combo_last_word(combos)),
+    nv("first_of", combos$first),
+    nv("last_of", combos$last),
+    sprintf("%s$first_tone <- factor(unname(first_of[as.character(%s)]), levels = %s,",
+            d, col, code_vector(fl)),
+    sprintf("%slabels = paste(%s, \"+ \u2026\"))", strrep(" ", nchar(d) + 22), code_vector(fl)),
+    sprintf("%s$last_tone <- factor(unname(last_of[as.character(%s)]), levels = %s)",
+            d, col, code_vector(ll)),
+    if (any(!is.na(combos$place))) {
+      u  <- set_unit_word(set)
+      pl <- paste(u, sort(unique(combos$place[!is.na(combos$place)])))
+      c(nv("place_of", paste(u, combos$place)),
+        sprintf("%s$place <- factor(unname(place_of[as.character(%s)]), levels = %s)",
+                d, col, code_vector(pl)))
+    })
+}
+combo_cols_code <- function(last_levels) {
+  cols <- combo_tone_cols(last_levels)
+  paste0("c(", paste0(encodeString(names(cols), quote = '"'), " = \"", cols, "\"",
+                      collapse = ", "), ")")
+}
+
 # join_word_numerals(): per word tone, in the order of sort_tones(), the
 # numerals of its syllables joined in order ("55-51"), by each method, and
 # their tone letters (a space between syllables). `parts` is
