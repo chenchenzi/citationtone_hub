@@ -2038,6 +2038,7 @@ ui <- fluidPage(
                                                uiOutput("gca_timenorm_note"),
                                                tags$div(class = "plot-spinner-wrap",
                                                  uiOutput("gca_summary"),
+                                                 uiOutput("gca_plot_tones_ui"),
                                                  plotOutput("gca_plot", height = "500px", width = "800px"),
                                                  tags$div(class = "plot-spinner")
                                                ),
@@ -2066,6 +2067,7 @@ ui <- fluidPage(
                                                uiOutput("sum_track_edges"),
                                                tags$div(class = "plot-spinner-wrap",
                                                  uiOutput("summarise_summary"),
+                                                 uiOutput("sum_word_pick"),
                                                  plotOutput("summarise_plot", height = "auto", width = "auto"),
                                                  tags$div(class = "plot-spinner")
                                                ),

@@ -901,6 +901,194 @@ test_that("GCA with 2 speakers leaves Speaker x tone out, says so, and the R cod
   })
 })
 
+# The sidebar's own random-effect boxes: a speaker intercept and slopes,
+# Speaker x tone and an item intercept
+mg_set_gca_defaults <- function(session, ...) {
+  mg_set_gca(session, st = TRUE, ...)
+  session$setInputs(gca_ri_item = TRUE, gca_rs_speaker = TRUE)
+}
+
+test_that("GCA with one speaker leaves out every speaker term, says so, and the R code matches", {
+  skip_if_not_installed("lme4")
+  skip_if_not_installed("emmeans")
+  env <- mg_env()
+  d <- mg_data()
+  p <- mg_csv(d[d$speaker == "S1", ])
+  squish <- function(x) gsub("\\s+", " ", x)
+  joined <- function(code) gsub("\n# ", " ", code, fixed = TRUE)
+  shiny::testServer(mg_gca(env, p$data), {
+    session$setInputs(dataset_name = p$name)
+    mg_set_gca_defaults(session, gca_show_code = 1)
+    # The note under the boxes, which stay ticked
+    note <- squish(mg_html(output$gca_groups_note))
+    expect_match(note, paste("One speaker, so no speaker random effects.</strong> The rows with",
+                             "f0 have one value in <code>speaker</code>, and a random effect",
+                             "needs two or more. The fit leaves out Speaker under",
+                             "Random intercepts, Speaker under Random slopes and Speaker \u00d7",
+                             "tone. The results are for this speaker only."), fixed = TRUE)
+    expect_no_match(note, "One item", fixed = TRUE)
+    # Under the random-effect boxes, after the note under Item x tone
+    ui <- mg_html(output$ui_gca)
+    expect_true(regexpr('id="gca_item_note"', ui, fixed = TRUE) <
+                  regexpr('id="gca_groups_note"', ui, fixed = TRUE))
+    # Before a fit, the R code leaves them out too
+    code <- mg_code(output$gca_r_code)
+    expect_match(joined(code), paste("Fit GCA model The rows with f0 have one value in speaker, so the",
+                                     "model has no speaker random effects, as in the app.\nmodel <- lmer("),
+                 fixed = TRUE)
+    expect_match(code, "  f0_corrected ~ (ot1 + ot2) * tone + (1 | item),\n", fixed = TRUE)
+    expect_no_match(code, "is left out", fixed = TRUE)
+    expect_no_match(code, "!is.na(speaker)", fixed = TRUE)
+
+    # The fit: no lme4 error, and only the item term
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 1)))
+    expect_false(is.null(gca_model()))
+    expect_identical(gca_formula_str(), "f0_corrected ~ (ot1 + ot2) * tone + (1 | item)")
+    expect_identical(names(lme4::getME(gca_model(), "flist")), ".item")
+    expect_false(gca_speaker_tone()$on)
+    expect_null(gca_speaker_tone()$note)
+    # Above the results, an amber note, and no Speaker x tone note
+    html <- mg_html(output$gca_summary)
+    lead <- paste("There is one speaker, so the model has no speaker random effects.",
+                  "The results are for this speaker only.")
+    at <- regexpr(lead, html, fixed = TRUE)
+    expect_true(at > 0)
+    expect_true(at < regexpr("Model formula:", html, fixed = TRUE))
+    expect_match(html, "background-color:#fff8e1; border-left:4px solid #e0a800;", fixed = TRUE)
+    expect_no_match(html, "Speaker \u00d7 tone was left out", fixed = TRUE)
+    expect_match(html, "Speakers: 1<", fixed = TRUE)
+    # The R code after the fit, and it gives the same model
+    code <- mg_code(output$gca_r_code)
+    expect_match(code, "  f0_corrected ~ (ot1 + ot2) * tone + (1 | item),\n", fixed = TRUE)
+    expect_equal(unname(lme4::fixef(mg_run_code(code))), unname(lme4::fixef(gca_model())),
+                 tolerance = 1e-6)
+
+    # With only the speaker boxes ticked, the model gets (1 | item), as
+    # with no box ticked, and the note says so
+    session$setInputs(gca_ri_item = FALSE)
+    expect_match(squish(mg_html(output$gca_groups_note)),
+                 "With these left out, the model gets <code>(1 | item)</code>, as when no box is ticked.",
+                 fixed = TRUE)
+    expect_match(mg_code(output$gca_r_code), "  f0_corrected ~ (ot1 + ot2) * tone + (1 | item),\n",
+                 fixed = TRUE)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 2)))
+    expect_identical(gca_formula_str(), "f0_corrected ~ (ot1 + ot2) * tone + (1 | item)")
+
+    # No speaker box ticked: no note, in the sidebar, the summary or the code
+    session$setInputs(gca_ri_item = TRUE, gca_ri_speaker = FALSE, gca_rs_speaker = FALSE,
+                      gca_rs_speaker_tone = FALSE)
+    expect_null(output$gca_groups_note$html)
+    expect_no_match(mg_code(output$gca_r_code), "no speaker random effects", fixed = TRUE)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 3)))
+    expect_null(gca_fit_info()$groups_note)
+    expect_no_match(mg_html(output$gca_summary), "no speaker random effects", fixed = TRUE)
+  })
+
+  # A second speaker with no f0 does not count: the rows with f0 have one
+  d2 <- d[d$speaker %in% c("S1", "S2"), ]
+  d2$f0_corrected[d2$speaker == "S2"] <- NA
+  shiny::testServer(mg_gca(env, d2), {
+    mg_set_gca_defaults(session)
+    expect_match(mg_html(output$gca_groups_note), "One speaker, so no speaker random effects.",
+                 fixed = TRUE)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 1)))
+    expect_identical(gca_formula_str(), "f0_corrected ~ (ot1 + ot2) * tone + (1 | item)")
+  })
+})
+
+test_that("GCA with one item leaves out every item term; with one speaker too, there is nothing to fit", {
+  skip_if_not_installed("lme4")
+  skip_if_not_installed("emmeans")
+  env <- mg_env()
+  d <- mg_data()
+  squish <- function(x) gsub("\\s+", " ", x)
+  joined <- function(code) gsub("\n# ", " ", code, fixed = TRUE)
+  p <- mg_csv(d[d$item == "w1", ])     # 3 speakers, one item
+  shiny::testServer(mg_gca(env, p$data), {
+    session$setInputs(dataset_name = p$name)
+    mg_set_gca(session, gca_rs_item_tone = TRUE, gca_show_code = 1)
+    session$setInputs(gca_ri_item = TRUE)
+    note <- squish(mg_html(output$gca_groups_note))
+    expect_match(note, paste("One item, so no item random effects.</strong> The rows with f0",
+                             "have one value in <code>item</code>, and a random effect needs two or",
+                             "more. The fit leaves out Item under Random intercepts and Item",
+                             "\u00d7 tone."), fixed = TRUE)
+    expect_no_match(note, "speaker", fixed = TRUE)
+    # The note under Item x tone gives way to this one
+    expect_null(output$gca_item_note$html)
+    code <- mg_code(output$gca_r_code)
+    expect_match(joined(code), paste("Fit GCA model The rows with f0 have one value in item, so the model",
+                                     "has no item random effects, as in the app.\nmodel <- lmer("),
+                 fixed = TRUE)
+    expect_no_match(code, "is left out", fixed = TRUE)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 1)))
+    expect_identical(gca_formula_str(), "f0_corrected ~ (ot1 + ot2) * tone + (1 | speaker)")
+    expect_false(gca_item_tone()$on)
+    expect_null(gca_item_tone()$note)
+    html <- mg_html(output$gca_summary)
+    expect_match(html, "There is one item, so the model has no item random effects.", fixed = TRUE)
+    code <- mg_code(output$gca_r_code)
+    expect_match(code, "  f0_corrected ~ (ot1 + ot2) * tone + (1 | speaker),\n", fixed = TRUE)
+    expect_equal(unname(lme4::fixef(mg_run_code(code))), unname(lme4::fixef(gca_model())),
+                 tolerance = 1e-6)
+
+    # With the speaker boxes unticked, no random effect is left: the note
+    # says which box to tick, and the fit does not run
+    session$setInputs(gca_ri_speaker = FALSE)
+    note <- squish(mg_html(output$gca_groups_note))
+    expect_match(note, paste("No random effect is left to fit.</strong> A GCA needs one. Tick",
+                             "Speaker under Random intercepts or Random slopes."), fixed = TRUE)
+    expect_match(joined(mg_code(output$gca_r_code)),
+                 paste("effects, as in the app. No random effect is left to fit, and a GCA needs one,",
+                       "so the app does not run this fit. The model below falls back to (1 | item),",
+                       "which cannot be fitted, as item has fewer than two values."),
+                 fixed = TRUE)
+    session$setInputs(gca_button = 2)
+    expect_identical(gca_formula_str(), "f0_corrected ~ (ot1 + ot2) * tone + (1 | speaker)")
+    # No box ticked: the same note, as (1 | item) cannot be fitted either
+    session$setInputs(gca_ri_item = FALSE, gca_rs_item_tone = FALSE)
+    expect_match(squish(mg_html(output$gca_groups_note)), "No random effect is left to fit.",
+                 fixed = TRUE)
+  })
+
+  # Two speakers and one item, with Speaker x tone the only speaker term:
+  # fit_gca() needs 3 speakers for it, so nothing is left to fit either
+  p2 <- mg_csv(d[d$item == "w1" & d$speaker %in% c("S1", "S2"), ])
+  shiny::testServer(mg_gca(env, p2$data), {
+    session$setInputs(dataset_name = p2$name)
+    mg_set_gca_defaults(session)
+    session$setInputs(gca_ri_speaker = FALSE, gca_rs_speaker = FALSE, gca_rs_speaker_tone = TRUE,
+                      gca_ri_item = FALSE, gca_rs_item = FALSE, gca_rs_item_tone = FALSE)
+    note <- squish(mg_html(output$gca_groups_note))
+    expect_match(note, paste("No random effect is left to fit.</strong> A GCA needs one, and",
+                             "<code>(1 | item)</code> cannot stand in, as <code>item</code> has",
+                             "fewer than two values. Speaker \u00d7 tone needs 3 or more speakers.",
+                             "Tick Speaker under Random intercepts or Random slopes."), fixed = TRUE)
+    session$setInputs(gca_button = 1)
+    expect_null(gca_model())
+  })
+
+  # One speaker and one item: nothing to fit, and the note points to the
+  # Model: Polynomials tab
+  p1 <- mg_csv(d[d$item == "w1" & d$speaker == "S1", ])
+  shiny::testServer(mg_gca(env, p1$data), {
+    session$setInputs(dataset_name = p1$name)
+    mg_set_gca_defaults(session, gca_show_code = 1)
+    note <- squish(mg_html(output$gca_groups_note))
+    expect_match(note, "One speaker, so no speaker random effects.", fixed = TRUE)
+    expect_match(note, "One item, so no item random effects.", fixed = TRUE)
+    expect_match(note, paste("No random effect is left to fit.</strong> A GCA needs one. The",
+                             "Model: Polynomials tab fits each token's curve on its own, with no",
+                             "random effects."), fixed = TRUE)
+    expect_no_match(note, "With these left out", fixed = TRUE)
+    # No fit, so no "results are for this speaker only"
+    expect_no_match(note, "for this speaker only", fixed = TRUE)
+    session$setInputs(gca_button = 1)
+    expect_null(gca_model())
+    expect_null(gca_fixef_table())
+  })
+})
+
 test_that("GCA's R code decides Speaker x tone again on new data with the same settings", {
   skip_if_not_installed("lme4")
   skip_if_not_installed("emmeans")
@@ -1552,5 +1740,51 @@ test_that("GCA's R code brings back a left-out term and names the other term, as
     expect_match(gca_item_tone()$note, "with it in, the model would fit only the rows with an item",
                  fixed = TRUE)
     expect_identical(mg_code(output$gca_r_code), code)
+  })
+})
+
+test_that("GCA: one token per syllable with the word's own tone gets its own warning", {
+  env <- mg_env()
+  set.seed(2)
+  d <- do.call(rbind, lapply(1:4, function(w) do.call(rbind, lapply(1:2, function(i)
+    data.frame(token = sprintf("w%d", w), tone = if (w <= 2) "T1T4" else "T2T1",
+               speaker = "S1", item = sprintf("i%d", w), time = 0.25 * (i - 1) + seq(0, 0.2, 0.02),
+               f0 = 200 + stats::rnorm(11), syllable_start = c(0, 0.22)[i],
+               syllable_end = c(0.22, 0.47)[i], syllable_i = i)))))
+  d <- normalise_time_landmarks(d, "time", "syllable", f0 = "f0", token = "token", tone = "tone")
+  shiny::testServer(mg_gca(env, d), {
+    session$setInputs(gca_dataset = "uploaded", gca_time_var = "syllable_t01",
+                      gca_token_var = "syllable_position", gca_tone_var = "tone")
+    warn <- mg_html(output$gca_multisyl_note)
+    expect_match(warn, paste("The Tone category variable is the same on every syllable of each",
+                             "word, so each tone&rsquo;s curve would pool the syllables of its words. For one curve per tone and syllable, pick",
+                             "<code>syllable_tone</code>, the word&rsquo;s tone with the syllable&rsquo;s",
+                             "place, as the Tone category."),
+                 fixed = TRUE)
+    session$setInputs(gca_tone_var = "syllable_tone")
+    expect_null(output$gca_multisyl_note)
+    # Whole words on syllable_t01: the nudge to GAMM, as before
+    session$setInputs(gca_token_var = "token", gca_tone_var = "tone")
+    expect_match(mg_html(output$gca_multisyl_note), "Are you modelling a multisyllabic time axis?",
+                 fixed = TRUE)
+  })
+  # The predictions carry the mark that Summarise refuses: the word's tone
+  # pools the syllables, a tone per syllable does not
+  # (two speakers: the random intercept by speaker needs more than one)
+  skip_if_not_installed("lme4")
+  d2 <- rbind(d, transform(d, speaker = "S2", token = paste0(token, "b"),
+                           syllable_position = sub("_", "b_", syllable_position),
+                           f0 = f0 + 5))
+  pred <- shiny::reactiveVal(NULL)
+  shiny::testServer(mg_gca(env, d2, gca_pred_data = pred), {
+    mg_set_gca(session, f0 = "f0")
+    session$setInputs(gca_time_var = "syllable_t01", gca_token_var = "syllable_position")
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 1)))
+    expect_false(is.null(pred()))
+    expect_identical(attr(pred(), "pooled"), "tone")
+    session$setInputs(gca_tone_var = "syllable_tone")
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 2)))
+    expect_true(all(grepl("_[12]$", pred()$tone)))
+    expect_null(attr(pred(), "pooled"))
   })
 })

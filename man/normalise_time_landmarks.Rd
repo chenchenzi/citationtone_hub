@@ -4,7 +4,14 @@
 \alias{normalise_time_landmarks}
 \title{Landmark-normalised time columns}
 \usage{
-normalise_time_landmarks(df, time, set, f0 = "f0", token = "token")
+normalise_time_landmarks(
+  df,
+  time,
+  set,
+  f0 = "f0",
+  token = "token",
+  tone = NULL
+)
 }
 \arguments{
 \item{df}{Data frame with the \code{time}, \code{f0} and \code{token} columns and the
@@ -22,16 +29,24 @@ the default, the tracked f0 would decide, with a message.}
 \item{token}{Name of the token-ID column. Default \code{"token"}. With time
 counted within each token, two tokens can have the same boundary values,
 so segments are always taken within a token.}
+
+\item{tone}{Name of the tone column, or \code{NULL} (default). When given,
+\verb{<set>_tone} is added, with the row's tone and the segment's number,
+unless it would be written over a column that is kept (see
+Description). A row with no tone, or outside the tier, gets \code{NA}.}
 }
 \value{
-\code{df} with \verb{<set>_t01} added (or replaced), and \verb{<set>_tseq} and
-\verb{<set>_tbound} when \code{df} has a \verb{<set>_i} column. Without \verb{<set>_i},
-these two are not added, with a message. A missing column is an error.
+\code{df} with \verb{<set>_t01} added (or replaced), and \verb{<set>_tseq},
+\verb{<set>_tbound}, \verb{<set>_position} and (with \code{tone}) \verb{<set>_tone} added
+or replaced when \code{df} has a \verb{<set>_i} column, except a kept column
+(see Description). Without \verb{<set>_i}, these are not added, with a
+message. A missing column is an error.
 }
 \description{
 Puts each segment of a landmark set, such as each syllable, on its own
 0-1 time axis that runs from the segment's first f0 to its last f0, so
-contour shapes can be compared. Adds three columns, named from the set:
+contour shapes can be compared. Adds three time columns, named from the
+set, and two columns that split the token and the tone by segment:
 \itemize{
 \item \verb{<set>_t01}: 0 at the segment's first f0 and 1 at its last f0.
 \item \verb{<set>_tseq}: the segments in sequence, \verb{(<set>_i - 1) + <set>_t01}.
@@ -48,7 +63,23 @@ token's start or end gets \code{NA}, so the token then starts at 1 (or ends
 at \code{n - 1}), and its boundaries still line up with other tokens'. A
 stretch without f0 at a boundary keeps its length, split at the
 boundary between the segments on either side.
+\item \verb{<set>_position}: the token and the segment's number, as \code{w01_1},
+\code{w01_2}, so each segment can be a token of its own.
+\item \verb{<set>_tone} (with \code{tone}): the tone and the segment's number, as
+\code{T1T4_1}, \code{T1T4_2}, so each segment's tone label says its place.
 }
+
+With \verb{<set>_t01} as the time, \verb{<set>_position} as the token and
+\verb{<set>_tone} as the tone, each syllable of a word is one contour from 0
+to 1. \code{\link[=compute_mean_contour]{compute_mean_contour()}} and \code{\link[=fit_gamm]{fit_gamm()}} then give one contour
+for each tone and place, and \code{\link[=contour_to_chao]{contour_to_chao()}} one numeral per
+syllable. Both columns need \verb{<set>_i}. Neither is written over the
+\code{token} or \code{tone} column itself, or over the label column of another
+tier (one with its own \verb{_start} and \verb{_end} columns). That column is kept,
+with a message. Files extracted with shinytone 1.1.0 or earlier from a
+tier named \verb{syllable tone} next to a tier named \code{syllable} have such a
+\code{syllable_tone} column. Extraction now names that tier \code{syllable_tone_2}
+(see \code{\link[=landmark_prefixes]{landmark_prefixes()}}).
 }
 \details{
 A segment is one interval of the tier within one token: the rows that
@@ -97,7 +128,8 @@ are at the same time. On \verb{<set>_tbound} the two sides are a gap apart,
 so one smooth can follow the jump, and the boundaries still line up
 across tokens. \code{token_t01} from \code{\link[=normalise_time_token]{normalise_time_token()}} keeps the gap
 too, but the boundary falls at a different point in each token. Or
-model each segment on \verb{<set>_t01}, with one token per segment.
+model each segment on \verb{<set>_t01}, with \verb{<set>_position} as the token
+and \verb{<set>_tone} as the tone.
 
 The first and last f0 are taken as they are: a lone sample cut off from
 the rest of the segment's contour by a gap counts. \code{\link[=contour_duration]{contour_duration()}}

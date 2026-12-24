@@ -26,21 +26,47 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
   # here is picking the wrong landmark column: the within-segment 0-1 axis
   # (_t01) restarts in each part and is not a valid time axis for a
   # whole-word model. The in-sequence _tseq or _tbound, or token_t01, is the
-  # one to use for that; _t01 suits syllables modelled one by one (each its own token and
-  # label). A <set>_t01 with one part per token is not warned about: it is a
-  # whole-token axis and gets the blue note below.
+  # one to use for that; _t01 suits syllables modelled one by one, with
+  # <set>_position as the token and <set>_tone as the tone (Normalise makes
+  # both). A <set>_t01 with one part per token, as on <set>_position, is a
+  # whole-token axis and gets the blue note below, unless the Tone is still
+  # the word's own label (T1T4; t01_word_tone(), global.R): each tone's
+  # smooth would then pool the syllables of its words, so a second warning.
+  # Where <set>_position and <set>_tone come from, for the red warning: ""
+  # when the data has both; Normalise when the data has <set>_i to make
+  # them from; else they need <set>_i, which F0 Extraction adds.
+  gamm_parts_from <- function(df, set) {
+    if (all(paste0(set, c("_position", "_tone")) %in% names(df))) ""
+    else if (paste0(set, "_i") %in% names(df))
+      " (Normalise adds both when it normalises time by the tier, with the tone column as its Tone category)"
+    else sprintf(paste(" (both need each %s&rsquo;s number in the word, <code>%s_i</code>,",
+                       "which F0 Extraction adds with the tier)"), set_unit_word(set), set)
+  }
   output$gamm_multisyl_note <- renderUI({
     tv <- input$gamm_time_var
-    if (is.null(tv) || !grepl("_t01$", tv) || identical(tv, "token_t01")) return(NULL)
-    if (identical(gamm_parts(tv, input$gamm_token_var,
-                             tryCatch(active_data(), error = function(e) NULL)), 1L)) return(NULL)
-    tags$div(
+    if (is.null(tv)) return(NULL)
+    df  <- tryCatch(active_data(), error = function(e) NULL)
+    # Other axes: on a time the fit rescales per token, one syllable per token
+    # with the word's own tone still pools the syllables (t01_word_tone_note())
+    if (!grepl("_t01$", tv) || identical(tv, "token_t01"))
+      return(t01_word_tone_note(df, tv, input$gamm_token_var, input$gamm_tone_var, "smooth",
+                                sequential = grepl("_(tseq|tbound)$", tv)))
+    box <- function(txt) tags$div(
       style = paste("background-color:#fff8e1; border-left:4px solid #e0a800;",
                     "padding:10px 14px; margin:8px 0; border-radius:4px;",
                     "color:#7a5d00; font-size:0.9rem;"),
       tags$span(style = "color:#c0392b;", icon("triangle-exclamation")),
-      HTML(sprintf(" <code>%s</code> runs from 0 to 1 <em>within</em> each %s, from its first f0 to its last, so it restarts at every boundary and is <strong>not a valid time axis for a whole-word model</strong>. For that, use <code>%s</code> (syllables in sequence), <code>%s</code> (in sequence, gap kept) or <code>token_t01</code> (whole word, syllable ratio kept). It does suit syllables modelled one by one, each its own token with a label for its tone pattern and place, as for one Chao numeral per syllable in Summarise.",
-                   tv, sub("_t01$", "", tv), sub("_t01$", "_tseq", tv), sub("_t01$", "_tbound", tv))))
+      HTML(txt))
+    if (identical(gamm_parts(tv, input$gamm_token_var, df), 1L))
+      return(t01_word_tone_note(df, tv, input$gamm_token_var, input$gamm_tone_var, "smooth"))
+    # Each part on 0-1 here, so the word's own tone pools the parts too:
+    # the same note as on the other axes, under this one
+    tagList(
+      box(sprintf(" <code>%s</code> runs from 0 to 1 <em>within</em> each %s, from its first f0 to its last, so it restarts at every boundary and is <strong>not a valid time axis for a whole-word model</strong>. For that, use <code>%s</code> (syllables in sequence), <code>%s</code> (in sequence, gap kept) or <code>token_t01</code> (whole word, syllable ratio kept). It does suit syllables modelled one by one, with <code>%s</code> as the Token ID and <code>%s</code> as the Tone category%s, as for one Chao numeral per syllable in Summarise.",
+                     tv, sub("_t01$", "", tv), sub("_t01$", "_tseq", tv), sub("_t01$", "_tbound", tv),
+                     sub("_t01$", "_position", tv), sub("_t01$", "_tone", tv),
+                     gamm_parts_from(df, sub("_t01$", "", tv)))),
+      t01_word_tone_note(df, tv, input$gamm_token_var, input$gamm_tone_var, "smooth"))
   })
 
   # The amber notice (edge_f0_line(), global.R): tokens whose f0 does not
@@ -92,7 +118,10 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
           "so one smooth cannot follow an f0 jump there, and raising <em>k</em> does not help.",
           "To model the whole word, use <code>%s_tbound</code> (in sequence, gap kept) or",
           "<code>token_t01</code>, or model each syllable as its own token on",
-          "<code>%s_t01</code>."), tv, sub("_tseq$", "", tv), sub("_tseq$", "", tv)))))
+          "<code>%s_t01</code>, with <code>%s_position</code> as the Token ID and",
+          "<code>%s_tone</code> as the Tone category."),
+          tv, sub("_tseq$", "", tv), sub("_tseq$", "", tv), sub("_tseq$", "", tv),
+          sub("_tseq$", "", tv)))))
     }
     if (grepl("_tbound$", tv) && !identical(parts, 1L)) {
       return(tags$div(
@@ -139,29 +168,6 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     if (identical(tv, "time_prop"))
       return(": on <code>time_prop</code>, the first and last frames of the extracted region")
     ""
-  }
-
-  # The Normalise step in the exported code's data-source note. The time
-  # columns there need the f0 (Hz) and token columns that tab used, since
-  # each token, or each part of a tier, runs from its first f0 to its last.
-  # A time column the data had before Normalise gets the general line.
-  norm_time_lines <- function(time_var, token_var, before = NULL) {
-    q <- function(x) encodeString(x, quote = '"')
-    made <- !time_var %in% names(before)
-    if (made && identical(time_var, "token_t01")) {
-      c("# token_t01, made with the time, token and f0 (Hz) columns that tab used:",
-        sprintf('#   dat <- shinytone::normalise_time_token(dat, "<time>", %s,', q(token_var)),
-        '#                                          f0 = "<f0 (Hz)>")')
-    } else if (made && grepl("_(t01|tseq|tbound)$", time_var)) {
-      c(sprintf("# %s, made with the time, token and f0 (Hz) columns that tab used:", time_var),
-        sprintf('#   dat <- shinytone::normalise_time_landmarks(dat, "<time>", %s,',
-                q(sub("_(t01|tseq|tbound)$", "", time_var))),
-        sprintf('#                                              f0 = "<f0 (Hz)>", token = %s)',
-                q(token_var)))
-    } else {
-      c("# if it made a time column, normalise_time_token() or normalise_time_landmarks()",
-        "# with the f0 (Hz) and token columns that tab used (f0 =, token =).")
-    }
   }
 
   # --- Guide text ---
@@ -376,7 +382,9 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
                                "boundaries up, or on <code>token_t01</code> (<em>Whole token (0&ndash;1)</em>",
                                "in Normalise), which keeps the gap and the syllable ratio, so the boundary",
                                "falls at a different point in each token. Or model each syllable as its",
-                               "own token on <code>&lt;syllable_tier&gt;_t01</code>."))),
+                               "own token on <code>&lt;syllable_tier&gt;_t01</code>, with",
+                               "<code>&lt;syllable_tier&gt;_position</code> as the Token ID and",
+                               "<code>&lt;syllable_tier&gt;_tone</code> as the Tone category."))),
             tags$li(HTML("Use a batch with a <strong>uniform syllable count</strong>, so segment boundaries line up across tokens (e.g. a disyllabic batch, then a trisyllabic batch, as separate runs)."))))
       )
     )
@@ -586,6 +594,7 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         tags$p(style = "font-size: 0.8rem; color: #888; margin: -6px 0 8px;",
           "Items can differ in contour shape too. Takes longer to fit."),
         uiOutput("gamm_item_note"),
+        uiOutput("gamm_groups_note"),
         tags$hr(),
         tags$strong("Autocorrelation:"),
         checkboxInput("gamm_ar1", "Include AR1 correction", value = TRUE),
@@ -650,7 +659,8 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     item <- input$gamm_item_var
     tone <- input$gamm_tone_var
     dur  <- input$gamm_dur_var
-    has_speaker <- !identical(input$gamm_rs_type, "none") || isTRUE(input$gamm_ri_speaker)
+    use  <- gamm_re_use()   # with one speaker (or none), no speaker terms
+    has_speaker <- use$rs_type != "none" || use$ri_speaker
     req(item, tone, input$gamm_f0_var, input$gamm_time_var)
     d <- gamm_fitted_data(c(input$gamm_time_var, tone, item, if (has_speaker) input$gamm_speaker_var,
                             if (!is.null(dur) && dur != "none") dur), input$gamm_f0_var)
@@ -661,10 +671,8 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     count   <- function(n, with) paste0(
       if (n == n_items) paste("all", n, "items") else paste(n, "of", n_items, "items"),
       if (n == 1) " occurs with " else " occur with ", with)
-    note <- if (n_items == 1) tagList(
-        tags$strong("There is only one item."), " In ", tags$code(item, .noWS = "after"),
-        ", all tokens are the same item. A random effect needs at least two. Choose ",
-        tags$strong("None"), " here and untick ", tags$strong("Item"), " under the random intercepts.")
+    # One item: the note under this one says the fit leaves out every item term
+    note <- if (n_items < 2) NULL
       else if (!choice %in% c("none", "item") && several == 0) tagList(
         tags$strong("These items do not need a smooth by tone."), " In ", tags$code(item, .noWS = "after"),
         paste0(", ", count(n_items, "only one tone"), ". "), tags$strong("Item"),
@@ -683,6 +691,82 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       note)
   })
 
+  # The speakers and the items in the rows with f0, a time, a tone (and a
+  # duration, when the model has one), each counted where it has a value,
+  # or NULL without data or one of the columns
+  gamm_groups <- reactive({
+    f0   <- input$gamm_f0_var
+    cols <- c(input$gamm_time_var, input$gamm_tone_var)
+    dur  <- input$gamm_dur_var
+    if (!is.null(dur) && dur != "none") cols <- c(cols, dur)
+    spk  <- input$gamm_speaker_var
+    item <- input$gamm_item_var
+    if (is.null(f0) || length(cols) < 2 || is.null(spk) || is.null(item)) return(NULL)
+    n <- function(col) {
+      d <- gamm_fitted_data(c(cols, col), f0)
+      if (!is.null(d)) length(unique(d[[col]]))
+    }
+    s <- n(spk)
+    i <- n(item)
+    if (is.null(s) || is.null(i)) return(NULL)
+    list(speakers = s, items = i)
+  })
+
+  # The random effects as the fit uses them. mgcv stops when a random
+  # effect's column has one value ("contrasts not defined for 0 degrees of
+  # freedom"), so with one speaker (or none) the fit leaves out every
+  # speaker term, Speaker x Tone too, and with one item every item term.
+  # The boxes stay as the user set them, and the note under them says what
+  # the fit leaves out (out_speaker, out_item: the options, by name).
+  gamm_re_use <- function(g = gamm_groups()) {
+    spk_ok  <- is.null(g) || g$speakers > 1
+    item_ok <- is.null(g) || g$items > 1
+    rs      <- if (is.null(input$gamm_rs_type)) "none" else input$gamm_rs_type
+    rs_item <- gamm_item_smooths()
+    smooths <- c(group = "", group_tone = " \u00d7 Tone", group_by_tone = " by Tone",
+                 ref_diff = " + @ by Tone")
+    smooth_name <- function(choice, group) {
+      x <- smooths[[sub("^(speaker|item)", "group", choice)]]
+      paste0(group, gsub("@", group, x, fixed = TRUE), " under Random smooths (",
+             tolower(group), ")")
+    }
+    list(groups = g,
+         ri_speaker = isTRUE(input$gamm_ri_speaker) && spk_ok,
+         rs_type    = if (spk_ok) rs else "none",
+         ri_item    = isTRUE(input$gamm_ri_item) && item_ok,
+         rs_item    = if (item_ok) rs_item else "none",
+         out_speaker = if (!spk_ok) c(
+           if (isTRUE(input$gamm_ri_speaker)) "Speaker under Random intercepts",
+           if (rs != "none") smooth_name(rs, "Speaker")),
+         out_item = if (!item_ok) c(
+           if (isTRUE(input$gamm_ri_item)) "Item under Random intercepts",
+           if (rs_item != "none") smooth_name(rs_item, "Item")))
+  }
+
+  # "one speaker", "no speakers"
+  gamm_one <- function(n, what) if (n == 0) paste0("no ", what, "s") else paste("one", what)
+
+  # Under the random effects, a note when the fit leaves out the terms of a
+  # column with one value (gamm_re_use())
+  output$gamm_groups_note <- renderUI({
+    use <- gamm_re_use()
+    g   <- use$groups
+    if (is.null(g) || (!length(use$out_speaker) && !length(use$out_item))) return(NULL)
+    one <- function(n, what, col, out, tail = NULL) if (length(out)) tags$p(
+      style = "margin: 0 0 4px;",
+      tags$strong(paste0(if (n == 0) "No " else "One ", what, if (n == 0) "s",
+                         ", so no ", what, " random effects.")),
+      paste0(" The rows with f0 have ", if (n == 0) "no value" else "one value", " in "),
+      tags$code(col, .noWS = "after"),
+      paste0(", and a random effect needs two or more. The fit leaves out ", paste(out, collapse = " and "), ".", tail))
+    tags$div(class = "gamm-groups-note", role = "status",
+      style = paste("background-color: #fff8e1; border-left: 4px solid #e0a800; border-radius: 4px;",
+                    "padding: 8px 10px; margin: 0 0 10px; font-size: 0.8rem; line-height: 1.45; color: #5c4a00;"),
+      one(g$speakers, "speaker", input$gamm_speaker_var, use$out_speaker,
+          if (g$speakers == 1) " The results are for this speaker only."),
+      one(g$items, "item", input$gamm_item_var, use$out_item))
+  })
+
   # The rows and coefficients of the model that the sidebar describes, or
   # NULL when they cannot be counted yet. A smooth has k - 1 coefficients, a
   # random smooth k per speaker or item (or per pair with a tone that occurs),
@@ -694,11 +778,14 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     roles <- c(f0 = input$gamm_f0_var, time = input$gamm_time_var, tone = input$gamm_tone_var,
                speaker = input$gamm_speaker_var, item = input$gamm_item_var)
     if (length(k) != 1 || is.na(k) || length(roles) != 5) return(NULL)
-    rs      <- if (is.null(input$gamm_rs_type)) "none" else input$gamm_rs_type
-    rs_item <- gamm_item_smooths()
+    # The terms the fit uses: with one speaker or one item, it leaves theirs
+    # out (gamm_re_use())
+    use     <- gamm_re_use()
+    rs      <- use$rs_type
+    rs_item <- use$rs_item
     dur     <- if (!is.null(input$gamm_dur_var) && input$gamm_dur_var != "none") input$gamm_dur_var
-    has_speaker <- rs != "none" || isTRUE(input$gamm_ri_speaker)
-    has_item    <- rs_item != "none" || isTRUE(input$gamm_ri_item)
+    has_speaker <- rs != "none" || use$ri_speaker
+    has_item    <- rs_item != "none" || use$ri_item
     d <- gamm_fitted_data(c(roles[c("time", "tone")], if (has_speaker) roles["speaker"],
                             if (has_item) roles["item"], dur), roles[["f0"]])
     if (is.null(d) || !all(roles %in% names(d))) return(NULL)
@@ -730,7 +817,6 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     data <- active_data()
     if (is.null(data)) return(NULL)
     n_rows <- nrow(data)
-    rs_type <- input$gamm_rs_type
     use_ar1 <- input$gamm_ar1
     dur_var <- input$gamm_dur_var
     dur_by_tone <- !is.null(dur_var) && dur_var != "none" && isTRUE(input$gamm_dur_by_tone)
@@ -748,9 +834,10 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         gamm_local_version("The local version has the same interface and uses your own computer's memory. In R:",
                            tags$br(), tags$code("shinytone::run_app()"), tags$br())))
     }
-    # Estimate complexity
-    is_complex_rs <- gamm_item_smooths() != "none" ||
-      (!is.null(rs_type) && rs_type %in% c("speaker_tone", "speaker_by_tone", "ref_diff"))
+    # Estimate complexity, from the random smooths the fit uses
+    use <- gamm_re_use()
+    is_complex_rs <- use$rs_item != "none" ||
+      use$rs_type %in% c("speaker_tone", "speaker_by_tone", "ref_diff")
     is_large <- n_rows > 5000
     is_very_large <- n_rows > 20000
 
@@ -865,8 +952,11 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     gamm_rho_val(NULL)
     gamm_diag_data(NULL)   # stale diagnostics belong to the previous fit
 
+    # The random effects as the fit uses them: no speaker terms with one
+    # speaker, no item terms with one item (the note under them says so)
+    use <- gamm_re_use()
     # Map the radio-button random-smooth strategy onto the package API.
-    rs_type    <- input$gamm_rs_type
+    rs_type    <- use$rs_type
     rs_for_pkg <- if (rs_type %in% c("speaker", "speaker_tone",
                                      "speaker_by_tone", "ref_diff"))
                     rs_type
@@ -891,12 +981,12 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         k                        = as.integer(input$gamm_k),
         bs                       = input$gamm_bs,
         smooth_type              = input$gamm_smooth_type,
-        random_intercept_speaker = isTRUE(input$gamm_ri_speaker),
-        random_intercept_item    = isTRUE(input$gamm_ri_item),
+        random_intercept_speaker = use$ri_speaker,
+        random_intercept_item    = use$ri_item,
         random_smooth            = rs_for_pkg,
         use_ar1                  = isTRUE(input$gamm_ar1),
         duration_by_tone         = use_dur && isTRUE(input$gamm_dur_by_tone),
-        random_smooth_item       = gamm_item_smooths()
+        random_smooth_item       = use$rs_item
       ),
       error = function(e) {
         showNotification(paste("Model fitting error:", e$message),
@@ -929,7 +1019,19 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     s_table <- tibble::rownames_to_column(s_table, var = "Smooth")
     s_table$Smooth <- gamm_user_names(s_table$Smooth, fit$col_names)
 
-    gamm_summary_data(list(p_table = p_table, s_table = s_table))
+    # Above the results, what the note under the random effects said the fit
+    # leaves out
+    g <- use$groups
+    groups_note <- c(
+      if (length(use$out_speaker)) paste0(
+        "There ", if (g$speakers == 0) "are " else "is ", gamm_one(g$speakers, "speaker"),
+        ", so the model has no speaker random effects.",
+        if (g$speakers == 1) " The results are for this speaker only."),
+      if (length(use$out_item)) paste0(
+        "There ", if (g$items == 0) "are " else "is ", gamm_one(g$items, "item"),
+        ", so the model has no item random effects."))
+    gamm_summary_data(list(p_table = p_table, s_table = s_table,
+                           groups_note = if (length(groups_note)) paste(groups_note, collapse = " ")))
 
     # Population-level per-tone predictions, computed by predict_gamm()
     # which knows the smooth_type / random_smooth / duration setup. An error
@@ -944,6 +1046,19 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         NULL
       }
     )
+    # Summarise reads one numeral per syllable: a fit whose tone is the same
+    # on every syllable of each word, on an axis that puts each syllable on
+    # 0-1, so that each tone's curve pools them, is marked "pooled" and
+    # refused there. A Tone that gives each syllable's place in its word
+    # (T1T4_1, T1T4_2) is marked "word_tones", with the data's labels:
+    # Summarise shows the syllables of each word tone in sequence and joins
+    # their numerals (fit_word_marks(), global.R). A sequential axis
+    # (<set>_tseq, <set>_tbound) keeps a word's syllables in sequence.
+    plot_df <- fit_word_marks(plot_df, active_data(), input$gamm_time_var,
+                              input$gamm_token_var, input$gamm_tone_var,
+                              sequential = identical(attr(plot_df, "time_axis"), "sequential"))
+    # Stored with these marks: the menu above the plot lists word tones by
+    # "word_tones" (pred_tone_menu(), global.R)
     gamm_plot_data(plot_df)
     if (!is.null(gamm_pred_data)) gamm_pred_data(plot_df)
 
@@ -1648,7 +1763,16 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
              title = "Wieling, M. (2025). Generalized additive modeling (lab notes). University of Groningen.",
              "Wieling, 2025", .noWS = "outside"), ").")
 
+    # What the fit left out for a column with one value (gamm_re_use())
+    groups_note <- if (!is.null(sum_data$groups_note)) tags$div(
+      style = paste("background-color:#fff8e1; border-left:4px solid #e0a800;",
+                    "padding:10px 14px; margin:0 0 12px 0; border-radius:4px;",
+                    "color:#7a5d00; font-size:0.9rem;"),
+      tags$span(style = "color:#e0a800;", icon("exclamation-triangle")),
+      " ", sum_data$groups_note)
+
     tagList(
+      groups_note,
       repeated_note,
       tags$div(
         style = "background-color: #fff8e1; border-left: 4px solid #ffc107; padding: 10px 14px; margin-bottom: 12px; border-radius: 4px; font-size: 0.88rem;",
@@ -1806,7 +1930,9 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     while (rows < n && key_w(rows) > 7) rows <- rows + 1
     if (rows > first) rows
   }
-  gamm_prediction_plot <- function(pdat, fit, types = FALSE) {
+  # `show`: the picks of the menu above the plot (pred_tone_view(),
+  # global.R). Empty: every tone.
+  gamm_prediction_plot <- function(pdat, fit, types = FALSE, show = NULL) {
     cn       <- if (!is.null(fit)) fit$col_names else list()
     f0_var   <- if (!is.null(cn$f0))   cn$f0   else input$gamm_f0_var
     tone_var <- if (!is.null(cn$tone)) cn$tone else input$gamm_tone_var
@@ -1822,6 +1948,8 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     # Chinese tone names in their traditional order; ggplot2 would sort the
     # labels by code point.
     pdat$tone <- factor(pdat$tone, levels = unique(as.character(pdat$tone)))
+    view <- pred_tone_view(levels(pdat$tone), show, isTRUE(attr(pdat, "word_tones")))
+    idx  <- match(view$shown, levels(pdat$tone))
     # With duration x tone, the key gives the duration each tone is drawn at,
     # in brackets: "2 (0.280)" (gamm_dur_caption_text() says so)
     at <- attr(pdat, "duration_at")
@@ -1829,6 +1957,13 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       lv <- levels(pdat$tone)
       levels(pdat$tone) <- ifelse(lv %in% names(at),
                                   paste0(lv, " (", gamm_sig3(at[lv]), ")"), lv)
+    }
+    # Only the tones picked, each in its own colour and line type, named so
+    # that hiding a tone does not move the others (pred_tone_view())
+    if (!is.null(view$pos)) {
+      shown_lv  <- levels(pdat$tone)[idx]
+      pdat      <- pdat[as.integer(pdat$tone) %in% idx, , drop = FALSE]
+      pdat$tone <- factor(as.character(pdat$tone), levels = shown_lv)
     }
     p <- ggplot(pdat, aes(x = time, y = f0_predicted, colour = tone, fill = tone))
     if (seq_axis) {
@@ -1854,10 +1989,17 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         colour = tone_var,
         fill = tone_var
       )
+    if (!is.null(view$pos)) {
+      cols <- stats::setNames(pred_tone_colours[view$pos], levels(pdat$tone))
+      p <- p + scale_colour_manual(values = cols) + scale_fill_manual(values = cols)
+    }
     if (types) {
       # A long key, to show the whole pattern
       p <- p + labs(linetype = tone_var) +
-        scale_linetype_manual(values = rep_len(gamm_line_types, nlevels(pdat$tone))) +
+        scale_linetype_manual(values = if (is.null(view$pos))
+                                         rep_len(gamm_line_types, nlevels(pdat$tone))
+                                       else stats::setNames(gamm_line_types[view$pos],
+                                                            levels(pdat$tone))) +
         theme(legend.key.width = grid::unit(2.6, "lines"))
     }
     # The same rows for colour, fill and line type, so the key stays one
@@ -1879,22 +2021,26 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
 
   output$gamm_plot <- renderPlot({
     req(gamm_plot_data())
-    gamm_prediction_plot(gamm_plot_data(), gamm_fit_obj(), isTRUE(input$gamm_line_by_tone))
+    gamm_prediction_plot(gamm_plot_data(), gamm_fit_obj(), isTRUE(input$gamm_line_by_tone),
+                         input$gamm_plot_tones)
   }, width = 800, height = 600)
 
   output$gamm_plot_title <- renderUI({
     req(gamm_plot_data())
     tags$h4(style = "margin-top: 18px;", "Predicted tone contours")
   })
-  # Under the title, above the plot: its line types
+  # Under the title, above the plot: the tones it shows (all at first;
+  # pred_tone_menu(), global.R) and its line types. The picks are kept while
+  # the same tones are there.
   output$gamm_plot_options <- renderUI({
     req(gamm_plot_data())
     tagList(
+      pred_tone_menu("gamm_plot_tones", gamm_plot_data(), isolate(input$gamm_plot_tones)),
       checkboxInput("gamm_line_by_tone", "Different line type for each tone (for print)",
                     value = isTRUE(isolate(input$gamm_line_by_tone)), width = "100%"),
       if (length(unique(gamm_plot_data()$tone)) > length(gamm_line_types))
         tags$p(style = "font-size: 0.8rem; color: #6b6b6b; margin-top: -10px;",
-               "The line types repeat after the eighth tone."))
+               "The line types repeat after the eighth tone, while all the tones are shown."))
   })
   # Under the plot, its download, as each plot on this page has its own
   # download button under it
@@ -2386,7 +2532,8 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     },
     content = function(file) {
       req(gamm_plot_data())
-      p   <- gamm_prediction_plot(gamm_plot_data(), gamm_fit_obj(), isTRUE(input$gamm_line_by_tone))
+      p   <- gamm_prediction_plot(gamm_plot_data(), gamm_fit_obj(), isTRUE(input$gamm_line_by_tone),
+                                  input$gamm_plot_tones)
       cap <- gamm_png_caption(gamm_dur_caption_text(gamm_plot_data(), gamm_fit_obj()))
       # Each line of the caption makes the image a little taller
       extra <- if (is.null(cap)) 0 else 0.25 * length(strsplit(cap$caption, "\n")[[1]])
@@ -2429,17 +2576,37 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     item_var    <- input$gamm_item_var
     k_val       <- as.integer(input$gamm_k)
     bs_type     <- input$gamm_bs
-    ri_speaker  <- input$gamm_ri_speaker
-    ri_item     <- input$gamm_ri_item
-    rs_item     <- gamm_item_smooths()
+    # The random effects as the fit uses them (gamm_re_use()): no speaker
+    # terms with one speaker, no item terms with one item
+    use         <- gamm_re_use()
+    ri_speaker  <- use$ri_speaker
+    ri_item     <- use$ri_item
+    rs_item     <- use$rs_item
     has_item    <- rs_item != "none" || isTRUE(ri_item)
-    rs_type     <- input$gamm_rs_type
+    rs_type     <- use$rs_type
     use_ar1     <- input$gamm_ar1
     smooth_type <- input$gamm_smooth_type
     dur_var     <- input$gamm_dur_var
     use_dur     <- !is.null(dur_var) && dur_var != "none"
     dur_by_tone <- use_dur && isTRUE(input$gamm_dur_by_tone)
     line_types  <- isTRUE(input$gamm_line_by_tone)
+    # The tones picked in the menu above the plot, if a fit is there, its
+    # Tone category is the one in the menu now (the code below reads the
+    # menus) and its tones are still in that column of the data (another data
+    # set, or a relabel in Curate, can change them): the code draws only
+    # those, in the colours (and line types) the app gives them
+    # (pred_tone_view(), global.R)
+    pd_now      <- gamm_plot_data()
+    fit_tone    <- gamm_fit_obj()$col_names$tone
+    data_tones  <- tryCatch(unique(as.character(active_data()[[tone_var]])),
+                            error = function(e) NULL)
+    tone_view   <- if (!is.null(pd_now) && identical(fit_tone, tone_var) &&
+                       all(unique(as.character(pd_now$tone)) %in% data_tones))
+                     pred_tone_view(unique(as.character(pd_now$tone)), input$gamm_plot_tones,
+                                    isTRUE(attr(pd_now, "word_tones")))
+    filtered    <- !is.null(tone_view$pos)
+    q_named     <- function(v) paste0('c(', paste0('"', tone_view$shown, '" = "', v, '"',
+                                                   collapse = ', '), ')')
     # The columns in the model besides time: rows without one of them are not
     # fitted
     model_cols  <- c(f0_var, tone_var,
@@ -2545,7 +2712,8 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         "# Note: this tab used the Normalised data, not the uploaded file read below.",
         "# After the lines that read and prepare that file, add the Normalise tab's",
         "# steps with that tab's settings: shinytone::normalise_f0(), and",
-        norm_time_lines(time_var, token_var, tryCatch(dataset(), error = function(e) NULL))),
+        norm_time_lines(time_var, token_var, tryCatch(dataset(), error = function(e) NULL),
+                        tone_var)),
       curated = c(
         "# Note: this tab used the Curated data, not the uploaded file read below.",
         "# Read the Curate tab's \"Curated CSV (analysis-ready)\" download in place of",
@@ -2557,7 +2725,8 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         "# download has them. Then add the Normalise tab's steps with that tab's",
         "# settings: shinytone::normalise_f0(), and",
         norm_time_lines(time_var, token_var,
-                        if (!is.null(curated_data)) tryCatch(curated_data(), error = function(e) NULL))),
+                        if (!is.null(curated_data)) tryCatch(curated_data(), error = function(e) NULL),
+                        tone_var)),
       clustered = c(
         "# Note: this tab used the Clustered data, not the uploaded file read below.",
         "# Read the Cluster tab's \"Download clustered CSV\" file in place of that",
@@ -2686,6 +2855,14 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       '# variable". It only indicates that several smooths in the model are over\n',
       '# time, in the fixed effects and the random effects (Wieling, 2025,\n',
       '# ', gamm_wieling_url, ').\n')
+    # The terms of a column with one value, left out as in the app
+    one_value <- function(n, what, col) paste0(paste(strwrap(paste0(
+      "The rows with f0 have ", if (n == 0) "no value" else "one value", " in ", col,
+      ", so the model has no ", what, " random effects, as in the app."), width = 76,
+      prefix = "# "), collapse = "\n"), "\n")
+    groups_left_out <- paste0(
+      if (length(use$out_speaker)) one_value(use$groups$speakers, "speaker", speaker_var),
+      if (length(use$out_item)) one_value(use$groups$items, "item", item_var))
     if (use_ar1) {
       code_text <- paste0(code_text,
         '# Create AR1 start event column: the first row of each token\n',
@@ -2698,6 +2875,7 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         '  group_by(', token_var, ') %>%\n',
         '  mutate(start_event = row_number() == 1) %>%\n',
         '  ungroup()\n\n',
+        groups_left_out,
         '# Fit initial model (to estimate rho)\n',
         'model_init <- bam(\n',
         '  ', formula_display, ',\n',
@@ -2720,6 +2898,7 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       )
     } else {
       code_text <- paste0(code_text,
+        groups_left_out,
         '# Fit GAMM\n',
         'model <- bam(\n',
         '  ', formula_display, ',\n',
@@ -2830,7 +3009,13 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       'newdat$fit <- preds$fit\n',
       'newdat$se <- preds$se.fit\n\n',
       '# Plot predicted smooth curves with 95% CI\n',
-      'ggplot(newdat, aes(x = time_norm, y = fit,\n',
+      if (filtered) paste0(
+      '# Only the tones picked in the app ("Tones in the plot"), in the colours\n',
+      '# the app gives them\n',
+      'tones_shown <- c(', paste0('"', tone_view$shown, '"', collapse = ', '), ')\n',
+      'tone_cols <- ', q_named(pred_tone_colours[tone_view$pos]), '\n',
+      'ggplot(newdat[newdat$', tone_var_pred, ' %in% tones_shown, ], aes(x = time_norm, y = fit,\n')
+      else 'ggplot(newdat, aes(x = time_norm, y = fit,\n',
       '                   colour = ', tone_var_pred, ', fill = ', tone_var_pred, ')) +\n',
       if (seq_axis) paste0(
       if (tseq_axis) '  # dashed line where one syllable\'s f0 ends and the next begins (1, 2, ...)\n'
@@ -2840,12 +3025,17 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       '  geom_ribbon(aes(ymin = fit - 1.96 * se,\n',
       '                  ymax = fit + 1.96 * se),\n',
       '             alpha = 0.2, colour = NA) +\n',
-      if (line_types) paste0(
+      if (line_types && filtered) paste0(
+      '  geom_line(aes(linetype = ', tone_var_pred, '), linewidth = 1.2) +\n',
+      '  # a line type for each tone, for print\n',
+      '  scale_linetype_manual(values = ', q_named(gamm_line_types[tone_view$pos]), ') +\n')
+      else if (line_types) paste0(
       '  geom_line(aes(linetype = ', tone_var_pred, '), linewidth = 1.2) +\n',
       '  # a line type for each tone, for print (they repeat after the eighth)\n',
       '  scale_linetype_manual(values = rep_len(c(', paste0('"', gamm_line_types, '"', collapse = ', '), '),\n',
       '                                         length(tone_levels))) +\n')
       else '  geom_line(linewidth = 1.2) +\n',
+      if (filtered) '  scale_colour_manual(values = tone_cols) + scale_fill_manual(values = tone_cols) +\n',
       '  labs(x = "', x_lab, '",\n',
       '       y = "Predicted ', f0_axis_label(f0_var), '",\n',
       '       colour = "', tone_var, '", fill = "', tone_var, '"',

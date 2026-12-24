@@ -187,6 +187,14 @@ test_that("compute_mean_contour drops tokens with fewer than two f0 values", {
   expect_message(out <- compute_mean_contour(df, time_normalised = "no"),
                  "Dropped 1 token")
   expect_equal(out$f0_predicted, seq(100, 200, length.out = 21))
+  # Rows with no token ID are no token: left out, and not counted as a
+  # dropped token. Those with f0 and time are named.
+  df3 <- rbind(df[1:2, ], data.frame(token = NA, time = c(0.3, 0.6), f0 = 120, tone = "T1"))
+  expect_message(out3 <- compute_mean_contour(df3, time_normalised = "no"),
+                 "Left out 2 row(s) with f0 but no token ID.", fixed = TRUE)
+  expect_equal(out3$f0_predicted, seq(100, 200, length.out = 21))
+  df4 <- rbind(df[1:2, ], data.frame(token = NA, time = c(0.3, 0.6), f0 = NA, tone = "T1"))
+  expect_no_message(compute_mean_contour(df4, time_normalised = "no"))
 })
 
 test_that("compute_mean_contour warns that n_bins is deprecated", {

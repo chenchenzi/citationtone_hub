@@ -1,5 +1,8 @@
 # Chao tone numerals for the Summarise tab: mean contours on the reference-line FOR
 # [1, 5] (digit chips) and the interval FOR (0, 5] (band watermarks), one legend.
+# With word tones (T1T4_1, T1T4_2), each scale is a row of panels, one per
+# syllable in order, and a column at its right gives each word tone's joined
+# numeral on that scale.
 # Used by summarise_ui.R (sourced in server.R). Call grid::grid.newpage() first,
 # then grid::grid.draw(plot_chao_panels(...)): the layout reads the open device's
 # size. base_family = "" leaves the family unset (thematic's font applies).
@@ -165,19 +168,25 @@
 # breaks there): an f0 far outside the range that was read, such as a halved one,
 # would otherwise stretch the panel. Extra points place the stop on the line.
 .chao_stop <- function(left_out, yvar, lo, hi) {
-  out <- lapply(split(left_out, list(left_out$tone, left_out$piece), drop = TRUE), function(td) {
+  if (is.null(left_out$.part)) left_out$.part <- rep(1L, nrow(left_out))   # one syllable
+  out <- lapply(split(left_out, list(left_out$tone, left_out$piece, left_out$.part), drop = TRUE),
+                function(td) {
     t <- sort(unique(c(td$time, seq(min(td$time), max(td$time), length.out = 200))))
     y <- stats::approx(td$time, td[[yvar]], xout = t, ties = mean)$y
-    x <- data.frame(time = t, y = ifelse(y < lo | y > hi, NA, y), tone = td$tone[1], piece = td$piece[1])
+    x <- data.frame(time = t, y = ifelse(y < lo | y > hi, NA, y), tone = td$tone[1], piece = td$piece[1],
+                    .part = td$.part[1])
     names(x)[2] <- yvar; x
   })
   do.call(rbind, out)
 }
 
 # `read`: the part of the time axis the numerals were read from. The contours
-# outside it are drawn lighter.
+# outside it are drawn lighter. `words`: for word tones, a list of `parts`
+# (split_word_tones(), global.R: each tone label's word tone and place),
+# `joined` (join_word_numerals(): each word tone's numerals) and `show` (the
+# word tones to draw; NULL for all); NULL otherwise.
 plot_chao_panels <- function(pdat, ref_point_df, int_point_df, tol, base_family = "",
-                             read = c(0, 1)) {
+                             read = c(0, 1), words = NULL) {
   st <- .chao_style; ge <- .chao_geom; W <- ge$label_w; .pt <- ggplot2::.pt
   u <- function(x, unit = "pt") grid::unit(x, unit)
   mg <- ggplot2::margin; blank <- ggplot2::element_blank()
@@ -197,29 +206,79 @@ plot_chao_panels <- function(pdat, ref_point_df, int_point_df, tol, base_family 
     d[is.finite(d$time) & is.finite(d$chao_val), , drop = FALSE]
   }
   pts <- lapply(list(ref = ref_point_df, int = int_point_df), clean_pts)
-  # Chinese tone names in traditional order (阴平 阳平 上声 去声), then natural
-  # order ("T2" < "T10"); a factor's own level order wins for the tones it lists.
-  tone_levels <- sort_tones(c(as.character(pdat$tone), pts$ref$tone, pts$int$tone))
-  if (is.factor(pdat$tone))
-    tone_levels <- union(intersect(levels(pdat$tone), tone_levels), tone_levels)
+  # Word tones: each label becomes its word tone (the colour) and its place in
+  # the word (.part, the panel). Otherwise every tone is in one panel per scale.
+  wmode <- is.list(words) && is.data.frame(words$parts) && nrow(words$parts) > 0 &&
+    is.data.frame(words$joined) && nrow(words$joined) > 0
+  if (wmode) {
+    relabel <- function(d) {
+      d <- as.data.frame(d, stringsAsFactors = FALSE)
+      k <- match(as.character(d$tone), words$parts$tone)
+      d$.part <- words$parts$part[k]; d$tone <- words$parts$word[k]
+      d[!is.na(k), , drop = FALSE]
+    }
+    all_words <- words$joined$word
+    show <- intersect(all_words, if (length(words$show)) words$show else all_words)
+    if (!length(show)) show <- all_words
+    keep <- function(d) d[d$tone %in% show, , drop = FALSE]
+    pdat <- keep(relabel(pdat)); pts <- lapply(pts, function(d) keep(relabel(d)))
+    words$joined <- words$joined[words$joined$word %in% show, , drop = FALSE]
+    # In the order of the table's word tones. Up to 10 word tones in all, each
+    # keeps its colour whichever are shown; with more, the colours go to
+    # those shown, in order.
+    pal_levels <- if (length(all_words) <= length(st$tones)) all_words else show
+    tone_levels <- show
+  } else {
+    # Chinese tone names in traditional order (阴平 阳平 上声 去声), then natural
+    # order ("T2" < "T10"); a factor's own level order wins for the tones it lists.
+    tone_levels <- sort_tones(c(as.character(pdat$tone), pts$ref$tone, pts$int$tone))
+    if (is.factor(pdat$tone))
+      tone_levels <- union(intersect(levels(pdat$tone), tone_levels), tone_levels)
+    pdat$.part <- rep(1L, nrow(pdat))
+    pts <- lapply(pts, function(d) { d$.part <- rep(1L, nrow(d)); d })
+  }
+  # With word tones, as many panels as the longest word tone shown has
+  # syllables, also one whose last syllable has no contour ("?")
+  n_parts <- max(1L, pdat$.part, pts$ref$.part, pts$int$.part,
+                 if (wmode) words$joined$n, na.rm = TRUE)
   n_tones <- length(tone_levels)
-  tone_cols <- stats::setNames(if (n_tones <= length(st$tones)) st$tones[seq_len(n_tones)]
-                               else grDevices::hcl.colors(n_tones, "Dark 3"), tone_levels)
+  if (!wmode) pal_levels <- tone_levels
+  n_pal <- length(pal_levels)
+  tone_cols <- stats::setNames(if (n_pal <= length(st$tones)) st$tones[seq_len(n_pal)]
+                               else grDevices::hcl.colors(n_pal, "Dark 3"), pal_levels)[tone_levels]
   tone_ink <- vapply(tone_cols, .chao_readable_ink, "", target = st$ink_contrast)
   pdat <- as.data.frame(pdat, stringsAsFactors = FALSE)
   pdat$tone <- factor(as.character(pdat$tone), levels = tone_levels)
   read <- if (is.numeric(read) && length(read) == 2 && !anyNA(read)) read else c(0, 1)
   whole <- read[1] <= 0 && read[2] >= 1
   if (!whole) {
-    cut <- .chao_cut(pdat, read, c("chao_ref", "chao_int"))
+    cut <- do.call(rbind, lapply(split(pdat, pdat$.part), .chao_cut, read = read,
+                                 yvars = c("chao_ref", "chao_int")))
+    # No piece at all (no contour in any part shown, as a word tone that is
+    # "?" at every syllable): no rows, with the columns kept
+    if (is.null(cut)) cut <- cbind(pdat[0, , drop = FALSE], piece = numeric(0))
     pdat <- cut[cut$piece == 0, , drop = FALSE]; left_out <- cut[cut$piece != 0, , drop = FALSE]
   }
   read_txt <- if (whole) "" else sprintf("; read from %s%% to %s%%", round(100 * read[1], 2),
                                          round(100 * read[2], 2))
 
+  # The column of word tones' joined numerals, at the right of each row: wide
+  # enough for the longest name and numeral (pt). A Chinese, Japanese or
+  # Korean character is about 1 em wide (cjk_count(), global.R, by the code
+  # points has_cjk() reads), others about 0.62.
+  em <- function(x) {
+    wide <- cjk_count(x)
+    0.62 * (nchar(x) - wide) + 1.0 * wide
+  }
+  word_w <- if (wmode) 48 + st$pt[["legend"]] * max(em(words$joined$word)) +
+    st$pt[["digit"]] * 0.66 * max(nchar(c(words$joined$refline, words$joined$interval))) else 0
+  # Panels per row and rows: two scales side by side, or with word tones one
+  # row per scale and one panel per syllable
+  grid_dim <- if (wmode) c(n_parts, 2) else c(2, 1)
+
   # Rough panel size from the device (the app's if none is open) scales the watermarks.
   dev_in <- if (grDevices::dev.cur() > 1) grDevices::dev.size("in") else ge$app_in
-  panel_pt <- pmax(dev_in * 72 / c(2, 1) - ge$chrome, 1)
+  panel_pt <- pmax((dev_in * 72 - c(word_w, 0)) / grid_dim - ge$chrome, 1)
   app_pt <- ge$app_in * 72 / c(2, 1) - ge$chrome
   wm_scale <- min(1, panel_pt[2] / app_pt[2])
   wm_half <- ge$wm_half * wm_scale * app_pt / panel_pt   # in x units, band heights
@@ -234,27 +293,38 @@ plot_chao_panels <- function(pdat, ref_point_df, int_point_df, tol, base_family 
                walls = data.frame(x = 0.5, y = 1:5 - 0.5, hw = wm_half[1], hh = wm_half[2]),
                wm = data.frame(x = 0.5, y = 1:5 - 0.5),
                title = "Interval-based FOR (0, 5]", subtitle = paste0("\u00d7 5, ceiling()", read_txt)))
-  pad <- ge$pad     # grows to the larger need of the two panels, so they line up
+  # One cell per scale and syllable (one per scale without word tones). `pad`
+  # grows to the largest need of the cells, so they all line up.
+  pad <- ge$pad
+  cells <- list()
   for (k in names(specs)) {
     s <- specs[[k]]
     s$gap <- ge$gap * (s$hi - s$lo)
-    # Unlabelled turning points: hollow dots, kept clear of the digit labels
-    s$hollow <- s$pts[!s$pts$shown, , drop = FALSE]; s$pts <- s$pts[s$pts$shown, , drop = FALSE]
-    if (nrow(s$hollow)) s$walls <- rbind(s$walls, data.frame(x = s$hollow$time,
-      y = s$hollow$chao_val, hw = (ge$dot_keep[1] - 0.5) * W, hh = (ge$dot_keep[2] - 0.5) * s$gap))
-    s$pts <- .chao_place_labels(s$pts, s$lo, s$hi, s$gap, s$walls, read)
-    if (!whole && nrow(left_out)) s$left_out <- .chao_stop(left_out, s$yvar,
-      s$lo - ge$cut_reach * s$gap, s$hi + ge$cut_reach * s$gap)
-    y <- c(s$lo, s$hi, pdat[[s$yvar]], s$left_out[[s$yvar]], s$pts$ly - ge$room * s$gap, s$pts$ly + ge$room * s$gap)
-    pad <- pmax(pad, c(s$lo - min(y, na.rm = TRUE), max(y, na.rm = TRUE) - s$hi) / s$gap)
     # Zones: boundary +/- tol; from tol 0.5 on they merge into one band.
     s$zones <- if (tol >= 0.5) data.frame(ymin = max(s$lo, min(s$bounds) - tol),
                                           ymax = min(s$hi, max(s$bounds) + tol))
                else data.frame(ymin = s$bounds - tol, ymax = s$bounds + tol)
-    specs[[k]] <- s
+    for (j in seq_len(n_parts)) {
+      cl <- s
+      cl$scale <- k; cl$part <- j
+      cl$pd <- pdat[pdat$.part %in% j, , drop = FALSE]
+      cl$pts <- s$pts[s$pts$.part %in% j, , drop = FALSE]
+      # Unlabelled turning points: hollow dots, kept clear of the digit labels
+      cl$hollow <- cl$pts[!cl$pts$shown, , drop = FALSE]; cl$pts <- cl$pts[cl$pts$shown, , drop = FALSE]
+      if (nrow(cl$hollow)) cl$walls <- rbind(cl$walls, data.frame(x = cl$hollow$time,
+        y = cl$hollow$chao_val, hw = (ge$dot_keep[1] - 0.5) * W, hh = (ge$dot_keep[2] - 0.5) * cl$gap))
+      cl$pts <- .chao_place_labels(cl$pts, cl$lo, cl$hi, cl$gap, cl$walls, read)
+      lo_j <- if (!whole) left_out[left_out$.part %in% j, , drop = FALSE]
+      if (!whole && NROW(lo_j)) cl$left_out <- .chao_stop(lo_j, cl$yvar,
+        cl$lo - ge$cut_reach * cl$gap, cl$hi + ge$cut_reach * cl$gap)
+      y <- c(cl$lo, cl$hi, cl$pd[[cl$yvar]], cl$left_out[[cl$yvar]],
+             cl$pts$ly - ge$room * cl$gap, cl$pts$ly + ge$room * cl$gap)
+      pad <- pmax(pad, c(cl$lo - min(y, na.rm = TRUE), max(y, na.rm = TRUE) - cl$hi) / cl$gap)
+      cells[[length(cells) + 1L]] <- cl
+    }
   }
 
-  any_hollow <- any(vapply(specs, function(s) nrow(s$hollow) > 0, NA))
+  any_hollow <- any(vapply(cells, function(s) nrow(s$hollow) > 0, NA))
 
   # ---- Theme (family set only when given) and shared pieces ----------------------
   fam <- if (is.character(base_family) && length(base_family) == 1L &&
@@ -291,16 +361,23 @@ plot_chao_panels <- function(pdat, ref_point_df, int_point_df, tol, base_family 
   hline <- function(y, xend, colour, linewidth, ...) ggplot2::annotate("segment",
     x = -Inf, xend = xend, y = y, yend = y, colour = colour, linewidth = linewidth, ...)
 
+  # The x range of a syllable's panel: between syllables, only the room the
+  # offset digits need (the chips come after the last)
+  cell_xlim <- function(part) if (part == n_parts) ge$xlim else c(ge$xlim[1], ge$zone_end + 0.01)
+
   # ---- One panel, back to front ------------------------------------------------------
   build_panel <- function(s) {
     d <- s$pts; side <- d[d$side != 0, ]; mid <- d[d$side == 0, ]; lead <- d[d$moved, ]
-    p <- ggplot2::ggplot(pdat, ggplot2::aes(.data$time, .data[[s$yvar]],
+    first <- s$part == 1; last <- s$part == n_parts
+    s$xlim <- cell_xlim(s$part)
+    p <- ggplot2::ggplot(s$pd, ggplot2::aes(.data$time, .data[[s$yvar]],
                                            colour = .data$tone, group = .data$tone))
     # Structure: hairlines; white boxes that cut them behind onset/offset digits;
     # the zone wash (over the boxes); watermarks; chips.
     if (length(s$guides)) p <- p + hline(s$guides, ge$zone_end, st$guide, st$lw[["guide"]])
     p <- p + hline(s$bounds, ge$zone_end, st$boundary, st$lw[["boundary"]], linetype = "22")
-    if (length(s$anchors)) p <- p + hline(s$anchors, ge$chip_x, st$refline, st$lw[["refline"]])
+    if (length(s$anchors)) p <- p + hline(s$anchors, if (last) ge$chip_x else ge$zone_end,
+                                          st$refline, st$lw[["refline"]])
     # The ends that were not read, lighter and thinner. The white boxes cut them
     # too, so that a digit beside its point stays clear of them.
     if (length(s$left_out)) p <- p + ggplot2::geom_line(data = s$left_out,
@@ -317,7 +394,8 @@ plot_chao_panels <- function(pdat, ref_point_df, int_point_df, tol, base_family 
     if (length(s$wm)) p <- p + lyr(ggplot2::annotate, "text", x = s$wm$x,
       y = s$wm$y, label = ceiling(s$wm$y), colour = st$watermark, fontface = "bold",
       size = st$pt[["watermark"]] * wm_scale / .pt)
-    if (length(s$anchors)) p <- p + lyr(ggplot2::annotate, "label", x = ge$chip_x,
+    # The chips once per row, at its right (after the last syllable)
+    if (length(s$anchors) && last) p <- p + lyr(ggplot2::annotate, "label", x = ge$chip_x,
       y = s$anchors, label = s$anchors, colour = st$chip_ink, fill = st$chip_fill,
       fontface = "bold", size = st$pt[["chip"]] / .pt, .extra = no_border,
       label.padding = u(st$chip[["pad"]], "lines"), label.r = u(st$chip[["r"]], "lines"))
@@ -352,13 +430,49 @@ plot_chao_panels <- function(pdat, ref_point_df, int_point_df, tol, base_family 
     if (nrow(d)) p <- p + lyr(ggplot2::annotate, "text", x = d$lx, y = d$ly,
       label = d$chao_digit, colour = unname(tone_ink[d$tone]),
       size = st$pt[["digit"]] / .pt, fontface = "bold")
-    p + ggplot2::scale_colour_manual(values = tone_cols, limits = tone_levels, name = "Tone") +
-      ggplot2::scale_x_continuous(breaks = 0:4 / 4, labels = as.character, expand = c(0, 0)) +
+    p <- p + ggplot2::scale_colour_manual(values = tone_cols, limits = tone_levels,
+                                          name = if (wmode) "Word tone" else "Tone") +
+      ggplot2::scale_x_continuous(breaks = 0:4 / 4, labels = as.character, expand = c(0, 0),
+        # Word tones: each panel is headed by its syllable
+        sec.axis = if (wmode) ggplot2::dup_axis(breaks = 0.5, labels = paste("Syllable", s$part),
+                                                name = NULL) else ggplot2::waiver()) +
       ggplot2::scale_y_continuous(breaks = seq(s$lo, s$hi), expand = c(0, 0)) +
-      ggplot2::coord_cartesian(xlim = ge$xlim, clip = "off",
+      ggplot2::coord_cartesian(xlim = s$xlim, clip = "off",
                                ylim = c(s$lo - pad[1] * s$gap, s$hi + pad[2] * s$gap)) +
-      ggplot2::labs(title = s$title, subtitle = s$subtitle, x = "Normalised time",
-                    y = "Chao scale") + theme_chao
+      ggplot2::labs(title = if (first) s$title, subtitle = if (first) s$subtitle,
+                    x = "Normalised time", y = "Chao scale") + theme_chao
+    if (wmode) p <- p + ggplot2::theme(
+      axis.text.x.top = txt("axis_title", st$ink_title, face = "bold", margin = mg(b = 8)))
+    # After the first syllable, the scale's ticks and title are not repeated,
+    # and the panels of one word sit next to each other
+    if (!first) p <- p + ggplot2::theme(axis.text.y = blank, axis.title.y = blank)
+    if (wmode) p <- p + ggplot2::theme(plot.margin = mg(9, if (last) 22 else 0, 6,
+                                                       if (first) st$inset else 0))
+    p
+  }
+
+  # Word tones: at the right of a row, each word tone's joined numeral on its
+  # scale, in the word tone's colour, top down in the order of the legend
+  build_words <- function(s) {
+    jn <- words$joined
+    num <- if (s$scale == "ref") jn$refline else jn$interval
+    d <- data.frame(word = factor(jn$word, levels = tone_levels), num = num, y = -seq_len(nrow(jn)))
+    # Rows a line and a half of text apart, from the panel's rough height
+    rows <- max(nrow(jn), panel_pt[2] / (1.6 * st$pt[["legend"]]))
+    ggplot2::ggplot(d) +
+      lyr(ggplot2::geom_text, ggplot2::aes(x = 0, y = .data$y, label = .data$word), hjust = 0,
+          colour = st$ink_title, size = st$pt[["legend"]] / .pt) +
+      lyr(ggplot2::geom_text, ggplot2::aes(x = 1, y = .data$y, label = .data$num, colour = .data$word),
+          hjust = 1, fontface = "bold", size = st$pt[["digit"]] / .pt) +
+      ggplot2::scale_colour_manual(values = tone_ink, guide = "none") +
+      ggplot2::scale_x_continuous(breaks = 0.5, labels = NULL, expand = c(0, 0),
+        sec.axis = ggplot2::dup_axis(breaks = 0.5, labels = "Word", name = NULL)) +
+      ggplot2::scale_y_continuous(expand = c(0, 0)) +
+      ggplot2::coord_cartesian(xlim = c(0, 1), ylim = c(-rows - 0.5, -0.4), clip = "off") +
+      ggplot2::labs(x = NULL, y = NULL) + theme_chao +
+      ggplot2::theme(axis.text.y = blank, axis.text.x.bottom = blank,
+                     axis.text.x.top = txt("axis_title", st$ink_title, face = "bold", margin = mg(b = 8)),
+                     plot.margin = mg(9, 14, 6, 12))
   }
 
   # ---- Legend: built with the left panel, refitted until it fits the device ----
@@ -370,27 +484,56 @@ plot_chao_panels <- function(pdat, ref_point_df, int_point_df, tol, base_family 
                    legend.box = if (stacked) "vertical" else "horizontal")
   fixed <- function(x) if (length(x)) sum(x[grid::unitType(x) != "null"]) else u(0)
   box <- function(g) match("guide-box-bottom", g$layout$name)
-  p <- lapply(specs, build_panel)
-  g <- list(ref = ggplot2::ggplotGrob(with_legend(p$ref)), int = ggplot2::ggplotGrob(p$int))
+  p <- lapply(cells, build_panel)
+  g <- lapply(p, ggplot2::ggplotGrob)
+  g[[1]] <- ggplot2::ggplotGrob(with_legend(p[[1]]))   # the legend comes with the first cell
   avail <- dev_in[1] * 72 - 2 * st$inset
   for (rows in seq_len(n_tones)) {      # too wide: zone key below, then more rows
-    if (grid::convertWidth(fixed(g$ref$grobs[[box(g$ref)]]$widths), "pt", TRUE) <= avail) break
-    g$ref <- ggplot2::ggplotGrob(with_legend(p$ref, rows, stacked = TRUE))
+    if (grid::convertWidth(fixed(g[[1]]$grobs[[box(g[[1]])]]$widths), "pt", TRUE) <= avail) break
+    g[[1]] <- ggplot2::ggplotGrob(with_legend(p[[1]], rows, stacked = TRUE))
   }
-  legend <- g$ref$grobs[[box(g$ref)]]   # lift it out and close its row
-  g$ref$grobs[[box(g$ref)]] <- grid::nullGrob()
-  g$ref$heights[g$ref$layout$t[box(g$ref)]] <- u(0)
+  legend <- g[[1]]$grobs[[box(g[[1]])]]   # lift it out and close its row
+  g[[1]]$grobs[[box(g[[1]])]] <- grid::nullGrob()
+  g[[1]]$heights[g[[1]]$layout$t[box(g[[1]])]] <- u(0)
 
-  # ---- Assemble: tags, two exactly aligned panels, the legend row ----------------
-  widths <- grid::unit.pmax(g$ref$widths, g$int$widths)
-  heights <- grid::unit.pmax(g$ref$heights, g$int$heights)
-  for (k in names(g)) { g[[k]]$widths <- widths; g[[k]]$heights <- heights }
+  # ---- Assemble: tags, exactly aligned panels, the legend row ----------------------
+  # Heights shared by all; widths too, except that with word tones each
+  # syllable's panels share theirs (below), so no axis or margin sits
+  # between syllables
+  heights <- Reduce(grid::unit.pmax, lapply(g, function(x) x$heights))
+  for (k in seq_along(g)) g[[k]]$heights <- heights
+  if (!wmode) {
+    widths <- Reduce(grid::unit.pmax, lapply(g, function(x) x$widths))
+    for (k in seq_along(g)) g[[k]]$widths <- widths
+  }
   tag <- function() grid::rectGrob(x = u(st$inset), y = 0, just = c(0, 0), width =
     u(st$tag_pt[["w"]]), height = u(st$tag_pt[["h"]]), gp = grid::gpar(fill = st$tag, col = NA))
   legend_row <- gridExtra::arrangeGrob(grid::nullGrob(), legend, ncol = 2,
                                        widths = grid::unit.c(u(st$inset), u(1, "null")))
-  gridExtra::arrangeGrob(tag(), tag(), g$ref, g$int, legend_row,
-    layout_matrix = rbind(1:2, 3:4, 5), widths = u(c(1, 1), "null"),
-    heights = grid::unit.c(u(st$tag_pt[["row"]]), u(1, "null"),
-                           fixed(legend$heights) + u(st$legend_pad)))
+  legend_h <- fixed(legend$heights) + u(st$legend_pad)
+  if (!wmode)
+    return(gridExtra::arrangeGrob(tag(), tag(), g[[1]], g[[2]], legend_row,
+      layout_matrix = rbind(1:2, 3:4, 5), widths = u(c(1, 1), "null"),
+      heights = grid::unit.c(u(st$tag_pt[["row"]]), u(1, "null"), legend_h)))
+
+  # Word tones: per scale, a tag over its first syllable, then its row of
+  # syllables, joined edge to edge, and the column of joined numerals. Each
+  # syllable's panels (one per scale) share their widths, so the rows line
+  # up; each panel's width follows its x range, so 0 to 1 is as wide in all.
+  n <- n_parts
+  panel_col <- function(x) x$layout$l[grepl("^panel", x$layout$name)][1]
+  for (k in seq_len(n)) {
+    w <- grid::unit.pmax(g[[k]]$widths, g[[n + k]]$widths)
+    w[panel_col(g[[k]])] <- u(diff(cell_xlim(k)), "null")
+    g[[k]]$widths <- w; g[[n + k]]$widths <- w
+  }
+  rows <- lapply(1:2, function(r) {
+    w <- ggplot2::ggplotGrob(build_words(cells[[(r - 1) * n + 1]]))
+    w$heights <- heights
+    w$widths[panel_col(w)] <- u(max(word_w - 26, 20))      # a fixed width, not a share
+    do.call(cbind, c(g[(r - 1) * n + seq_len(n)], list(w), size = "first"))
+  })
+  gridExtra::arrangeGrob(tag(), rows[[1]], tag(), rows[[2]], legend_row, ncol = 1,
+    heights = grid::unit.c(u(st$tag_pt[["row"]]), u(1, "null"), u(st$tag_pt[["row"]]),
+                           u(1, "null"), legend_h))
 }

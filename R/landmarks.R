@@ -325,7 +325,8 @@ assign_tier_landmarks <- function(times, t1, t2, labels) {
 #' numbered in the byte order of their names. So tiers `syllable`, `Syllable`
 #' and `syllable!` give `syllable`, `syllable_2` and `syllable_3`, and a tier
 #' named `time` gives `time_2`. Columns made later from a prefix (`p_t01`,
-#' `p_tseq`, `p_tbound`, `p_f0_dur`) are kept apart too.
+#' `p_tseq`, `p_tbound`, `p_f0_dur`, `p_position`, `p_tone`) are kept apart
+#' too.
 #'
 #' @param tier_names Tier names to give prefixes.
 #' @param all_tiers Every tier name the columns could come from, such as all
@@ -356,7 +357,8 @@ landmark_prefixes <- function(tier_names, all_tiers = tier_names,
   base <- landmark_base(pool)
   base[!nzchar(base)] <- "tier"
 
-  sfx   <- c("", "_start", "_end", "_i", "_t01", "_tseq", "_tbound", "_f0_dur")
+  sfx   <- c("", "_start", "_end", "_i", "_t01", "_tseq", "_tbound", "_f0_dur",
+             "_position", "_tone")
   taken <- enc2utf8(as.character(reserved))
   out   <- character(length(pool))
   # Tiers whose name is already their prefix first, then the pool's order.
@@ -640,7 +642,8 @@ note_f0_corrected <- function(df, fn) {
 #' @description
 #' Puts each segment of a landmark set, such as each syllable, on its own
 #' 0-1 time axis that runs from the segment's first f0 to its last f0, so
-#' contour shapes can be compared. Adds three columns, named from the set:
+#' contour shapes can be compared. Adds three time columns, named from the
+#' set, and two columns that split the token and the tone by segment:
 #'
 #' * `<set>_t01`: 0 at the segment's first f0 and 1 at its last f0.
 #' * `<set>_tseq`: the segments in sequence, `(<set>_i - 1) + <set>_t01`.
@@ -657,6 +660,22 @@ note_f0_corrected <- function(df, fn) {
 #'   at `n - 1`), and its boundaries still line up with other tokens'. A
 #'   stretch without f0 at a boundary keeps its length, split at the
 #'   boundary between the segments on either side.
+#' * `<set>_position`: the token and the segment's number, as `w01_1`,
+#'   `w01_2`, so each segment can be a token of its own.
+#' * `<set>_tone` (with `tone`): the tone and the segment's number, as
+#'   `T1T4_1`, `T1T4_2`, so each segment's tone label says its place.
+#'
+#' With `<set>_t01` as the time, `<set>_position` as the token and
+#' `<set>_tone` as the tone, each syllable of a word is one contour from 0
+#' to 1. [compute_mean_contour()] and [fit_gamm()] then give one contour
+#' for each tone and place, and [contour_to_chao()] one numeral per
+#' syllable. Both columns need `<set>_i`. Neither is written over the
+#' `token` or `tone` column itself, or over the label column of another
+#' tier (one with its own `_start` and `_end` columns). That column is kept,
+#' with a message. Files extracted with shinytone 1.1.0 or earlier from a
+#' tier named `syllable tone` next to a tier named `syllable` have such a
+#' `syllable_tone` column. Extraction now names that tier `syllable_tone_2`
+#' (see [landmark_prefixes()]).
 #'
 #' @details
 #' A segment is one interval of the tier within one token: the rows that
@@ -705,7 +724,8 @@ note_f0_corrected <- function(df, fn) {
 #' so one smooth can follow the jump, and the boundaries still line up
 #' across tokens. `token_t01` from [normalise_time_token()] keeps the gap
 #' too, but the boundary falls at a different point in each token. Or
-#' model each segment on `<set>_t01`, with one token per segment.
+#' model each segment on `<set>_t01`, with `<set>_position` as the token
+#' and `<set>_tone` as the tone.
 #'
 #' The first and last f0 are taken as they are: a lone sample cut off from
 #' the rest of the segment's contour by a gap counts. [contour_duration()]
@@ -739,9 +759,15 @@ note_f0_corrected <- function(df, fn) {
 #' @param token Name of the token-ID column. Default `"token"`. With time
 #'   counted within each token, two tokens can have the same boundary values,
 #'   so segments are always taken within a token.
-#' @return `df` with `<set>_t01` added (or replaced), and `<set>_tseq` and
-#'   `<set>_tbound` when `df` has a `<set>_i` column. Without `<set>_i`,
-#'   these two are not added, with a message. A missing column is an error.
+#' @param tone Name of the tone column, or `NULL` (default). When given,
+#'   `<set>_tone` is added, with the row's tone and the segment's number,
+#'   unless it would be written over a column that is kept (see
+#'   Description). A row with no tone, or outside the tier, gets `NA`.
+#' @return `df` with `<set>_t01` added (or replaced), and `<set>_tseq`,
+#'   `<set>_tbound`, `<set>_position` and (with `tone`) `<set>_tone` added
+#'   or replaced when `df` has a `<set>_i` column, except a kept column
+#'   (see Description). Without `<set>_i`, these are not added, with a
+#'   message. A missing column is an error.
 #' @seealso [normalise_time_token()] for the whole token, which for a word
 #'   keeps the gap between syllables and their duration ratio;
 #'   [contour_duration()] with `set` for the duration of the same segments.
@@ -759,10 +785,11 @@ note_f0_corrected <- function(df, fn) {
 #' identical(normalise_time_landmarks(df[kept, ], "time", "syllable")$syllable_tbound,
 #'           out$syllable_tbound[kept])
 #' @export
-normalise_time_landmarks <- function(df, time, set, f0 = "f0", token = "token") {
+normalise_time_landmarks <- function(df, time, set, f0 = "f0", token = "token",
+                                     tone = NULL) {
   if (is.null(df)) return(df)
   sc <- paste0(set, "_start"); ec <- paste0(set, "_end"); ic <- paste0(set, "_i")
-  need_columns(df, c(time, f0, token, sc, ec))
+  need_columns(df, c(time, f0, token, sc, ec, tone))
   if (missing(f0)) note_f0_corrected(df, "normalise_time_landmarks")
   tv     <- as_time_numeric(df[[time]], time)
   unit   <- landmark_units(df, token, set)
@@ -777,6 +804,25 @@ normalise_time_landmarks <- function(df, time, set, f0 = "f0", token = "token") 
                   en  = suppressWarnings(as.numeric(df[[ec]])),
                   idx = idx, key = token_group_key(df[[token]]))
     df[[paste0(set, "_tbound")]] <- b$value
+    # Each segment a token of its own (w01_1), and its tone with its place
+    # (T1T4_1): NA outside the tier and where the token or tone is missing.
+    by_part <- function(x) {
+      x <- if (is.factor(x)) as.character(x) else x
+      ok <- !is.na(idx) & !is.na(x) & nzchar(trimws(as.character(x)))
+      ifelse(ok, paste(x, idx, sep = "_"), NA_character_)
+    }
+    # Never over the token or tone column itself, or over another tier's
+    # label column (a tier named "syllable tone" has the prefix
+    # syllable_tone in data extracted before these columns were added)
+    put <- function(col, x) {
+      why <- if (col %in% c(token, tone)) "that is the token or tone column"
+             else if (all(paste0(col, c("_start", "_end")) %in% names(df)))
+               paste0("that column holds the labels of the ", col, " tier")
+      if (is.null(why)) df[[col]] <<- by_part(x)
+      else message(col, " is not made, since ", why, ". It is kept as it is.")
+    }
+    put(paste0(set, "_position"), df[[token]])
+    if (!is.null(tone)) put(paste0(set, "_tone"), df[[tone]])
     if (length(b$off_clock)) {
       message(set, "_tbound is NA in ", length(b$off_clock), " token(s): ",
               "their time lies outside their own ", sc, " to ", ec,
@@ -785,8 +831,10 @@ normalise_time_landmarks <- function(df, time, set, f0 = "f0", token = "token") 
               "same zero).")
     }
   } else {
-    message("No ", ic, " column, so ", set, "_tseq and ", set, "_tbound are ",
-            "not added: they need each segment's number in the token.")
+    skip <- paste0(set, c("_tseq", "_tbound", "_position", if (!is.null(tone)) "_tone"))
+    message("No ", ic, " column, so ", paste(skip[-length(skip)], collapse = ", "),
+            " and ", skip[length(skip)],
+            " are not added. They need each segment's number in the token.")
   }
   df
 }

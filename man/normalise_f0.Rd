@@ -24,7 +24,9 @@ columns named below.}
 \item{speaker}{Name of the speaker ID column. Default \code{"speaker"}.}
 
 \item{tone}{Name of the tone category column. Default \code{"tone"}. Only
-read when \code{mean_method = "weighted"}.}
+read when \code{mean_method = "weighted"}. When the tones are not known
+yet (for example, before clustering contours to propose them), give
+\code{tone = NULL} with \code{mean_method = "simple"}.}
 
 \item{method}{Normalisation formula. One of:
 \itemize{

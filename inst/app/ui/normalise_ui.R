@@ -74,13 +74,9 @@ normalised_ui <- function(input, output, session, dataset, normalised_data,
     g <- norm_f0_default(setdiff(names(data), norm_cols))
     if (length(g) == 1 && !is.na(g) && g %in% names(data)) g else NULL
   }
-  # The noun for one part of a landmark set in the texts: the set's own name
-  # when it names a unit ("syllable"), else "<set> part" ("tier1 part").
-  norm_unit_word <- function(set) {
-    units <- c("syllable", "word", "rhyme", "rime", "vowel", "nucleus", "mora", "foot",
-               "phrase", "segment", "phone", "onset", "coda", "tone", "interval")
-    if (tolower(set) %in% units) set else paste(set, "part")
-  }
+  # The noun for one part of a landmark set in the texts (set_unit_word(),
+  # global.R): "syllable", or "tier1 part" for a set name that is not a unit.
+  norm_unit_word <- set_unit_word
   # The toast after the time axes are built: what 0 and 1 are, and how many
   # tokens (or parts of the tier) got no axis because they have f0 at fewer
   # than two points. Parts are counted as normalise_time_landmarks() takes
@@ -89,7 +85,8 @@ normalised_ui <- function(input, output, session, dataset, normalised_data,
   # (or, without <set>_i, a label).
   # `verb`: "Added" for new columns; the caller says "Remade" when the data
   # already had them all, and "Made" when it had some.
-  norm_time_toast <- function(data, set, tok, f0, verb = "Added") {
+  norm_time_toast <- function(data, set, tok, f0, verb = "Added", parts = NULL, kept = NULL,
+                              tone = NULL) {
     na_txt <- "Rows before the first f0 or after the last are NA."
     na_in  <- ""
     if (identical(set, "__token__")) {
@@ -106,6 +103,9 @@ normalised_ui <- function(input, output, session, dataset, normalised_data,
       has_seq <- has_bnd <- ic %in% names(data)
       # "Each syllable", but "Each tier1 part" for a set name that is not a unit
       what <- norm_unit_word(set)
+      # Without <set>_i, the columns that need each part's number
+      no_i <- paste0(set, c("_tseq", "_tbound", "_position", if (!is.null(tone)) "_tone"))
+      no_i <- paste(paste(no_i[-length(no_i)], collapse = ", "), "or", no_i[length(no_i)])
       # "syllable_t01, syllable_tseq and syllable_tbound"; without <set>_i,
       # the package adds only <set>_t01
       made <- paste0(set, c("_t01", if (has_seq) "_tseq", if (has_bnd) "_tbound"))
@@ -114,7 +114,7 @@ normalised_ui <- function(input, output, session, dataset, normalised_data,
               else made
       head <- sprintf("%s %s, with the tokens in column %s. Each %s runs from its first f0 (0) to its last f0 (1), read from column %s.%s%s %s",
                       verb, if (has_seq || has_bnd) made
-                      else sprintf("%s (no %s column, so no %s_tseq or %s_tbound)", made, ic, set, set),
+                      else sprintf("%s (no %s column, so no %s)", made, ic, no_i),
                       tok, what, f0,
                       if (has_seq) sprintf(" In %s_tseq, %s runs from 1 to 2, and so on.", set,
                                            if (grepl(" part$", what)) "part 2" else paste(what, "2"))
@@ -148,6 +148,38 @@ normalised_ui <- function(input, output, session, dataset, normalised_data,
                                               if (n_na == 1) "has" else "have",
                                               if (n_na == 1) "it is" else "they are",
                                               na_in))
+    # <set>_position and <set>_tone, as made (`parts`), each with a value
+    # from the data, as w01_1 and T1T4_1.
+    pc <- paste0(set, "_position"); tc <- paste0(set, "_tone")
+    mk <- intersect(c(pc, tc), parts)
+    if (!identical(set, "__token__") && length(mk)) {
+      first <- function(col) {
+        v <- data[[col]]; v <- v[!is.na(v)]
+        if (length(v)) as.character(v[1]) else NA_character_
+      }
+      ex <- vapply(mk, first, "")
+      ex <- if (anyNA(ex)) "" else sprintf(" (%s)", paste(ex, collapse = ", "))
+      head <- paste(head, if (length(mk) == 2)
+        sprintf(paste("%s and %s split the token and tone by %s%s. For one Chao numeral per %s",
+                      "in Summarise, pick them in the Token ID and Tone menus, with %s_t01."),
+                pc, tc, what, ex, what, set)
+      else if (mk == pc)
+        sprintf(paste("%s splits the token by %s%s. For one Chao numeral per %s in Summarise,",
+                      "pick it in the Token ID menu, with %s_t01."),
+                pc, what, ex, what, set)
+      else
+        sprintf(paste("%s splits the tone by %s%s. For one Chao numeral per %s in Summarise,",
+                      "pick it in the Tone menu, with %s_t01."),
+                tc, what, ex, what, set))
+    }
+    # No Tone category: no <set>_tone, or an old one left as it was
+    if (!identical(set, "__token__") && is.null(tone) && ic %in% names(data))
+      head <- paste(head, if (tc %in% names(data))
+        sprintf("%s is left as it was, since no Tone category is set.", tc)
+      else sprintf("There is no %s, since no Tone category is set.", tc))
+    # A per-part column the data already had under that name, kept as it is
+    for (k in names(kept))
+      head <- paste(head, sprintf("%s is kept as it is, since %s.", k, kept[[k]]))
     head
   }
   # The user's own picks in the variable menus: a value a menu sends that
@@ -181,12 +213,12 @@ normalised_ui <- function(input, output, session, dataset, normalised_data,
                   tags$strong("Curated + normalised data"), " for Visualise, the modelling tabs and Summarise. The curated data itself is not changed.")),
           tags$li(tags$strong("f0 (Hz):"), " The raw fundamental frequency variable in Hertz. It starts on the f0 variable the Start page screens."),
           tags$li(tags$strong("Speaker:"), " A speaker ID variable for by-speaker normalisation."),
-          tags$li(tags$strong("Tone category:"), " The variable labelling tone types.")
+          tags$li(tags$strong("Tone category:"), " The variable labelling tone types. Pick (none) when the tones are not known yet, such as for data you will cluster to propose tone categories. The speaker mean then defaults to the simple average.")
         ),
         tags$strong("Speaker mean methods:"),
         tags$ul(style = "margin-bottom: 8px; padding-left: 18px;",
           tags$li(tags$strong("Simple average:"), " Mean (and, for z-scores, SD) over all data points for each speaker, as R\u2019s mean() and sd(). The classic z-score and LZ formulas."),
-          tags$li(tags$strong(HTML("Equally weighted by tone &#128077;:")), " Each tone counts once, however many tokens it has: the mean of the per-tone means, and for z-scores an SD weighted the same way, as R\u2019s cov.wt(). Same as simple when every tone has the same number of data points.")
+          tags$li(tags$strong(HTML("Equally weighted by tone &#128077;:")), " Each tone counts once, however many tokens it has: the mean of the per-tone means, and for z-scores an SD weighted the same way, as R\u2019s cov.wt(). Same as simple when every tone has the same number of data points. Needs a Tone category.")
         ),
         tags$strong("F0 normalisation methods:"),
         tags$ul(style = "margin-bottom: 8px; padding-left: 18px;",
@@ -308,7 +340,9 @@ normalised_ui <- function(input, output, session, dataset, normalised_data,
                        'first f0 both sit at 1, so one GAMM smooth cannot follow an f0 jump there. To',
                        'model the whole word, use <code>syllable_tbound</code> (in sequence, gap kept) or',
                        '<code>token_t01</code>, or model each syllable as its own token on',
-                       '<code>syllable_t01</code>.')))
+                       '<code>syllable_t01</code>, with <code>syllable_position</code> as the token',
+                       'and <code>syllable_tone</code> as the tone. This step adds both,',
+                       '<code>syllable_tone</code> only when a Tone category is set.')))
         )
     )
   })
@@ -331,6 +365,16 @@ normalised_ui <- function(input, output, session, dataset, normalised_data,
     # so the tone weighting follows the curated labels (e.g. `cluster`).
     cv <- if (src == "curated") attr(ds, "curate_vars") else NULL
     pick <- function(v, patterns, idx) if (!is.null(v) && v %in% vars) v else guess_var(vars, patterns, idx)
+    # The Tone: Curate's, else a column named like a tone, else "(none)",
+    # never an arbitrary column. With no tone labels the speaker mean
+    # defaults to the simple average (the speaker mean menu below).
+    tone_default <- if (!is.null(cv$tone) && cv$tone %in% vars) cv$tone else {
+      m <- unlist(lapply(var_patterns$tone, grep, vars, ignore.case = TRUE, value = TRUE))
+      if (length(m)) m[1] else "__none__"
+    }
+    tone_sel  <- norm_pick("norm_tone_var", c("__none__", vars), tone_default)
+    tone_none <- identical(tone_sel, "__none__")
+    norm_mean_none <<- tone_none
     hz_vars <- setdiff(vars, norm_cols); if (length(hz_vars) == 0) hz_vars <- vars
     fname <- paste0(if (!is.null(input$dataset_name) && nzchar(input$dataset_name))
                       input$dataset_name else "data",
@@ -360,14 +404,17 @@ normalised_ui <- function(input, output, session, dataset, normalised_data,
                     selected = keep_var("norm_speaker_var", pick(cv$speaker, var_patterns$speaker, 2)),
                     multiple = FALSE),
         selectInput("norm_tone_var", "Select Tone category variable:",
-                    choices = tone_choices(vars, data_types),
-                    selected = keep_var("norm_tone_var", pick(cv$tone, var_patterns$tone, 3)),
-                    multiple = FALSE),
+                    choices = c("(none)" = "__none__", tone_choices(vars, data_types)),
+                    selected = tone_sel, multiple = FALSE),
         tags$hr(),
         radioButtons("mean_calc_method", "Speaker Mean f0 Options",
                      choices = list("Simple average" = "simple",
                                     "Equally weighted by each tone" = "weighted"),
-                     selected = keep("mean_calc_method", "weighted")),
+                     selected = if (tone_none) "simple" else norm_mean_last),
+        conditionalPanel("input.norm_tone_var == '__none__'",
+          tags$div(style = "color:#888; font-size:0.75rem; margin:-6px 0 4px;",
+                   paste("No Tone category, so the default is the simple average, which counts",
+                         "every data point alike. Equal weighting by tone needs tone labels."))),
         tags$hr(),
         radioButtons("normalisation_method", "F0 Normalisation Options",
                      choices = list("Semitone referenced on speaker mean" = "semitone",
@@ -394,6 +441,27 @@ normalised_ui <- function(input, output, session, dataset, normalised_data,
         downloadButton("download_data", "Download Normalised Data")
       )
     )
+  })
+
+  # The speaker mean menu (drawn in the panel above). Both choices always
+  # show. Equal weighting counts each tone once, so it needs tone labels:
+  # while the Tone is "(none)" the default is the simple average, with a note
+  # (a conditionalPanel), and a run with equal weighting stops with a toast.
+  # A change of Tone to or from "(none)" moves the choice in place, so a
+  # redraw of the panel never brings back an old one. The last choice made
+  # with a Tone comes back when a Tone is picked again.
+  norm_mean_last <- "weighted"
+  norm_mean_none <- NA   # whether the Tone was "(none)" when the menu was drawn
+  observeEvent(input$mean_calc_method, {
+    if (!identical(input$norm_tone_var, "__none__") && !isTRUE(norm_mean_none))
+      norm_mean_last <<- input$mean_calc_method
+  })
+  observeEvent(input$norm_tone_var, {
+    none <- identical(input$norm_tone_var, "__none__")
+    if (identical(none, norm_mean_none)) return()
+    norm_mean_none <<- none
+    updateRadioButtons(session, "mean_calc_method",
+                       selected = if (none) "simple" else norm_mean_last)
   })
 
   # A note under the f0 menu when the chosen column is not the one the Start
@@ -502,14 +570,19 @@ normalised_ui <- function(input, output, session, dataset, normalised_data,
     # Wrapped so a failure (e.g. no usable speaker/tone column on raw extracted
     # data) still lets the optional time normalisation below run.
     f0_ok <- FALSE
+    # "(none)": no tone labels, so equal weighting by tone cannot be done
+    tone_none <- identical(input$norm_tone_var, "__none__")
     if (!is.null(input$norm_f0_var) && !is.null(input$norm_speaker_var) &&
         all(c(input$norm_f0_var, input$norm_speaker_var) %in% names(data))) {
       data <- tryCatch({
+        if (tone_none && identical(input$mean_calc_method, "weighted"))
+          stop(paste("Equally weighted by each tone needs a Tone category. Pick one, or choose",
+                     "Simple average."), call. = FALSE)
         d <- normalise_f0(
           data,
           f0          = input$norm_f0_var,
           speaker     = input$norm_speaker_var,
-          tone        = input$norm_tone_var,
+          tone        = if (!tone_none) input$norm_tone_var,
           method      = input$normalisation_method,
           mean_method = input$mean_calc_method,
           sd_correction = !isFALSE(input$sd_correction)
@@ -533,6 +606,10 @@ normalised_ui <- function(input, output, session, dataset, normalised_data,
     if (!is.character(set) || length(set) != 1 ||
         !set %in% setdiff(norm_time_sets(names(data)), "__none__")) set <- NULL
     time_cols <- character(0); time_ctx <- character(0)
+    # The tone menu's column, for <set>_tone (the tone and the part's number)
+    norm_tone <- input$norm_tone_var
+    if (!is.character(norm_tone) || length(norm_tone) != 1 || !norm_tone %in% names(data))
+      norm_tone <- NULL
     if (!is.null(set)) {
       tvar <- input$norm_time_var
       if (is.null(tvar) || !tvar %in% norm_time_choices(names(data)))
@@ -555,7 +632,8 @@ normalised_ui <- function(input, output, session, dataset, normalised_data,
         clock_msg <- character(0)
         res <- tryCatch(withCallingHandlers(
           if (identical(set, "__token__")) normalise_time_token(data, tvar, tok, f0 = span_f0)
-          else normalise_time_landmarks(data, tvar, set, f0 = span_f0, token = tok),
+          else normalise_time_landmarks(data, tvar, set, f0 = span_f0, token = tok,
+                                        tone = norm_tone),
           message = function(m) {
             txt <- trimws(conditionMessage(m))
             if (grepl("_tbound is NA in", txt, fixed = TRUE)) clock_msg <<- c(clock_msg, txt)
@@ -567,18 +645,33 @@ normalised_ui <- function(input, output, session, dataset, normalised_data,
             NULL
           })
         if (!is.null(res)) {
-          # The columns the package wrote (a rebuild replaces them): <set>_tseq
-          # and <set>_tbound only with <set>_i, so old ones without it are not
-          # counted
+          # The columns the package wrote (a rebuild replaces them). <set>_tseq,
+          # <set>_tbound and <set>_position need <set>_i, so old ones without
+          # it are not counted, and <set>_tone also needs a tone column.
+          # <set>_position and <set>_tone are not written over the token or
+          # tone column, or over another tier's label column, as in
+          # normalise_time_landmarks(). `part_kept` names the ones kept, with
+          # why, for the toast.
+          part_cols <- part_kept <- NULL
+          if (!identical(set, "__token__") && paste0(set, "_i") %in% names(data)) {
+            pc  <- paste0(set, c("_position", if (!is.null(norm_tone)) "_tone"))
+            why <- ifelse(pc == tok, "it is the Token ID variable",
+                   ifelse(pc %in% norm_tone, "it is the Tone category variable",
+                   ifelse(paste0(pc, "_start") %in% names(data) & paste0(pc, "_end") %in% names(data),
+                          paste("it holds the labels of the", pc, "tier"), NA_character_)))
+            part_cols <- pc[is.na(why)]
+            part_kept <- stats::setNames(why[!is.na(why)], pc[!is.na(why)])
+          }
           time_cols <- if (identical(set, "__token__")) "token_t01"
-                       else paste0(set, c("_t01", if (paste0(set, "_i") %in% names(data))
-                                                    c("_tseq", "_tbound")))
+                       else c(paste0(set, c("_t01", if (paste0(set, "_i") %in% names(data))
+                                                      c("_tseq", "_tbound"))), part_cols)
           data <- res
           time_ctx <- unique(c(tvar, tok, span_f0,
                                if (!identical(set, "__token__")) paste0(set, "_i")))
           verb <- if (all(time_cols %in% had)) "Remade"
                   else if (any(time_cols %in% had)) "Made" else "Added"
-          showNotification(norm_time_toast(data, set, tok, span_f0, verb),
+          showNotification(norm_time_toast(data, set, tok, span_f0, verb, parts = part_cols,
+                                           kept = part_kept, tone = norm_tone),
                            type = "message", duration = 8)
           for (m in clock_msg) showNotification(m, type = "warning", duration = 12)
         }
@@ -631,10 +724,15 @@ normalised_ui <- function(input, output, session, dataset, normalised_data,
       # The variables this run used (downstream menus default to them), the
       # run (source_picker() selects each new run once), and a fingerprint of
       # the curated data it came from (server.R clears this data when it changes).
-      used <- c(src_vars, list(tone = input$norm_tone_var, speaker = input$norm_speaker_var))
+      # With the Tone "(none)", Curate's tone (if any) is kept for them.
+      used <- c(src_vars, if (!tone_none) list(tone = input$norm_tone_var),
+                list(speaker = input$norm_speaker_var))
       attr(data, "curate_vars") <- used[!duplicated(names(used), fromLast = TRUE)]
       attr(data, "run") <- input$normalise_button
-      key_cols <- unique(c(src_vars$token, input$norm_f0_var, input$norm_speaker_var, input$norm_tone_var))
+      # With the Tone "(none)", Curate's tone, which the data passes on, so a
+      # relabel in Curate still clears this data (server.R)
+      key_cols <- unique(c(src_vars$token, input$norm_f0_var, input$norm_speaker_var,
+                           if (tone_none) src_vars$tone else input$norm_tone_var))
       attr(data, "curated_key_cols") <- key_cols
       attr(data, "curated_key") <- curated_key(src_obj, key_cols)
       curated_norm_data(data)

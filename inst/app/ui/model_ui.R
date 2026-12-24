@@ -408,29 +408,6 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
 
   output$model_track_edges <- renderUI(model_edges())
 
-  # The Normalise step in the exported code's data-source note. The time
-  # columns there need the f0 (Hz) and token columns that tab used, since
-  # each token, or each part of a tier, runs from its first f0 to its last.
-  # A time column the data had before Normalise gets the general line.
-  norm_time_lines <- function(time_var, token_var, before = NULL) {
-    q <- function(x) encodeString(x, quote = '"')
-    made <- !time_var %in% names(before)
-    if (made && identical(time_var, "token_t01")) {
-      c("# token_t01, made with the time, token and f0 (Hz) columns that tab used:",
-        sprintf('#   dat <- shinytone::normalise_time_token(dat, "<time>", %s,', q(token_var)),
-        '#                                          f0 = "<f0 (Hz)>")')
-    } else if (made && grepl("_(t01|tseq|tbound)$", time_var)) {
-      c(sprintf("# %s, made with the time, token and f0 (Hz) columns that tab used:", time_var),
-        sprintf('#   dat <- shinytone::normalise_time_landmarks(dat, "<time>", %s,',
-                q(sub("_(t01|tseq|tbound)$", "", time_var))),
-        sprintf('#                                              f0 = "<f0 (Hz)>", token = %s)',
-                q(token_var)))
-    } else {
-      c("# if it made a time column, normalise_time_token() or normalise_time_landmarks()",
-        "# with the f0 (Hz) and token columns that tab used (f0 =, token =).")
-    }
-  }
-
   # Where 0 and 1 fall on a column used as it is, for the blue note. Only
   # when the amber notice is not shown: then every token's (or part's) f0
   # reaches 0 and 1. With the notice, the note points to it instead.
@@ -1133,7 +1110,8 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
         "# Note: this tab used the Normalised data, not the uploaded file read below.",
         "# After the lines that read and prepare that file, add the Normalise tab's",
         "# steps with that tab's settings: shinytone::normalise_f0(), and",
-        norm_time_lines(time_var, token_var, tryCatch(dataset(), error = function(e) NULL))),
+        norm_time_lines(time_var, token_var, tryCatch(dataset(), error = function(e) NULL),
+                        tone_var)),
       curated = c(
         "# Note: this tab used the Curated data, not the uploaded file read below.",
         "# Read the Curate tab's \"Curated CSV (analysis-ready)\" download in place of",
@@ -1145,7 +1123,8 @@ model_ui <- function(input, output, session, dataset, normalised_data, curated_d
         "# download has them. Then add the Normalise tab's steps with that tab's",
         "# settings: shinytone::normalise_f0(), and",
         norm_time_lines(time_var, token_var,
-                        if (!is.null(curated_data)) tryCatch(curated_data(), error = function(e) NULL))),
+                        if (!is.null(curated_data)) tryCatch(curated_data(), error = function(e) NULL),
+                        tone_var)),
       clustered = c(
         "# Note: this tab used the Clustered data, not the uploaded file read below.",
         "# Read the Cluster tab's \"Download clustered CSV\" file in place of that",

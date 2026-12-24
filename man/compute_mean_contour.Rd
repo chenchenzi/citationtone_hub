@@ -88,7 +88,9 @@ does not matter; without either column, give each token's rows in
 time order. Other rows of a
 token at the same time, such as two recordings that share a token
 name, are averaged, with a message. Tokens with f0 at fewer than two
-time points are dropped, with a message.
+time points are dropped, with a message. Rows with no token ID (\code{NA}),
+as outside the tier on \verb{<tier>_position}, are left out. A message
+gives the number of those that have both f0 and a time.
 \item At each time point, take the mean of \code{f0} across the tokens of each
 tone. A token's tone is the most frequent non-empty value of \code{tone}
 on its rows with f0 (a tie goes to the value that comes first in

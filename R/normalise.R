@@ -101,7 +101,9 @@
 #' @param f0 Name of the column with raw f0 values, in Hz. Default `"f0"`.
 #' @param speaker Name of the speaker ID column. Default `"speaker"`.
 #' @param tone Name of the tone category column. Default `"tone"`. Only
-#'   read when `mean_method = "weighted"`.
+#'   read when `mean_method = "weighted"`. When the tones are not known
+#'   yet (for example, before clustering contours to propose them), give
+#'   `tone = NULL` with `mean_method = "simple"`.
 #' @param method Normalisation formula. One of:
 #'   * `"semitone"` (default): `ST = 12 * log2(f0 / speaker_mean)`.
 #'     Result is 0 at the speaker mean and ±12 at one octave above or
@@ -192,6 +194,12 @@ normalise_f0 <- function(data,
   mean_method <- match.arg(mean_method)
 
   # --- Input validation ---------------------------------------------------
+  if (mean_method == "weighted" &&
+      (!is.character(tone) || length(tone) != 1 || is.na(tone) || !nzchar(tone))) {
+    stop(paste0("mean_method = \"weighted\" counts each tone once, so it needs the ",
+                "name of a tone column. With no tone labels, use mean_method = \"simple\"."),
+         call. = FALSE)
+  }
   required <- c(f0, speaker)
   if (mean_method == "weighted") required <- c(required, tone)
   missing_cols <- setdiff(required, names(data))

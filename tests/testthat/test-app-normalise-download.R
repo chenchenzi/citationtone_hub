@@ -134,10 +134,12 @@ test_that("a run with time normalisation adds the axes and still keeps every col
   nd  <- shiny::reactiveVal(NULL)
   srv <- nd_norm(env, d, nd_sc, nd = nd)
   shiny::testServer(srv, {
-    # A tier: the three axes after speaker_mean and f0_st
+    # A tier: the three axes after speaker_mean and f0_st, then each syllable
+    # as a token of its own and its tone with its place
     nd_norm_inputs(session, set = "syllable")
     full <- nd()
-    new  <- c("speaker_mean", "f0_st", "syllable_t01", "syllable_tseq", "syllable_tbound")
+    new  <- c("speaker_mean", "f0_st", "syllable_t01", "syllable_tseq", "syllable_tbound",
+              "syllable_position", "syllable_tone")
     dl <- nd_read(output$download_data)
     expect_identical(names(dl), c(names(d), new))
     nd_expect_same(dl, full)
@@ -148,9 +150,11 @@ test_that("a run with time normalisation adds the axes and still keeps every col
     expect_identical(names(norm_display()),
                      c("f0_corrected", "speaker", "tone", "speaker_mean", "f0_st",
                        "time", "token", "syllable_i",
-                       "syllable_t01", "syllable_tseq", "syllable_tbound"))
+                       "syllable_t01", "syllable_tseq", "syllable_tbound",
+                       "syllable_position", "syllable_tone"))
     expect_identical(norm_lead(), c("time", "token", "syllable_i",
-                                    "syllable_t01", "syllable_tseq", "syllable_tbound"))
+                                    "syllable_t01", "syllable_tseq", "syllable_tbound",
+                                    "syllable_position", "syllable_tone"))
     expect_false(any(c("voiced_run", "screen_flag", "intensity", "syllable") %in%
                        names(norm_display())))
 
@@ -390,5 +394,14 @@ test_that("a run that replaces columns the data already had says so in a toast",
                       normalise_button = 3)
     expect_false(any(grepl("already had", vapply(env$toasts, function(t) t$text, ""),
                            fixed = TRUE)))
+    # With the Tone (none), Curate's tone stays in the data's variables and in
+    # its key, so a relabel in Curate still clears it (server.R)
+    session$setInputs(mean_calc_method = "simple", norm_tone_var = "__none__",
+                      normalise_button = 4)
+    expect_identical(attr(cnorm(), "curate_vars")$tone, "tone")
+    expect_true("tone" %in% attr(cnorm(), "curated_key_cols"))
+    re <- cd; re$tone[re$token == re$token[1]] <- "T9"
+    expect_false(identical(env$curated_key(re, attr(cnorm(), "curated_key_cols")),
+                           attr(cnorm(), "curated_key")))
   })
 })

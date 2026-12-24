@@ -479,10 +479,12 @@ screen_extra <- reactive({
       NULL
     }
     # Landmark columns (a tier's label, _start, _end, _i and the axes made
-    # from it) and duration columns change within a token by design: a
-    # syllable tier's '^syllable' would otherwise match syllable_start.
+    # from it, with _position and _tone, one value per syllable) and duration
+    # columns change within a token by design: a syllable tier's '^syllable'
+    # would otherwise match syllable_start.
     lm <- names(landmark_sets(vars))
-    lm_cols <- c(lm, if (length(lm)) c(outer(lm, c("_start", "_end", "_i", "_t01", "_tseq", "_tbound"),
+    lm_cols <- c(lm, if (length(lm)) c(outer(lm, c("_start", "_end", "_i", "_t01", "_tseq", "_tbound",
+                                                   "_position", "_tone"),
                                              paste0)))
     pool <- setdiff(vars, c(tok, scr$cols$time, f0c, hz, "voiced_run", lm_cols))
     pool <- pool[!grepl("_(t01|tseq|tbound|f0_dur)$", pool)]

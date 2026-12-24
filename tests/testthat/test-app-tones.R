@@ -289,6 +289,152 @@ test_that("GCA and GAMM prediction plots list Chinese tone names in order", {
   })
 })
 
+test_that("the tone menu of a predicted-contour plot: which tones, and in which colours", {
+  env <- app_env()
+  # The palette thematic gives the full plot's tones (server.R)
+  if (requireNamespace("thematic", quietly = TRUE))
+    expect_identical(env$pred_tone_colours, thematic::okabe_ito())
+  four <- c("T1", "T2", "T3", "T4")
+  # No picks, or none that name a tone: every tone, coloured as before
+  expect_identical(env$pred_tone_view(four, NULL), list(shown = four, pos = NULL))
+  expect_identical(env$pred_tone_view(four, "nope"), list(shown = four, pos = NULL))
+  # Picks: in level order, each in the slot of its place among all
+  expect_identical(env$pred_tone_view(four, c("T4", "T2")), list(shown = c("T2", "T4"), pos = c(2L, 4L)))
+  # More tones than colours: the tones shown take the palette in order
+  many <- sprintf("T%d", 1:12)
+  expect_identical(env$pred_tone_view(many, c("T11", "T3")), list(shown = c("T3", "T11"), pos = 1:2))
+  # Past the cap, the first picks
+  expect_identical(env$pred_tone_view(many, rev(many))$shown, sprintf("T%d", 5:12))
+  # Word tones: a pick shows each of its syllables, and the cap counts syllables
+  syl <- c("T1T4_1", "T1T4_2", "T2T1_1", "T2T1_2", "T3_1")
+  expect_identical(env$pred_tone_view(syl, "T1T4", word = TRUE),
+                   list(shown = c("T1T4_1", "T1T4_2"), pos = 1:2))
+  # Five labels: each has a slot of its own, so any of the 3 word tones
+  expect_identical(env$pred_tone_max(env$pred_tone_keys(syl, TRUE)), 3L)
+  # Eight labels of 1 to 3 syllables: still a slot each, so no cap past the
+  # four word tones
+  mix <- c("T1T4_1", "T1T4_2", "T2T1_1", "T2T1_2", "T3_1", "T1T2T3_1", "T1T2T3_2", "T1T2T3_3")
+  expect_identical(env$pred_tone_max(env$pred_tone_keys(mix, TRUE)), 4L)
+  expect_identical(env$pred_tone_view(mix, c("T1T4", "T2T1", "T3"), word = TRUE),
+                   list(shown = mix[1:5], pos = 1:5))
+  # A word tone with more syllables than colours (a sentence of nine): no
+  # menu, and every curve shows
+  nine <- c(sprintf("S1_%d", 1:9), sprintf("S2_%d", 1:9))
+  expect_identical(env$pred_tone_view(nine, "S1", word = TRUE), list(shown = nine, pos = NULL))
+  sd <- data.frame(tone = nine); attr(sd, "word_tones") <- TRUE
+  expect_null(env$pred_tone_menu("x", sd))
+  # Nine labels: the longest word tone sets the cap, 8 %/% 3
+  expect_identical(env$pred_tone_max(env$pred_tone_keys(c(mix, "T4_1"), TRUE)), 2L)
+  # The menu: tones, or word tones; the cap, with a note when it binds
+  h <- function(x) paste(as.character(x), collapse = "")
+  pd <- data.frame(tone = four)
+  m <- h(env$pred_tone_menu("x", pd))
+  expect_match(m, "Tones in the plot", fixed = TRUE)
+  expect_match(m, "All 4 tones. Pick some to show only those.", fixed = TRUE)
+  expect_match(m, '"maxItems":4', fixed = TRUE)
+  expect_no_match(m, "at a time", fixed = TRUE)
+  expect_match(h(env$pred_tone_menu("x", data.frame(tone = many))),
+               "Up to 8 at a time, so that each has a colour of its own.", fixed = TRUE)
+  wd <- data.frame(tone = c(sprintf("W%d_1", 1:5), sprintf("W%d_2", 1:5)))
+  attr(wd, "word_tones") <- TRUE
+  m <- h(env$pred_tone_menu("x", wd, kept = c("W2", "W9")))
+  expect_match(m, "Word tones in the plot", fixed = TRUE)
+  expect_match(m, "All 5 word tones.", fixed = TRUE)
+  expect_match(m, '"maxItems":4', fixed = TRUE)
+  expect_match(m, "Up to 4 at a time, so that each syllable shown has a colour of its own.",
+               fixed = TRUE)
+  expect_match(m, '<option value="W2" selected>', fixed = TRUE)
+  # One tone: no menu
+  expect_null(env$pred_tone_menu("x", data.frame(tone = "T1")))
+})
+
+test_that("GCA and GAMM plots show only the tones picked, each keeping its colour", {
+  skip_if_not_installed("lme4")
+  skip_if_not_installed("mgcv")
+  skip_if_not_installed("emmeans")
+  env <- app_env(c("gca_ui.R", "gamm_ui.R"))
+  d <- tone_data(mandarin)
+  d$tone_b <- paste0("b", match(d$tone, mandarin))
+  rv <- function(x = NULL) shiny::reactiveVal(x)
+  h <- function(x) paste(as.character(x$html), collapse = "")
+  line_layer <- function(p) {
+    b <- ggplot2::ggplot_build(p)$data
+    b[[length(b)]]
+  }
+  gca <- bind_module(env, "gca_ui", dataset = rv(d), normalised_data = rv(), gca_pred_data = rv(),
+                     curated_data = NULL, cluster_data = NULL, curated_norm_data = NULL)
+  shiny::testServer(gca, {
+    session$setInputs(gca_token_var = "token", gca_time_var = "time", gca_speaker_var = "speaker",
+                      gca_tone_var = "tone", gca_f0_var = "f0", gca_item_var = "item",
+                      gca_degree = "2", gca_ri_speaker = TRUE, gca_ri_item = FALSE,
+                      gca_rs_speaker = FALSE, gca_rs_item = FALSE)
+    suppressWarnings(suppressMessages(session$setInputs(gca_button = 1)))
+    expect_match(h(output$gca_plot_tones_ui), "All 4 tones. Pick some to show only those.", fixed = TRUE)
+    # Not word tones: the stored plot data carries the mark
+    expect_false(attr(gca_plot_data(), "word_tones"))
+    # All at first: thematic colours the plot
+    p <- gca_build_plot(gca_plot_data(), gca_obs_data(), "tone", "f0", overlay = TRUE)
+    expect_false(p$scales$has_scale("colour"))
+    p <- gca_build_plot(gca_plot_data(), gca_obs_data(), "tone", "f0", overlay = TRUE,
+                        show = mandarin[c(4, 2)])
+    expect_identical(colour_limits(p), mandarin[c(2, 4)])
+    expect_setequal(unique(line_layer(p)$colour), env$pred_tone_colours[c(2, 4)])
+    # The observed points of the hidden tones go too
+    pts <- ggplot2::ggplot_build(p)$data[[1]]
+    expect_setequal(unique(pts$colour), env$pred_tone_colours[c(2, 4)])
+    # Observed means of a tone the fit has no curve for: the fit's tones
+    # decide, as in the menu, so the picks keep their colours
+    obs <- gca_obs_data(); obs$tone <- as.character(obs$tone)
+    ex <- obs[obs$tone == obs$tone[1], ]; ex$tone <- "X"
+    p <- gca_build_plot(gca_plot_data(), rbind(obs, ex), "tone", "f0", overlay = TRUE,
+                        show = mandarin[c(4, 2)])
+    expect_identical(colour_limits(p), mandarin[c(2, 4)])
+    expect_setequal(unique(line_layer(p)$colour), env$pred_tone_colours[c(2, 4)])
+  })
+  gamm_ds <- rv(d)
+  gamm <- bind_module(env, "gamm_ui", dataset = gamm_ds, normalised_data = rv(), gamm_pred_data = rv(),
+                      curated_data = NULL, cluster_data = NULL, curated_norm_data = NULL)
+  shiny::testServer(gamm, {
+    session$setInputs(gamm_token_var = "token", gamm_time_var = "time", gamm_speaker_var = "speaker",
+                      gamm_tone_var = "tone", gamm_f0_var = "f0", gamm_item_var = "item",
+                      gamm_dur_var = "none", gamm_k = "4", gamm_bs = "tp",
+                      gamm_smooth_type = "separate", gamm_rs_type = "none",
+                      gamm_ri_speaker = TRUE, gamm_ri_item = FALSE, gamm_ar1 = FALSE)
+    suppressWarnings(suppressMessages(session$setInputs(gamm_button = 1)))
+    opts <- h(output$gamm_plot_options)
+    expect_match(opts, "Tones in the plot", fixed = TRUE)
+    expect_match(opts, "Different line type for each tone (for print)", fixed = TRUE)
+    expect_false(attr(gamm_plot_data(), "word_tones"))
+    p <- gamm_prediction_plot(gamm_plot_data(), gamm_fit_obj(), types = TRUE, show = mandarin[c(3, 1)])
+    expect_identical(colour_limits(p), mandarin[c(1, 3)])
+    ln <- line_layer(p)
+    expect_setequal(unique(ln$colour), env$pred_tone_colours[c(1, 3)])
+    expect_setequal(unique(as.character(ln$linetype)), gamm_line_types[c(1, 3)])
+    # The R code draws the same tones in the same colours
+    session$setInputs(gamm_plot_tones = mandarin[c(3, 1)], gamm_show_code = 1)
+    code <- h(output$gamm_r_code)
+    expect_match(code, sprintf('tones_shown &lt;- c("%s", "%s")', mandarin[1], mandarin[3]), fixed = TRUE)
+    expect_match(code, sprintf('"%s" = "%s"', mandarin[3], env$pred_tone_colours[3]), fixed = TRUE)
+    expect_match(code, "scale_colour_manual(values = tone_cols)", fixed = TRUE)
+    # Another Tone category in the menu, not yet fit: the code reads the menus,
+    # so it draws every tone of that column, with no filter from the old fit
+    session$setInputs(gamm_tone_var = "tone_b")
+    code <- h(output$gamm_r_code)
+    expect_no_match(code, "tones_shown", fixed = TRUE)
+    expect_no_match(code, "tone_cols", fixed = TRUE)
+    # The same column with other labels (a relabel, or another data set), not
+    # yet fit: no filter either, since the fit's tones are not in the data
+    session$setInputs(gamm_tone_var = "tone")
+    expect_match(h(output$gamm_r_code), "tones_shown", fixed = TRUE)
+    d2 <- d; d2$tone <- paste0("x", d2$tone)
+    gamm_ds(d2)
+    session$flushReact()
+    code <- h(output$gamm_r_code)
+    expect_no_match(code, "tones_shown", fixed = TRUE)
+    expect_no_match(code, "tone_cols", fixed = TRUE)
+  })
+})
+
 # ---------- one tone order in every tab ---------------------------------------
 
 # Label sets, and the order each must come out in: number codes as numbers or

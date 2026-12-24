@@ -117,11 +117,8 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         tags$p(style = "margin-bottom: 8px;", nows(
           tags$strong("One syllable per token."),
           " Each numeral describes one syllable's tone, as in citation tones. ",
-          "For multisyllabic words, use ", code("<syllable_tier>_t01"), " from Normalise, which runs from each ",
-          "syllable's first f0 (0) to its last f0 (1). Make each syllable its own token (the token ID plus ",
-          code("<syllable_tier>_i"), ", its number in the word), and label its tone with the word's tone pattern ",
-          "and its place (e.g. ", code("T1T3_1"), ", ", code("T1T3_2"), "). Each syllable then gets its own numeral, ",
-          "all on one range."
+          "For words of two or more syllables, each syllable needs a contour of its own. See ",
+          tags$em("Working with multisyllabic words?"), " below."
         )),
         tags$p(style = "margin-bottom: 8px;", nows(
           "Chao numerals describe a tone on a 5-level scale (1 = lowest, 5 = highest): Mandarin T1 ", code("55"),
@@ -196,15 +193,134 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
                   " the best choice. The model\u2019s population-level contours allow for differences between speakers and ",
                   "items and for unequal numbers of tokens, which plain averages do not. Check first that its curves follow the ",
                   "observed f0: a quadratic GCA, for example, can miss a dip that a cubic one shows. Available after fitting a model.")),
-          tags$li(nows(tags$strong("Normalised or Curated + normalised f0:"),
-                  " mean contours on the scale chosen in the Normalise tab, each token resampled to 21 points. ",
+          tags$li(nows(tags$strong("Normalised f0:"),
+                  " mean contours of the uploaded or curated data on the scale chosen in the Normalise tab, ",
+                  "each token resampled to 21 points. ",
                   "Semitones or LZ suit Chao numerals; z-scores are linear in Hz.")),
-          tags$li(tags$strong("Uploaded or curated f0, converted to LZ here:"),
+          tags$li(tags$strong("Uploaded or curated f0 in Hz:"),
                   " a quick route without the Normalise tab: f0 is converted to LZ (Zhu 1999) by speaker, then averaged.")
         )
-      )
+      ),
+      sum_multisyl_box()
     )
   })
+
+  # --- Collapsible illustrated guide for multisyllabic words ---
+  # The steps to one numeral per syllable, in the style of the GAMM tab's
+  # box: Normalise makes <tier>_position (a token ID for each syllable, as
+  # w01_1) and <tier>_tone (the word's tone with the syllable's place, as
+  # T1T4_1) with <tier>_t01, shown in a small example table.
+  sum_multisyl_box <- function() {
+    cd <- function(x) sprintf("<code>%s</code>", x)
+    step <- function(badge, title, tab, why, here = FALSE)
+      tags$div(class = if (here) "msg-step msg-step-here" else "msg-step",
+        tags$div(class = "msg-shead",
+          tags$span(class = if (here) "msg-badge msg-here" else "msg-badge msg-num", HTML(badge)),
+          tags$span(class = "msg-stitle", title),
+          if (!is.null(tab)) tags$span(class = "msg-tab", tab)),
+        tags$div(class = "msg-swhy", HTML(why)))
+    arrow <- tags$div(class = "msg-arrow", HTML("&#10132;"))
+    tags$details(class = "msg-route",
+      tags$style(HTML("
+        details.msg-route{background:#f3f8fc;border:1px solid #cfe2f1;border-radius:8px;padding:7px 14px 11px;margin:12px 0 0;}
+        .msg-route>summary{cursor:pointer;font-weight:700;color:#2c5d80;font-size:0.92rem;list-style:none;padding:1px 0;}
+        .msg-route>summary::-webkit-details-marker{display:none;}
+        .msg-route>summary::before{content:'\\25B8';color:#5b9bd5;display:inline-block;margin-right:8px;transition:transform .15s ease;}
+        .msg-route[open]>summary::before{transform:rotate(90deg);}
+        .msg-hint{color:#7aa6cc;font-weight:400;font-size:0.78rem;margin-left:6px;}
+        .msg-route[open] .msg-hint{display:none;}
+        .msg-intro{color:#3f5a72;font-size:0.83rem;line-height:1.5;margin:9px 0 0;}
+        .msg-flow{display:flex;align-items:stretch;gap:9px;margin-top:11px;flex-wrap:wrap;}
+        .msg-step{flex:1 1 165px;background:#fff;border:1px solid #e1e9f2;border-radius:7px;padding:8px 12px;}
+        .msg-step-here{border-color:#78c2ad;box-shadow:0 0 0 2px rgba(120,194,173,0.18);}
+        .msg-shead{display:flex;align-items:center;gap:7px;margin-bottom:3px;flex-wrap:wrap;}
+        .msg-badge{width:20px;height:20px;border-radius:50%;flex-shrink:0;display:inline-flex;align-items:center;justify-content:center;font-size:0.72rem;font-weight:700;color:#fff;}
+        .msg-num{background:#aab9c6;}
+        .msg-here{background:#d9534f;font-size:0.5rem;}
+        .msg-stitle{font-weight:700;color:#2c5f4f;font-size:0.86rem;}
+        .msg-tab{display:inline-block;background:#e8f5f0;color:#2c5f4f;padding:1px 7px;border-radius:10px;font-size:0.66rem;font-weight:600;font-family:'SFMono-Regular',Menlo,Consolas,monospace;white-space:nowrap;}
+        .msg-swhy{font-size:0.76rem;color:#5f6b66;line-height:1.4;margin-top:2px;}
+        .msg-arrow{display:flex;align-items:center;color:#9fbbd6;font-size:1.3rem;}
+        @media (max-width:760px){.msg-arrow{display:none;}}
+        .msg-tip{font-size:0.78rem;color:#33536f;background:#eaf3fb;border:1px solid #d3e6f5;border-radius:6px;padding:6px 11px;margin-top:11px;line-height:1.5;}
+        .msg-tip .fa,.msg-tip svg{color:#5b9bd5;margin-right:4px;}
+        #summarise_guide .msg-route code{padding:1px 2px;}
+        .msg-eg{border-collapse:collapse;background:#fff;border:1px solid #e1e9f2;font-size:0.78rem;margin:9px 0 0;}
+        .msg-eg th,.msg-eg td{padding:4px 12px;border-bottom:1px solid #eef3f8;text-align:left;color:#3f5a72;vertical-align:middle;}
+        .msg-eg th{font-weight:600;color:#2c5d80;background:#f7fafd;font-size:0.74rem;}
+        .msg-eg tr:last-child td{border-bottom:none;}
+        .msg-eg .msg-menu{font-weight:600;color:#2c5f4f;white-space:nowrap;}
+        .msg-eg .msg-add{background:#f1f9f6;}
+        .msg-eg .msg-to{color:#9fbbd6;padding:4px 2px;}
+        .msg-eg .msg-val{color:#7b8a85;margin-left:6px;white-space:nowrap;}
+        .msg-eg td{white-space:nowrap;}
+        .msg-eg td.msg-use{white-space:normal;}
+        .msg-eg .msg-use{color:#5f6b66;font-style:italic;}
+        .msg-egnote{color:#3f5a72;font-size:0.78rem;line-height:1.5;margin:7px 0 0;}
+        .msg-intro .msg-tab,.msg-egnote .msg-tab{font-size:0.7rem;vertical-align:1px;}
+      ")),
+      tags$summary(icon("music"), " Working with multisyllabic words?",
+                   tags$span(class = "msg-hint", "(click to expand)")),
+      tags$p(class = "msg-intro",
+        HTML(paste("A Chao numeral, such as 55 or 214, describes the tone of one syllable. To give each",
+                   "syllable of a word its own numeral, each syllable needs a contour of its own. Your",
+                   "token and tone columns name the whole word, and they stay as they are. When you",
+                   "normalise time by the syllable tier in the")),
+        tags$span(class = "msg-tab", "Normalise"),
+        HTML(paste("tab, two more columns are added that split them by syllable. For one word,",
+                   paste0(cd("w01"), ","), "of tone T1T4:"))),
+      tags$table(class = "msg-eg",
+        tags$tr(tags$th("Sidebar menu"), tags$th("Each value gets"),
+                tags$th("Your column (whole word)"), tags$th(""),
+                tags$th(class = "msg-add", "Added in Normalise (per syllable)")),
+        tags$tr(tags$td(class = "msg-menu", "Token ID variable"),
+                tags$td(class = "msg-use", "one contour"),
+                tags$td(HTML(cd("token")), tags$span(class = "msg-val", "w01")),
+                tags$td(class = "msg-to", HTML("&#10132;")),
+                tags$td(class = "msg-add", HTML(cd("syllable_position")),
+                        tags$span(class = "msg-val", "w01_1, w01_2"))),
+        tags$tr(tags$td(class = "msg-menu", "Tone variable"),
+                tags$td(class = "msg-use", "one numeral, from the mean of its contours"),
+                tags$td(HTML(cd("tone")), tags$span(class = "msg-val", "T1T4")),
+                tags$td(class = "msg-to", HTML("&#10132;")),
+                tags$td(class = "msg-add", HTML(cd("syllable_tone")),
+                        tags$span(class = "msg-val", "T1T4_1, T1T4_2")))),
+      tags$p(class = "msg-egnote",
+        HTML(paste("For one numeral per syllable, pick the added columns in these two menus, in place",
+                   "of your own. With", cd("w01"), "as the Token ID, both syllables would form one",
+                   "contour. With T1T4 as the Tone, the first and second syllables of every T1T4 word",
+                   "would be averaged together into one numeral. With", paste0(cd("syllable_tone"), ","),
+                   cd("T1T4_1"), "(every first syllable) and", cd("T1T4_2"), "(every second syllable)",
+                   "each get a numeral of their own, such as 55 and 51. Summarise then joins them, so",
+                   "the table gives T1T4 as 55-51 and the plot shows its syllables in sequence. The",
+                   "number after the tone is the syllable's place in the word, not its",
+                   "tone. If your file already gives each syllable its own tone",
+                   "(T1, then T4), you can pick that column as the Tone variable instead. Each tone",
+                   "then gets one numeral, wherever it sits in the word."))),
+      tags$div(class = "msg-flow",
+        step("1", "Extract", "F0 Extraction",
+             "Add the syllable tier, so every f0 frame knows which syllable it belongs to."),
+        arrow,
+        step("2", "Normalise time", "Normalise",
+             sprintf("Pick the tier in <em>Normalise time by</em>. It adds %s and the two columns above.",
+                     cd("syllable_t01"))),
+        arrow,
+        step("3", "GAMM", "Model: GAMM",
+             paste("Optional. For model-based contours, fit one GAMM on", paste0(cd("syllable_t01"), ","),
+                   "with", cd("syllable_position"), "as the Token ID variable and", cd("syllable_tone"),
+                   "as the Tone category variable.")),
+        arrow,
+        step("&#9679;", "Summarise", NULL,
+             sprintf(paste("You are here. Choose the GAMM predictions, or the normalised f0 with the",
+                           "same three columns. Each syllable gets its own Chao numeral, such as 55",
+                           "for %s and 51 for %s, and the word tone reads 55-51."),
+                     cd("T1T4_1"), cd("T1T4_2")), here = TRUE)),
+      tags$div(class = "msg-tip",
+        icon("lightbulb"),
+        HTML(paste(" To compare whole-word contours, fit a GAMM on", cd("syllable_tbound"), "or",
+                   cd("syllable_tseq"), "with your own token and tone columns. Summarise cannot read",
+                   "numerals from such a fit, since a Chao numeral describes one syllable."))))
+  }
 
   # --- Sidebar UI ---
   output$ui_summarise <- renderUI({
@@ -266,8 +382,10 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
                    " z-scores are linear in Hz. Chao numerals are usually read on a log scale (semitones or LZ), and the scale can move a digit near a boundary.")),
         selectInput(id("time"), "Time variable:", choices = ch,
                     selected = pick(id("time"), vars, guess_var(vars, c("^time", "^t$", "^timepoint"), 3))),
+        uiOutput(paste0(prefix, "_t01_note")),
         selectInput(id("tone"), "Tone variable:", choices = ch,
-                    selected = pick(id("tone"), vars, tone_default))
+                    selected = pick(id("tone"), vars, tone_default)),
+        uiOutput(paste0(prefix, "_word_note"))
       )
     }
     sum_note_style <- "font-size: 0.75rem; color: #6b5a1e; background: #fff8e1; border-radius: 4px; padding: 5px 8px; margin: -6px 0 10px 0;"
@@ -293,7 +411,10 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
                               "(<strong>Normalise</strong> tab, data source <strong>Curated data</strong>),",
                               "then choose <strong>Curated + normalised f0</strong>, so Chao numerals and",
                               "your models share one scale.", better_model))),
-          uiOutput("sum_cur_f0_note")),
+          uiOutput("sum_cur_f0_note"),
+          uiOutput("sum_cur_stop_note")),
+        conditionalPanel("input.sum_source == 'gca' || input.sum_source == 'gamm'",
+          uiOutput("sum_fit_note")),
 
         # --- Variable selectors for raw Hz ---
         conditionalPanel("input.sum_source == 'raw_hz'",
@@ -307,9 +428,11 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
           selectInput("sum_raw_time_var", "Time variable:",
                       choices = setNames(raw_vars, raw_labels),
                       selected = raw_time_default),
+          uiOutput("sum_raw_t01_note"),
           selectInput("sum_raw_tone_var", "Tone variable:",
                       choices = setNames(raw_vars, raw_labels),
                       selected = raw_tone_default),
+          uiOutput("sum_raw_word_note"),
           selectInput("sum_raw_speaker_var", "Speaker variable (f0 is converted to LZ by speaker):",
                       choices = c("(none: one speaker)" = ".none",
                                   setNames(raw_vars, raw_labels)),
@@ -357,6 +480,7 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
                                else "interval"),
 
         # --- Action buttons ---
+        uiOutput("sum_run_note"),
         actionButton("sum_button", "Convert to Chao Digits"),
         div(style = "margin-top: 4px;",
           actionButton("sum_show_code", "Show R code", icon = icon("code"))
@@ -384,6 +508,199 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
   observeEvent({ input$uploadfile; if (!is.null(data_version)) data_version() }, {
     sum_result(NULL); sum_norm_contours(NULL); sum_params(NULL)
   }, ignoreInit = TRUE, ignoreNULL = FALSE)
+
+  # On a <set>_t01, each part (syllable) starts again at 0. When the tokens
+  # hold several parts, as whole words do on a syllable tier, their mean
+  # contour would mix the parts into one. So would one token per part with
+  # a tone that is the same on every part of each word (T1T4), as each
+  # tone's contour would then pool its words' syllables. t01_pooled()
+  # (global.R) tells the two apart. A box under the Time menu says so and
+  # names the columns for one part at a time, and Run gives no numerals
+  # while it shows. Parts that cannot be counted (the set's columns are missing)
+  # give no note. NULL, "token" or "tone".
+  # compute_mean_contour() rescales each token as GCA does, so on any other
+  # time that puts each syllable token on 0-1 (raw time, a token_t01 made
+  # per syllable) the word's own tone pools them too: "tone", as GCA's fits
+  # are marked (t01_fit_pooled()). Attr "col": the <set>_t01 to name.
+  sum_t01_mixed <- function(d, time, token, tone) {
+    why <- t01_pooled(d, time, token, tone)
+    if (!is.null(why)) return(structure(why, col = time))
+    if (identical(t01_fit_pooled(d, time, token, tone), "tone"))
+      return(structure("tone", col = fit_t01_col(d, time, token)))
+    NULL
+  }
+  sum_t01_text <- function(d, time, token, tone, why, html = TRUE) {
+    if (why == "tone") {
+      col <- attr(why, "col"); if (is.null(col)) col <- time
+      return(t01_tone_text(d, col, token, tone, "Tone", "contour", html))
+    }
+    esc <- if (html) htmltools::htmlEscape else identity
+    cd  <- if (html) function(x) sprintf("<code>%s</code>", htmltools::htmlEscape(x)) else identity
+    set <- sub("_t01$", "", time); u <- set_unit_word(set)
+    us  <- esc(set_unit_plural(u)); wd <- set_unit_whole(u); u <- esc(u)
+    ic  <- paste0(set, "_i")
+    pc  <- paste0(set, "_position"); tc <- paste0(set, "_tone")
+    miss <- setdiff(c(pc, tc), names(d))
+    head <- sprintf(paste("%s starts again at 0 in each %s, but some tokens hold several %s, so",
+                          "their contours would be mixed into one. Pick %s as the Token ID and %s",
+                          "as the Tone."),
+                    cd(time), u, us, cd(pc), cd(tc))
+    tail <- if (!length(miss)) ""
+            else if (!ic %in% names(d))
+              sprintf(paste(" %s %s each %s%ss number in the %s, %s, which F0 Extraction adds",
+                            "with the tier."),
+                      paste(vapply(miss, cd, ""), collapse = " and "),
+                      if (length(miss) > 1) "need" else "needs", u,
+                      if (html) "&rsquo;" else "'", wd, cd(ic))
+            else sprintf(" Normalise adds %s when it normalises time by the %s tier%s.",
+                         paste(vapply(miss, cd, ""), collapse = " and "), esc(set),
+                         if (tc %in% miss) sprintf(", with %s as its Tone category", cd(tone)) else "")
+    paste0(head, tail)
+  }
+  # The warning box under the menus for picks that cannot give one numeral
+  # per syllable. While one shows, Run gives no numerals (no toast: the box
+  # says why, and a line by the button points to it).
+  sum_warn_box <- function(html)
+    tags$div(style = paste("font-size: 0.75rem; color: #6b5a1e; background: #fff8e1;",
+                           "border-left: 3px solid #e0a800; border-radius: 4px;",
+                           "padding: 5px 8px; margin: -6px 0 10px 0;"),
+             tags$span(style = "color: #c0392b;", icon("triangle-exclamation")),
+             HTML(paste0(" ", html)))
+  # Word-tone labels (T1T4_1, T1T4_2; word_tone_labels(), global.R) with
+  # tokens that hold more than one syllable: a token's mean contour takes one
+  # Tone label, its most frequent, so each numeral would describe a whole word
+  # under one syllable's label. The words of the box, with what to pick
+  # instead (for Curated data, the token is the Start page's), or NULL.
+  sum_word_token_text <- function(d, token, tone, src, html = TRUE) {
+    if (!word_tone_labels(d, tone) || word_tone_labels(d, tone, token)) return(NULL)
+    esc <- if (html) htmltools::htmlEscape else identity
+    cd  <- if (html) function(x) sprintf("<code>%s</code>", htmltools::htmlEscape(x)) else identity
+    set <- word_tone_set(d, tone); u <- set_unit_word(set)
+    us  <- esc(set_unit_plural(u)); u <- esc(u)
+    pc  <- cd(paste0(set, "_position")); tc <- cd(paste0(set, "_t01"))
+    # The columns to pick, if the data has them; else where they come from
+    have <- all(paste0(set, c("_position", "_t01")) %in% names(d))
+    fix <- if (!have)
+      sprintf(paste("Normalise time by the %s tier in Normalise, then pick %s as the Token ID",
+                    "and %s as the time on the %s source."),
+              esc(set), pc, tc,
+              if (src %in% c("curated", "curated_norm")) "Curated + normalised f0" else "Normalised f0")
+    else if (identical(src, "curated"))
+      sprintf(paste("Set %s as the token on the Start page, or use Curated + normalised f0",
+                    "with %s as the Token ID and %s as the time."), pc, pc, tc)
+    else sprintf("Pick %s as the Token ID and %s as the time.", pc, tc)
+    sprintf("The Tone labels each %s, but some tokens hold several %s. %s", u, us, fix)
+  }
+  # The box for Summarise's own means, or NULL: syllables mixed or pooled on
+  # a 0-1 axis (sum_t01_mixed(); kind "t01", shown under the Time menu)
+  # first, then whole words with word-tone labels (kind "word", under the
+  # Tone menu). Curated data has no menus here, so its box says where its
+  # columns are set (`src`).
+  sum_stop_of <- function(d, time, token, tone, src) {
+    if (is.null(d) || is.null(time) || is.null(token) || is.null(tone)) return(NULL)
+    why <- sum_t01_mixed(d, time, token, tone)
+    if (!is.null(why)) {
+      txt <- sum_t01_text(d, time, token, tone, why)
+      if (identical(src, "curated"))
+        txt <- paste(txt, "Curated data takes its token from the Start page and its Tone from Curate,",
+                     "so set them there, or use the Curated + normalised f0 source.")
+      return(list(kind = "t01", html = txt))
+    }
+    txt <- sum_word_token_text(d, token, tone, src)
+    if (!is.null(txt)) list(kind = "word", html = txt)
+  }
+  # The words of the box for a GCA or GAMM fit (`src`), or NULL, in the
+  # order Run checks them. A GAMM on a sequential landmark axis spans 0 to n
+  # segments, so its offset at 1 would be a segment boundary. A fit marked
+  # "pooled" (t01_fit_pooled(), global.R) has a tone that is the same on
+  # every syllable of each word, so each tone's curve pools the syllables of
+  # its words. With word tones, labels that differ only by spaces (T1T4_1
+  # and "T1T4_1 ") are two tones to the fit, so one syllable would have two
+  # curves.
+  sum_fit_stop_text <- function(p, src, html = TRUE) {
+    if (!is.data.frame(p)) return(NULL)
+    model <- toupper(src)
+    n_seg <- attr(p, "n_segments")
+    txt <- if (identical(src, "gamm") && identical(attr(p, "time_axis"), "sequential") &&
+               isTRUE(n_seg > 1))
+      sprintf(paste("Chao numerals describe one syllable's contour, and this",
+                    "GAMM was fit across %d segments in sequence.",
+                    "For one numeral per syllable, model each syllable on",
+                    "<syllable_tier>_t01, with <syllable_tier>_position as the Token ID",
+                    "and <syllable_tier>_tone as the Tone category (see the guide)."), n_seg)
+    else if (identical(attr(p, "pooled"), "tone"))
+      sprintf(paste("Chao numerals describe one syllable's contour, and each tone in this %s",
+                    "pools the syllables of its words. For one numeral per syllable, fit it again",
+                    "on <syllable_tier>_t01 with a Tone category that labels each syllable on its",
+                    "own, such as <syllable_tier>_tone (see the guide)."), model)
+    else if (isTRUE(attr(p, "word_tones")) && "tone" %in% names(p)) {
+      tl <- unique(as.character(p$tone)); tt <- trimws(tl)
+      twin <- tl[!is.na(tt) & tt %in% tt[duplicated(tt)]]
+      if (length(twin))
+        sprintf(paste("The %s fit has a curve of its own for each of %s, labels that differ only in",
+                      "spaces. Remove the spaces around the labels in the data, then fit again."),
+                model, paste(sprintf("\"%s\"", twin), collapse = ", "))
+    }
+    if (is.null(txt)) NULL else if (html) htmltools::htmlEscape(txt) else txt
+  }
+  # Run's checks: TRUE (and the last result cleared) when a box would show
+  sum_t01_stop <- function(d, time, token, tone, src = NULL) {
+    if (is.null(sum_stop_of(d, time, token, tone, src))) return(FALSE)
+    sum_result(NULL); sum_norm_contours(NULL); sum_params(NULL)
+    TRUE
+  }
+  sum_fit_stop <- function(p, src) {
+    if (is.null(sum_fit_stop_text(p, src, html = FALSE))) return(FALSE)
+    sum_result(NULL); sum_norm_contours(NULL); sum_params(NULL)
+    TRUE
+  }
+  # Each source's box, worked out once and read by its boxes and the line
+  # by the button. Curated data: its columns as Run reads them
+  # (curated_cols()). A fit: the one the Data source menu names.
+  sum_pick_stop <- function(d, pre, src)
+    sum_stop_of(d, input[[paste0(pre, "_time_var")]], input[[paste0(pre, "_token_var")]],
+                input[[paste0(pre, "_tone_var")]], src)
+  sum_stop_raw  <- reactive(sum_pick_stop(dataset(), "sum_raw", "raw_hz"))
+  sum_stop_norm <- reactive(sum_pick_stop(normalised_data(), "sum_norm", "normalised"))
+  sum_stop_cn   <- reactive(if (!is.null(curated_norm_data))
+                              sum_pick_stop(curated_norm_data(), "sum_cn", "curated_norm"))
+  sum_stop_cur  <- reactive({
+    d <- if (!is.null(curated_data)) curated_data()
+    if (is.null(d)) return(NULL)
+    cc <- curated_cols(d)
+    sum_stop_of(d, cc$time, cc$token, cc$tone, "curated")
+  })
+  sum_stop_fit <- reactive({
+    src <- input$sum_source
+    p <- if (identical(src, "gca")) gca_pred_data()
+         else if (identical(src, "gamm")) gamm_pred_data()
+    txt <- if (!is.null(p)) sum_fit_stop_text(p, src)
+    if (!is.null(txt)) list(kind = "fit", html = txt)
+  })
+  sum_box_of <- function(stop, kind = NULL)
+    if (!is.null(stop) && (is.null(kind) || identical(stop$kind, kind))) sum_warn_box(stop$html)
+  output$sum_raw_t01_note   <- renderUI(sum_box_of(sum_stop_raw(), "t01"))
+  output$sum_raw_word_note  <- renderUI(sum_box_of(sum_stop_raw(), "word"))
+  output$sum_norm_t01_note  <- renderUI(sum_box_of(sum_stop_norm(), "t01"))
+  output$sum_norm_word_note <- renderUI(sum_box_of(sum_stop_norm(), "word"))
+  output$sum_cn_t01_note    <- renderUI(sum_box_of(sum_stop_cn(), "t01"))
+  output$sum_cn_word_note   <- renderUI(sum_box_of(sum_stop_cn(), "word"))
+  output$sum_cur_stop_note  <- renderUI(sum_box_of(sum_stop_cur()))
+  output$sum_fit_note       <- renderUI(sum_box_of(sum_stop_fit()))
+  # A line by the button while the source in use has a box: Run gives no
+  # numerals then, and the box may be far above the button
+  output$sum_run_note <- renderUI({
+    src  <- input$sum_source
+    stop <- if (identical(src, "raw_hz")) sum_stop_raw()
+            else if (identical(src, "normalised")) sum_stop_norm()
+            else if (identical(src, "curated_norm")) sum_stop_cn()
+            else if (identical(src, "curated")) sum_stop_cur()
+            else if (identical(src, "gca") || identical(src, "gamm")) sum_stop_fit()
+    if (!is.null(stop))
+      tags$div(style = "font-size: 0.75rem; color: #c0392b; margin: 0 0 6px 0;",
+               icon("triangle-exclamation"),
+               " Convert gives no numerals while the warning above shows.")
+  })
 
   # A note under each f0 picker when it is not the column the Start page
   # screens and still has rows without f0 (screened_f0_note(), global.R).
@@ -527,25 +844,16 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     lz_info <- NULL
     mean_cols <- NULL   # the columns of the mean contours, for the R code
 
+    # A fit that cannot give one numeral per syllable (sum_fit_stop_text():
+    # a GAMM across segments in sequence, a fit that pools the syllables of
+    # each word, or twin labels): no numerals, and the last result cleared.
+    # The box under the Data source menu says why.
     if (src == "gca") {
       contour_data <- gca_pred_data()
+      if (sum_fit_stop(contour_data, src)) return()
     } else if (src == "gamm") {
       contour_data <- gamm_pred_data()
-      # Chao numerals read one syllable's contour on a 0-1 axis (onset at 0,
-      # offset at 1). A GAMM on a sequential landmark axis spans 0 to n
-      # segments, so its offset at 1 would be a segment boundary: refuse
-      # rather than return numerals for the wrong span.
-      n_seg <- attr(contour_data, "n_segments")
-      if (identical(attr(contour_data, "time_axis"), "sequential") &&
-          isTRUE(n_seg > 1)) {
-        showNotification(
-          sprintf(paste("Chao numerals describe one syllable's contour, and this",
-                        "GAMM was fit across %d segments in sequence.",
-                        "For one numeral per syllable, model each syllable as its own",
-                        "token on <syllable_tier>_t01 (see the guide)."), n_seg),
-          type = "warning", duration = 10)
-        return()
-      }
+      if (sum_fit_stop(contour_data, src)) return()
     } else if (src %in% c("raw_hz", "curated")) {
       if (src == "raw_hz") {
         src_data <- dataset()
@@ -571,6 +879,9 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         raw_spk   <- cc$speaker
       }
 
+      if (sum_t01_stop(src_data, raw_time, raw_token, raw_tone, src)) return()
+      if (word_tone_labels(src_data, raw_tone))
+        src_data[[raw_tone]] <- trim_word_labels(src_data[[raw_tone]])
       # Averaging Hz across speakers mixes higher and lower voices, so first
       # put each speaker's f0 on one scale: LZ (log z-score, Zhu 1999).
       # With no speaker variable, the data are one speaker.
@@ -580,6 +891,7 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
                                "normalised already. Choose the f0 variable in Hz,",
                                "or use the Normalised f0 source."),
                          type = "warning", duration = 8)
+        clear_result()
         return()
       }
       one_spk <- is.null(raw_spk) || !(raw_spk %in% names(src_data))
@@ -619,6 +931,9 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       raw_token <- sel("token")
       raw_f0    <- sel("f0")
       raw_tone  <- sel("tone")
+      if (sum_t01_stop(src_data, sel("time"), raw_token, raw_tone, src)) return()
+      if (word_tone_labels(src_data, raw_tone))
+        src_data[[raw_tone]] <- trim_word_labels(src_data[[raw_tone]])
       mean_cols <- list(token = raw_token, f0 = raw_f0, time = sel("time"), tone = raw_tone)
       contour_data <- shown(compute_mean_contour(
         src_data,
@@ -633,7 +948,23 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     if (is.null(contour_data) || nrow(contour_data) == 0) {
       showNotification("No contour data available. Check variable selections or fit a model first.",
                        type = "warning", duration = 5)
+      clear_result()
       return()
+    }
+
+    # Word tones from a fit: a curve whose tone is no word-tone label (a
+    # blank label) is left out before the numerals, so that it does not set
+    # their range. Summarise's own means leave such a tone out too (blank
+    # labels are NA there). The fit's marks are kept.
+    # (Twin labels, which differ only by spaces, were refused above.)
+    if (src %in% c("gca", "gamm") && isTRUE(attr(contour_data, "word_tones"))) {
+      keep <- grepl("_[0-9]+$", trimws(as.character(contour_data$tone)))
+      if (!all(keep)) {
+        at <- attributes(contour_data)
+        contour_data <- contour_data[keep, , drop = FALSE]
+        for (a in setdiff(names(at), c("names", "row.names", "class")))
+          attr(contour_data, a) <- at[[a]]
+      }
     }
 
     # --- Step 2: Delegate all analytics to the package function -----------
@@ -792,9 +1123,60 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       row
     })
 
-    sum_result(do.call(rbind, rows))
+    res <- do.call(rbind, rows)
+
+    # Word tones: Tone labels that give each syllable's place in its word
+    # (T1T4_1, T1T4_2, as Normalise makes them in <set>_tone; word_tone_labels(),
+    # global.R). Each syllable keeps its own numeral, and the numerals of a
+    # word tone's syllables are joined in order (55-51). Model fits are marked
+    # by the GCA and GAMM tabs (attr "word_tones"). The rows go by word tone,
+    # then syllable. Each token must hold one syllable: whole words as tokens
+    # were refused above (sum_t01_stop()), and the labels trimmed.
+    # The syllables of each word tone come from every label in the data (for
+    # a fit, attr "word_labels"), so that one with no contour is "?" rather
+    # than left out. A tone that is no word tone (a fit's blank label) is
+    # left out.
+    word_on <- if (src %in% c("gca", "gamm")) isTRUE(attr(contour_data, "word_tones"))
+               else word_tone_labels(src_data, raw_tone, raw_token)
+    words <- word_parts <- NULL
+    if (word_on) {
+      labs <- if (src %in% c("gca", "gamm")) {
+                wl <- attr(contour_data, "word_labels")
+                if (length(wl)) wl else contour_data$tone
+              } else src_data[[raw_tone]]
+      word_parts <- split_word_tones(c(as.character(contour_data$tone), as.character(labs)))
+      words <- join_word_numerals(word_parts, res$tone, res$refline, res$interval)
+      res$word_tone <- word_parts$word[match(res$tone, word_parts$tone)]
+      res$syllable  <- word_parts$part[match(res$tone, word_parts$tone)]
+      res <- res[!is.na(res$word_tone), , drop = FALSE]
+      res <- res[order(match(res$word_tone, words$word), res$syllable), , drop = FALSE]
+      rownames(res) <- NULL
+      # The plot's word tones (sum_word_show()): the user's picks stay while
+      # any of them is there; the app's own pick, the first ones, is made
+      # again for these word tones. The picks are the server's (sum_word_sel()),
+      # since the menu's own input is left as it was when no menu is drawn.
+      prev <- sum_word_sel()
+      mine <- length(prev) > 0 && !setequal(prev, sum_word_auto())
+      kept <- utils::head(intersect(prev, words$word), sum_word_cap)
+      if (mine && length(kept)) {
+        sum_word_sel(kept); sum_word_auto(NULL)
+      } else {
+        first <- utils::head(words$word, sum_word_max)
+        sum_word_sel(first); sum_word_auto(first)
+      }
+    }
+    sum_result(res)
 
     sum_params(list(
+      words        = words,
+      word_parts   = word_parts,
+      word_col     = if (word_on && !src %in% c("gca", "gamm")) raw_tone,
+      label_col    = if (word_on) { if (src %in% c("gca", "gamm")) attr(contour_data, "word_col")
+                                    else raw_tone },
+      fit_labels   = if (word_on && src %in% c("gca", "gamm")) {
+                       wl <- as.character(attr(contour_data, "word_labels"))
+                       sort_tones(unique(wl[!is.na(wl) & grepl("_[0-9]+$", trimws(wl))]))
+                     },
       source       = src,
       lz           = lz_info,
       cols         = mean_cols,
@@ -841,14 +1223,23 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     td_style_bold <- "padding: 5px 8px; text-align: center; font-size: 1rem; font-weight: bold; font-family: monospace;"
     td_style_letters <- "padding: 2px 8px; text-align: center; font-size: 1.6rem; line-height: 1;"
 
+    # Word tones (T1T4_1, T1T4_2): the rows go by word tone, then syllable,
+    # and the word tones' joined numerals have a table of their own above.
+    words <- params$words
+    wmode <- is.data.frame(words) && nrow(words) > 0
+
     # Build side-by-side comparison table with two-row header
-    header_row1_cells <- list(
-      tags$th(style = paste0(th_style, " border-right: 1px solid #ddd;"), rowspan = 2, "Tone"),
+    header_row1_cells <- c(
+      if (wmode) list(
+        tags$th(style = th_style, rowspan = 2, "Word tone"),
+        tags$th(style = paste0(th_style, " border-right: 1px solid #ddd;"), rowspan = 2, "Syllable"))
+      else list(
+        tags$th(style = paste0(th_style, " border-right: 1px solid #ddd;"), rowspan = 2, "Tone")), list(
       tags$th(style = paste0(th_group, " background-color: #f0f7ff; border-right: 1px solid #ddd;"), colspan = 3,
               HTML("Reference-line FOR [1, 5]<br><span style='font-weight:normal; font-size:0.72rem; color:#888;'>\u00d7 4 + 1, round()</span>")),
       tags$th(style = paste0(th_group, " background-color: #fff8f0; border-right: 1px solid #ddd;"), colspan = 3,
               HTML("Interval-based FOR (0, 5]<br><span style='font-weight:normal; font-size:0.72rem; color:#888;'>\u00d7 5, ceiling()</span>"))
-    )
+    ))
     header_row2_cells <- list(
       tags$th(style = paste0(th_style, " font-size: 0.76rem; background-color: #f0f7ff;"), "Scaled"),
       tags$th(style = paste0(th_style, " font-size: 0.76rem; background-color: #f0f7ff;"),
@@ -1002,14 +1393,122 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     # Tones that share a numeral by the same method are outlined in mint: that
     # method does not tell them apart. An outline, so that it also shows on a
     # cell in the colour for two methods that disagree.
+    # With word tones, the word-tone table compares whole word tones (a
+    # joined numeral with a "?" is not compared), and the syllable table
+    # compares the same syllable of each word tone: the second syllables of
+    # T2T2 and T4T4 with the same numeral sound alike there. `pool`: the rows
+    # compared with row i.
     shared_css <- "border: 1.5px solid #5fb39a; background: #dcefe7; border-radius: 6px; padding: 0 5px;"
-    numeral <- function(col, i) {
-      twins <- setdiff(which(result[[col]] == result[[col]][i]), i)
-      if (length(twins) == 0) return(result[[col]][i])
+    outlined <- function(vals, names, i, what = "Tone", plural = "numeral",
+                         pool = seq_along(vals), where = "") {
+      ok <- !grepl("?", vals, fixed = TRUE)
+      twins <- setdiff(intersect(which(ok & vals == vals[i]), pool), i)
+      if (!ok[i] || length(twins) == 0) return(vals[i])
       tags$span(class = "chao-shared", style = shared_css,
-                title = paste0("Tone ", paste(result$tone[twins], collapse = ", "),
-                               if (length(twins) == 1) " has" else " have", " the same numeral by this method."),
-                result[[col]][i])
+                title = paste0(what, if (length(twins) > 1) "s", " ",
+                               paste(names[twins], collapse = ", "),
+                               if (length(twins) == 1) " has" else " have",
+                               " the same ", plural, where, " by this method."),
+                vals[i])
+    }
+    numeral <- function(col, i)
+      if (wmode) outlined(result[[col]], result$word_tone, i, "Word tone",
+                          pool = which(result$syllable == result$syllable[i]),
+                          where = paste0(" at syllable ", result$syllable[i]))
+      else outlined(result[[col]], result$tone, i)
+
+    # Word tones: the numerals that two or more of them share at the same
+    # syllable, by each method. One row per syllable and numeral, with the
+    # word tones that have it by each method (fewer than two: none). Syllables
+    # of the same tone share a numeral as a rule; where the tones differ,
+    # the two may merge at that syllable, as in tone sandhi. The table names
+    # the word tones, so that the reader tells the cases apart: the labels
+    # do not say each syllable's own tone in a form the app can read.
+    syl_shared <- if (wmode) {
+      ok <- function(v) !is.na(v) & nzchar(v)
+      cand <- unique(rbind(
+        data.frame(syllable = result$syllable, numeral = result$refline)[ok(result$refline), ],
+        data.frame(syllable = result$syllable, numeral = result$interval)[ok(result$interval), ]))
+      who <- function(col, k, n) {
+        w <- result$word_tone[result$syllable == k & ok(result[[col]]) & result[[col]] == n]
+        if (length(w) >= 2) w else character(0)
+      }
+      rows <- lapply(seq_len(nrow(cand)), function(j) {
+        k <- cand$syllable[j]; n <- cand$numeral[j]
+        list(syllable = k, numeral = n, ref = who("refline", k, n), int = who("interval", k, n))
+      })
+      rows <- Filter(function(r) length(r$ref) || length(r$int), rows)
+      if (length(rows)) {
+        size <- vapply(rows, function(r) max(length(r$ref), length(r$int)), 0)
+        syl  <- vapply(rows, function(r) as.numeric(r$syllable), 0)
+        rows[order(syl, -size)]
+      }
+    }
+    twin <- if (wmode)
+      c(words$refline[duplicated(words$refline) & !grepl("?", words$refline, fixed = TRUE)],
+        words$interval[duplicated(words$interval) & !grepl("?", words$interval, fixed = TRUE)],
+        vapply(syl_shared, function(r) r$numeral, ""))
+    else c(result$refline[duplicated(result$refline)], result$interval[duplicated(result$interval)])
+
+    shared_table <- if (length(syl_shared)) {
+      wth <- function(css, ...) tags$th(style = paste0(th_style, " ", css), ...)
+      who_td <- function(w, bg) tags$td(
+        style = paste0(td_style, " text-align: left; background-color: ", bg, ";",
+                       if (!length(w)) " color: #bbb;"),
+        if (length(w)) paste(w, collapse = ", ") else "\u2013")
+      tags$div(style = "margin: 6px 0 12px 0;",
+        tags$strong("Shared at each syllable:"),
+        tags$p(style = "font-size: 0.8rem; color: #888; margin: 2px 0 4px 0;",
+          paste("The numerals that two or more word tones share at the same syllable, outlined in",
+                "the table below. Syllables of the same tone share a numeral as a rule. Where the",
+                "tones differ, they may merge at that syllable, as in tone sandhi.")),
+        tags$table(style = "border-collapse: collapse; font-size: 0.84rem;",
+          tags$thead(tags$tr(
+            wth("", "Syllable"),
+            wth("border-right: 1px solid #ddd;", "Numeral"),
+            wth("background-color: #f0f7ff; text-align: left;", "Reference-line"),
+            wth("background-color: #fff8f0; text-align: left;", "Interval"))),
+          tags$tbody(lapply(syl_shared, function(r) tags$tr(
+            tags$td(style = td_style, r$syllable),
+            tags$td(style = paste0(td_style_bold, " border-right: 1px solid #ddd;"), r$numeral),
+            who_td(r$ref, "#f8fbff"),
+            who_td(r$int, "#fffcf8"))))))
+    }
+
+    # The word tones: their syllables' numerals joined in order
+    word_table <- if (wmode) {
+      wth <- function(css, ...) tags$th(style = paste0(th_style, " ", css), ...)
+      tags$div(style = "margin: 6px 0 12px 0;",
+        tags$strong("Word tones:"),
+        tags$p(style = "font-size: 0.8rem; color: #888; margin: 2px 0 4px 0;",
+          paste0("The numerals of each word tone's syllables, joined in order. The table below gives",
+                 " each syllable.",
+                 if (any(nzchar(words$missing))) " A ? marks a syllable with too little f0 for a numeral.")),
+        tags$table(style = "border-collapse: collapse; font-size: 0.84rem;",
+          tags$thead(tags$tr(
+            wth("border-right: 1px solid #ddd; text-align: left;", "Word tone"),
+            wth("background-color: #f0f7ff;", "Reference-line"),
+            wth("background-color: #f0f7ff; border-right: 1px solid #ddd;", "Letters"),
+            wth("background-color: #fff8f0;", "Interval"),
+            wth("background-color: #fff8f0;", "Letters"))),
+          tags$tbody(lapply(seq_len(nrow(words)), function(i) {
+            differ <- words$refline[i] != words$interval[i]
+            tags$tr(
+              tags$td(style = paste0(td_style, " text-align: left; font-weight: bold; border-right: 1px solid #ddd;"),
+                      words$word[i]),
+              tags$td(style = paste0(td_style_bold, " background-color: #f8fbff; white-space: nowrap; ",
+                                     if (differ) "background-color: #e8f0fe;"),
+                      outlined(words$refline, words$word, i, "Word tone", "numerals")),
+              tags$td(class = "tone-letters", style = paste0(td_style_letters,
+                      " background-color: #f8fbff; white-space: nowrap; border-right: 1px solid #ddd; ",
+                      if (differ) "background-color: #e8f0fe;"), words$ref_letters[i]),
+              tags$td(style = paste0(td_style_bold, " background-color: #fffcf8; white-space: nowrap; ",
+                                     if (differ) "background-color: #fff3cd;"),
+                      outlined(words$interval, words$word, i, "Word tone", "numerals")),
+              tags$td(class = "tone-letters", style = paste0(td_style_letters,
+                      " background-color: #fffcf8; white-space: nowrap; ",
+                      if (differ) "background-color: #fff3cd;"), words$int_letters[i]))
+          }))))
     }
 
     body_rows <- lapply(seq_len(nrow(result)), function(i) {
@@ -1019,19 +1518,28 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       hl_ref <- if (any_disagree) "background-color: #e8f0fe;" else ""
       hl_int <- if (any_disagree) "background-color: #fff3cd;" else ""
 
-      cells <- list(
-        tags$td(style = paste0(td_style, " font-weight: bold; border-right: 1px solid #ddd;"), result$tone[i],
-                if (miss) tags$span(style = "color:#b07d00; margin-left:2px;",
+      dagger <- if (miss) tags$span(style = "color:#b07d00; margin-left:2px;",
                                     title = if (trimmed) "Its contour does not cover the part read; see the note below the table."
                                             else "Its contour does not reach 0 or 1 on the time axis; see the note below the table.",
-                                    "\u2020")),
+                                    "\u2020")
+      first_cells <- if (wmode) {
+        same <- which(result$word_tone == result$word_tone[i])
+        c(if (i == same[1]) list(tags$td(
+            style = paste0(td_style, " font-weight: bold; border-bottom: 1px solid #eee;"),
+            rowspan = length(same), result$word_tone[i])),
+          list(tags$td(style = paste0(td_style, " border-right: 1px solid #ddd;"),
+                       title = result$tone[i], result$syllable[i], dagger)))
+      } else list(
+        tags$td(style = paste0(td_style, " font-weight: bold; border-right: 1px solid #ddd;"), result$tone[i],
+                dagger))
+      cells <- c(first_cells, list(
         tags$td(style = paste0(td_style_mono, " background-color: #f8fbff;"), HTML(result$ref_scaled_values[i])),
         tags$td(style = paste0(td_style_bold, " background-color: #f8fbff; ", hl_ref), numeral("refline", i)),
         tags$td(class = "tone-letters", style = paste0(td_style_letters, " background-color: #f8fbff; border-right: 1px solid #ddd; ", hl_ref), result$ref_letters[i]),
         tags$td(style = paste0(td_style_mono, " background-color: #fffcf8;"), HTML(result$int_scaled_values[i])),
         tags$td(style = paste0(td_style_bold, " background-color: #fffcf8; ", hl_int), numeral("interval", i)),
         tags$td(class = "tone-letters", style = paste0(td_style_letters, " background-color: #fffcf8; border-right: 1px solid #ddd; ", hl_int), result$int_letters[i])
-      )
+      ))
 
       turn_txt <- if (result$turn_kind[i] == "none") "none"
                   else sprintf("%s %.2f", result$turn_kind[i], result$turn_size[i])
@@ -1057,6 +1565,10 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         tags$ul(style = "margin-bottom: 8px; padding-left: 18px;",
           tags$li(paste0("Source: ", src_label)),
           if (!is.null(lz_note)) tags$li(lz_note),
+          if (wmode) tags$li(paste0(
+            "Word tones: the Tone labels", if (!is.null(params$word_col)) paste0(" (", params$word_col, ")"),
+            " give each syllable's place in its word, such as ", result$tone[1],
+            ", so each syllable is read on its own and the numerals of a word tone's syllables are joined.")),
           tags$li(paste0("Part of each contour read: ", part_txt, if (!trimmed) " (all of it)")),
           tags$li(HTML(paste0("f0 range (lowest and highest points of ", if (trimmed) "this part" else "the contours", "): ", round(params$f0_min, 2), " \u2013 ", round(params$f0_max, 2),
                               f0_unit,
@@ -1080,12 +1592,17 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
           tags$p(style = "font-size: 0.8rem; color: #888; margin: 0 0 4px 0;",
                  swatch("#e8f0fe"), swatch("#fff3cd"), " the two methods give this tone different numerals.")
         },
-        if (length(twin <- c(result$refline[duplicated(result$refline)],
-                             result$interval[duplicated(result$interval)])) > 0)
+        if (length(twin) > 0)
           tags$p(style = "font-size: 0.8rem; color: #888; margin: 0 0 6px 0;",
                  tags$span(style = paste(shared_css, "font-family: monospace; font-weight: bold; color: #555;"), twin[1]),
-                 " outlined: two or more tones have the same numeral by this method. The numeral alone does not tell them apart,",
-                 " but for a rise or fall, Timing may."),
+                 if (wmode) paste(" outlined: two or more word tones have the same numerals by this method,",
+                                  "or in the syllable table, the same numeral at that syllable. The numerals",
+                                  "alone do not tell them apart, but for a rise or fall, Timing may.")
+                 else paste(" outlined: two or more tones have the same numeral by this method. The numeral alone",
+                            "does not tell them apart, but for a rise or fall, Timing may.")),
+        word_table,
+        shared_table,
+        if (wmode) tags$strong("Each syllable:"),
         tags$table(
           style = "margin-top: 4px; border-collapse: collapse; font-size: 0.84rem; width: 100%;",
           tags$thead(header_row1, header_row2),
@@ -1142,27 +1659,97 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         }
       }
     }
+    # Word tones: the plot shows each word tone's syllables in sequence, for
+    # the word tones picked above it (at first up to sum_word_max of them)
+    words <- params$words
     list(pdat = pdat,
          ref_point_df = do.call(rbind, ref_point_rows),
          int_point_df = do.call(rbind, int_point_rows),
          tol = if (is.null(params$boundary_tol)) 0.1 else params$boundary_tol,
-         read = c(params$start_at, params$end_at))
+         read = c(params$start_at, params$end_at),
+         words = if (is.data.frame(words) && nrow(words) > 0)
+           list(parts = if (is.data.frame(params$word_parts)) params$word_parts
+                        else split_word_tones(pdat$tone),
+                joined = words, show = sum_word_show()))
   })
+
+  # Word tones in the plot: all of them up to sum_word_max, else at first
+  # the first sum_word_max, in the tables' order. Many word tones in one
+  # panel (16 or more for disyllables of four tones) would hide each other.
+  # The tables list them all. An empty pick shows the first ones again.
+  # At most sum_word_cap at a time, the number of colours in the plot's
+  # palette (.chao_style$tones), so that each word tone shown has a colour
+  # of its own; past it the colours come too close to tell apart.
+  # sum_word_sel: the word tones picked, set at each Run (the user's picks
+  # kept, or the first ones) and then by the menu. sum_word_auto: the first
+  # ones the app picked at the last Run, NULL when the picks are the user's,
+  # so that a new Run tells them apart.
+  sum_word_max <- 8
+  sum_word_cap <- length(.chao_style$tones)
+  sum_word_sel  <- reactiveVal(NULL)
+  sum_word_auto <- reactiveVal(NULL)
+  observeEvent(input$sum_plot_words, sum_word_sel(input$sum_plot_words),
+               ignoreNULL = FALSE, ignoreInit = TRUE)
+  sum_word_show <- function() {
+    all <- sum_params()$words$word
+    pick <- utils::head(intersect(sum_word_sel(), all), sum_word_cap)
+    if (length(pick)) pick else utils::head(all, sum_word_max)
+  }
+  output$sum_word_pick <- renderUI({
+    p <- sum_params()
+    req(is.data.frame(p$words), nrow(p$words) > 1)
+    all <- p$words$word
+    # Kept from the last result where the same word tones are there
+    sel <- isolate(sum_word_show())
+    tags$div(style = "margin: 10px 0 4px;",
+      selectizeInput("sum_plot_words", "Word tones in the plot", choices = all, selected = sel,
+                     multiple = TRUE, width = "100%",
+                     options = list(plugins = list("remove_button"), maxItems = sum_word_cap)),
+      uiOutput("sum_word_pick_note"))
+  })
+  # The note under the menu follows the word tones shown, with no redraw of
+  # the menu itself
+  output$sum_word_pick_note <- renderUI({
+    all <- sum_params()$words$word
+    req(length(all) > sum_word_max)
+    first <- identical(sum_word_show(), utils::head(all, sum_word_max))
+    tags$div(style = "color: #888; font-size: 0.78rem; margin-top: -8px;",
+             sprintf("%s %s The tables list them all.",
+                     if (first) sprintf("The plot shows the first %d of the %d word tones.",
+                                        sum_word_max, length(all))
+                     else sprintf("The plot shows the word tones picked here, of %d in all.",
+                                  length(all)),
+                     if (length(all) > sum_word_cap)
+                       sprintf(paste("Pick up to %d to compare here, so that each has a colour",
+                                     "of its own."), sum_word_cap)
+                     else "Pick the ones to compare here."))
+  })
+
+  # Word tones draw a row of panels per scale, one panel per syllable
+  sum_word_mode <- function() {
+    p <- sum_params()
+    is.data.frame(p$words) && nrow(p$words) > 0
+  }
 
   # Build after grid.newpage() so thematic has resolved the app font first.
   # Chinese tone names need a CJK font (label_family(), global.R).
   draw_sum_plot <- function(base_family = "") {
     d <- sum_plot_data()
-    fam <- label_family(d$pdat$tone)
+    # Every name the figure draws: the tones with a contour, and in word mode
+    # the word tones of the legend and the Word column, one with no contour
+    # included
+    fam <- label_family(d$pdat$tone, d$words$joined$word)
     if (!nzchar(fam)) fam <- base_family
     grid::grid.newpage()
     grid::grid.draw(plot_chao_panels(d$pdat, d$ref_point_df, d$int_point_df, d$tol,
-                                     base_family = fam, read = d$read))
+                                     base_family = fam, read = d$read, words = d$words))
   }
 
   output$summarise_plot <- renderPlot({
     draw_sum_plot()
-  }, height = function() { if (!is.null(sum_norm_contours())) 440 else 1 })
+  }, height = function() {
+    if (is.null(sum_norm_contours())) 1 else if (sum_word_mode()) 800 else 440
+  })
 
   # Under the plot, its download
   output$sum_plot_download <- renderUI({
@@ -1190,6 +1777,15 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         `Int Letters` = result$int_letters,
         check.names = FALSE, stringsAsFactors = FALSE
       )
+      # Word tones: each syllable's word tone and place, and the word tone's
+      # joined numerals, after the Tone
+      words <- sum_params()$words
+      if (is.data.frame(words) && nrow(words) > 0 && "word_tone" %in% names(result)) {
+        w <- match(result$word_tone, words$word)
+        export <- data.frame(export[1], `Word tone` = result$word_tone, Syllable = result$syllable,
+                             `Word Ref Numeral` = words$refline[w], `Word Int Numeral` = words$interval[w],
+                             export[-1], check.names = FALSE, stringsAsFactors = FALSE)
+      }
       export$Shape <- result$contour_shape
       export$`Shape based on` <- if (sum_params()$shape_from == "interval") "Int Numeral" else "Ref Numeral"
       export$`Dip/peak` <- result$turn_kind
@@ -1212,6 +1808,8 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     content = function(file) {
       req(sum_norm_contours())
       # ragg + the bundled Open Sans (as in the app); plain png() otherwise.
+      # Word tones: two rows of panels, so taller.
+      h <- if (sum_word_mode()) 9 else 5
       fam <- ""
       if (requireNamespace("ragg", quietly = TRUE) &&
           requireNamespace("systemfonts", quietly = TRUE)) {
@@ -1223,9 +1821,9 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
           }
           "Open Sans"
         }, error = function(e) "")
-        ragg::agg_png(file, width = 12, height = 5, units = "in", res = 300)
+        ragg::agg_png(file, width = 12, height = h, units = "in", res = 300)
       } else {
-        png(file, width = 12, height = 5, units = "in", res = 300)
+        png(file, width = 12, height = h, units = "in", res = 300)
       }
       on.exit(grDevices::dev.off(), add = TRUE)
       draw_sum_plot(base_family = fam)
@@ -1263,6 +1861,14 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     lz <- params$lz
     mc <- params$cols
     dq <- function(x) deparse(x)
+    # Word tones from the data's own means: the labels trimmed and a blank one
+    # NA first, as the app does (trim_word_labels(), global.R)
+    wmode <- is.data.frame(params$words) && nrow(params$words) > 0
+    lab_col <- params$label_col
+    code_trim <- if (wmode && (!is.null(lz) || !is.null(mc)) && !is.null(lab_col)) paste0(
+      '# Word tones: the Tone labels without spaces around them, and a blank one as NA\n',
+      'dat[[', dq(lab_col), ']] <- trimws(as.character(dat[[', dq(lab_col), ']]))\n',
+      'dat[[', dq(lab_col), ']][dat[[', dq(lab_col), ']] %in% ""] <- NA\n\n') else ""
     curate_note <- paste0(
       '# Curated data: apply the Curate tab\'s relabels and exclusions to dat here,\n',
       '# or read its "Curated CSV (analysis-ready)" download in place of the file\n',
@@ -1274,6 +1880,7 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         '# Step 0: Convert each speaker\'s f0 to LZ (log z-score, Zhu 1999), so that\n',
         '# higher and lower voices are averaged on a common scale, then take the\n',
         '# per-tone mean contours\n',
+        code_trim,
         if (is.na(lz$speaker)) 'dat$.speaker <- "all"   # no speaker variable: one speaker\n' else "",
         'dat <- normalise_f0(dat, f0 = ', dq(lz$f0), ', speaker = ', dq(spk), ',\n',
         '                    tone = ', dq(lz$tone), ', method = "lz")\n',
@@ -1289,6 +1896,7 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         else paste0(
           '# Step 0: Normalise dat as the Normalise tab does (its settings are in that\n',
           '# tab), then take the per-tone mean contours of ', mc$f0, '\n'),
+        code_trim,
         'pred <- compute_mean_contour(dat, token = ', dq(mc$token), ', f0 = ', dq(mc$f0), ',\n',
         '                             time = ', dq(mc$time), ', tone = ', dq(mc$tone), ')\n',
         '\n')
@@ -1326,12 +1934,65 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       '                     td$f0_predicted[inner]))\n',
       '}))\n\n')
 
+    # Word tones: the tones with a contour (before any part is cut) and every
+    # label in the data, and a last step that joins the numerals of each word
+    # tone's syllables, so that a syllable with no contour is "?", as in the app
+    fit_src <- src %in% c("gca", "gamm")
+    code_word_tones <- if (wmode) paste0(
+      if (fit_src) paste0(
+        '# Word tones: only the curves of word-tone labels (a blank label has none)\n',
+        'pred <- pred[grepl("_[0-9]+$", trimws(as.character(pred$tone))), ]\n'),
+      '# The tones with a contour (before any part of them is cut), and every label\n',
+      if (fit_src) '# in the data the fit used (as the app reads them), for Step 6\n'
+      else '# in the data, for Step 6\n',
+      'pred_tones <- unique(as.character(pred$tone))\n',
+      if (fit_src && length(params$fit_labels))
+        paste0('labels <- unique(c(pred_tones,\n',
+               paste0('  ', deparse(params$fit_labels, width.cutoff = 70), collapse = '\n'), '))\n')
+      else paste0('labels <- unique(c(pred_tones',
+                  if (!is.null(lab_col)) paste0(', as.character(dat[[', dq(lab_col), ']])') else "",
+                  '))\n'),
+      'labels <- labels[!is.na(labels) & grepl("_[0-9]+$", trimws(labels))]\n\n')
+    code_words <- if (wmode) paste0(
+      '\n# Step 6: Word tones. Each Tone label is a word tone and the syllable\'s place\n',
+      '# in the word (T1T4_2), so join the numerals of each word tone\'s syllables in\n',
+      '# order (55-51). A syllable with no numeral, or no contour, is "?".\n',
+      '# (each label split without spaces around it, its numerals looked up as it is)\n',
+      'word  <- sub("_[0-9]+$", "", trimws(labels))\n',
+      'place <- as.integer(sub("^.*_", "", trimws(labels)))\n',
+      'word_summary <- do.call(rbind, lapply(shinytone::sort_tones(unique(word)), function(w) {\n',
+      '  lab <- labels[word == w][match(seq_len(max(place[word == w])), place[word == w])]\n',
+      '  join <- function(x) {\n',
+      '    v <- x[match(lab, chao_summary$tone)]\n',
+      '    paste(ifelse(is.na(v), "?", v), collapse = "-")\n',
+      '  }\n',
+      '  data.frame(word_tone = w, refline = join(chao_summary$refline),\n',
+      '             interval = join(chao_summary$interval))\n',
+      '}))\n',
+      'print(word_summary)\n',
+      '\n# The numerals that two or more word tones share at the same syllable. Syllables\n',
+      '# of the same tone share a numeral as a rule; where the tones differ, they may\n',
+      '# merge at that syllable, as in tone sandhi.\n',
+      'syl <- data.frame(word_tone = word, syllable = place,\n',
+      '                  refline  = chao_summary$refline[match(labels, chao_summary$tone)],\n',
+      '                  interval = chao_summary$interval[match(labels, chao_summary$tone)])\n',
+      'for (m in c("refline", "interval")) {\n',
+      '  d <- syl[!is.na(syl[[m]]), ]\n',
+      '  g <- split(d$word_tone, list(d$syllable, d[[m]]), drop = TRUE, lex.order = TRUE)\n',
+      '  g <- g[lengths(g) >= 2]\n',
+      '  cat("\\nShared at each syllable (", m, "):\\n", sep = "")\n',
+      '  if (!length(g)) cat("none\\n")\n',
+      '  for (k in names(g))\n',
+      '    cat("  syllable ", sub("[.].*$", "", k), ", ", sub("^[^.]*[.]", "", k), ": ",\n',
+      '        paste(shinytone::sort_tones(g[[k]]), collapse = ", "), "\\n", sep = "")\n',
+      '}\n')
     shape_col <- if (identical(params$shape_from, "refline")) "refline" else "interval"
     code_text <- paste0(
       if (!is.null(lz) || !is.null(mc)) 'library(shinytone)\n' else "",
       'library(ggplot2)\n\n',
       code_read,
       code_lz,
+      code_word_tones,
       code_read_part,
       '# Step 1: Define pitch range\n',
       'f0_min <- min(pred$f0_predicted, na.rm = TRUE)\n',
@@ -1406,7 +2067,8 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       '# Step 5: Shape names, from the ', if (shape_col == "interval") 'interval' else 'reference-line', ' numerals\n',
       'chao_summary$shape <- vapply(chao_summary$', shape_col, ', shinytone::classify_contour,\n',
       '                             character(1), USE.NAMES = FALSE)\n',
-      'print(chao_summary)\n'
+      'print(chao_summary)\n',
+      code_words
     )
 
     tagList(

@@ -1409,6 +1409,538 @@ t01_parts <- function(d, time, token) {
 }
 
 # ---------------------------------------------------------------------------
+# set_unit_word(): the noun for one part of a landmark set in the texts: the
+# set's own name when it names a unit ("syllable"), else "<set> part"
+# ("tier1 part", "syllable_2 part").
+# ---------------------------------------------------------------------------
+set_unit_word <- function(set) {
+  units <- c("syllable", "word", "rhyme", "rime", "vowel", "nucleus", "mora", "foot",
+             "phrase", "segment", "phone", "onset", "coda", "tone", "interval")
+  if (tolower(set) %in% units) set else paste(set, "part")
+}
+# The plural of set_unit_word()'s unit: nuclei and feet, else an "s"
+set_unit_plural <- function(u) {
+  irr <- c(nucleus = "nuclei", foot = "feet")
+  if (tolower(u) %in% names(irr)) irr[[tolower(u)]] else paste0(u, "s")
+}
+# The unit that holds the parts in the notes' words: a word, or an
+# utterance when the parts are themselves words or phrases
+set_unit_whole <- function(u) if (tolower(u) %in% c("word", "phrase")) "utterance" else "word"
+
+# ---------------------------------------------------------------------------
+# t01_word_labels(): on a <set>_t01, each part of each word with its tone:
+# the part's most frequent non-empty tone on rows with a time (so a stray
+# row at an edge does not count), as compute_mean_contour() takes a token's
+# tone. The words:
+# * every token ends in "_<i>" (as <set>_position does, with <set>_i as an
+#   integer, so "01" matches "_1"): the word is the token without it;
+# * some token holds two or more parts: the tokens are whole words;
+# * otherwise each token is one part, named in a way that does not say its
+#   word (as syl001 or w01-1): NULL, since the words cannot be told.
+# A word's parts are counted over all its rows with a part number, so a part
+# with no f0 (no time) or no tone still counts. With words from "_<i>", a
+# word whose only part is not part 1 has more than one. Rows with a blank
+# token are left out.
+# list(lab, word, n: the number of parts of the part's word), or NULL.
+# ---------------------------------------------------------------------------
+t01_word_labels <- function(d, time, token, tone) {
+  if (is.null(d) || !is.character(time) || length(time) != 1 || is.na(time) ||
+      !grepl("_t01$", time) || identical(time, "token_t01") ||
+      !is.character(token) || length(token) != 1 || !is.character(tone) ||
+      length(tone) != 1 || !all(c(time, token, tone) %in% names(d))) return(NULL)
+  ic <- paste0(sub("_t01$", "", time), "_i")
+  if (!ic %in% names(d)) return(NULL)
+  i  <- as.character(d[[ic]]); tk <- as.character(d[[token]]); tn <- as.character(d[[tone]])
+  tm <- suppressWarnings(as.numeric(d[[time]]))
+  has <- !is.na(i) & nzchar(trimws(i)) & !is.na(tk) & nzchar(trimws(tk))
+  if (!any(has)) return(NULL)
+  i <- i[has]; tk <- tk[has]; tn <- tn[has]; tm <- tm[has]
+  ii <- suppressWarnings(as.integer(i))
+  i  <- ifelse(is.na(ii), trimws(i), as.character(ii))
+  end <- paste0("_", i)
+  from_end <- all(endsWith(tk, end))
+  if (from_end) {
+    word <- substr(tk, 1, nchar(tk) - nchar(end))
+  } else {
+    if (all(tapply(i, tk, function(x) length(unique(x)) == 1))) return(NULL)
+    word <- tk
+  }
+  words <- unique(word)
+  n_of  <- vapply(split(i, factor(word, levels = words)), function(x) {
+    top <- if (from_end) suppressWarnings(max(as.integer(x), na.rm = TRUE)) else NA
+    max(length(unique(x)), if (is.finite(top)) top else 0L)
+  }, 0)
+  ok <- !is.na(tn) & nzchar(trimws(tn)) & is.finite(tm)
+  if (!any(ok)) return(NULL)
+  part <- paste(word, i, sep = "\r")[ok]
+  lab  <- vapply(split(tn[ok], factor(part, levels = unique(part))), function(x) {
+    u <- unique(x); u[which.max(tabulate(match(x, u)))]
+  }, "")
+  pw <- word[ok][match(names(lab), part)]
+  list(lab = unname(lab), word = pw, n = unname(n_of[match(pw, words)]))
+}
+
+# ---------------------------------------------------------------------------
+# t01_word_tone(): TRUE when the tone is the same on every part of each word
+# of two or more parts, as a word's own label (T1T4) is: each tone's contour
+# then pools the syllables of its words. A label that one-part words
+# (monosyllables) also carry, as T1 on both syllables of a reduplicated
+# word, is a syllable's tone, so TRUE needs at least one label that only
+# words of two or more parts carry. Works with whole words as tokens and
+# with one token per part.
+# ---------------------------------------------------------------------------
+t01_word_tone <- function(d, time, token, tone) {
+  w <- t01_word_labels(d, time, token, tone)
+  if (is.null(w)) return(FALSE)
+  multi <- w$n >= 2
+  if (!any(multi)) return(FALSE)
+  same <- tapply(w$lab[multi], w$word[multi], function(x) length(unique(x)) == 1)
+  all(same) && length(setdiff(w$lab[multi], w$lab[!multi])) > 0
+}
+
+# ---------------------------------------------------------------------------
+# t01_pooled(): why mean contours on a <set>_t01 would pool the parts of a
+# word, or NULL (Summarise's own means, compute_mean_contour()). "token":
+# the tokens hold two or more parts (whole words), counted by t01_parts();
+# a token has one tone, so its parts are mixed whatever the tone. "tone":
+# one token per part, but the tone is a word's own label (t01_word_tone()).
+# Summarise warns and stops on both.
+# t01_fit_pooled(): the same for a GCA or GAMM fit, which fits one curve per
+# tone, so only the tone counts: "tone" or NULL. The tabs mark their
+# predictions with it (attr "pooled"), and Summarise refuses those.
+# ---------------------------------------------------------------------------
+t01_pooled <- function(d, time, token, tone) {
+  if (is.null(d) || !is.character(time) || length(time) != 1 || is.na(time) ||
+      !grepl("_t01$", time) || identical(time, "token_t01") || !is.character(token) ||
+      length(token) != 1 || !token %in% names(d)) return(NULL)
+  if (isTRUE(t01_parts(d, time, token) >= 2L)) return("token")
+  if (isTRUE(t01_word_tone(d, time, token, tone))) return("tone")
+  NULL
+}
+# fit_unit_per_token(): TRUE when a GCA or GAMM fit puts each token of
+# `token` on 0 to 1 of its own on `time`. A fit rescales each token from its
+# first f0 to its last, unless the column is sequential (GAMM keeps a
+# <set>_tseq or <set>_tbound in sequence: `sequential`) or already on 0-1 by
+# its name or values (time_already_normalised(), as the fits decide it). A
+# column used as it is puts each token on 0-1 only when each token spans it
+# (as in a token_t01 made with one token per syllable); on time_prop, or a
+# token_t01 of whole words, a syllable token covers only its part of the
+# word. `later`: the rows of a word's second or later syllable, which only
+# words of two or more syllables have. Their tokens decide when there are
+# any, so that monosyllables (which span the axis either way) do not hide
+# the syllables of longer words: nine in ten must span 0.9.
+fit_unit_per_token <- function(d, time, token, sequential = FALSE, later = NULL) {
+  if (isTRUE(sequential) || !is.data.frame(d) || !is.character(time) || length(time) != 1 ||
+      is.na(time) || !is.character(token) || length(token) != 1 || is.na(token) ||
+      !all(c(time, token) %in% names(d))) return(FALSE)
+  tv <- suppressWarnings(as.numeric(as.character(d[[time]])))
+  ok <- is.finite(tv) & !is.na(d[[token]])
+  if (!any(ok)) return(FALSE)
+  as_is <- isTRUE(tryCatch(time_already_normalised(tv[ok], d[[token]][ok], name = time),
+                           error = function(e) FALSE))
+  if (!as_is) return(TRUE)
+  if (length(later) == nrow(d)) {
+    l <- ok & !is.na(later) & later
+    if (any(l)) ok <- l
+  }
+  spans <- tapply(tv[ok], as.character(d[[token]][ok]), function(x) max(x) - min(x))
+  isTRUE(mean(spans >= 0.9, na.rm = TRUE) >= 0.9)
+}
+
+# later_part_rows(): the rows of a set's second or later part (<set>_i of 2
+# or more), for fit_unit_per_token(); NULL without <set>_i.
+later_part_rows <- function(d, set) {
+  ic <- paste0(set, "_i")
+  if (!ic %in% names(d)) return(NULL)
+  i <- suppressWarnings(as.integer(trimws(as.character(d[[ic]]))))
+  !is.na(i) & i >= 2L
+}
+
+# landmark_t01(): TRUE for the <set>_t01 of a set whose parts are numbered
+# in the data (<set>_i), as the checks on the tone need: not token_t01, a
+# column only named so, or a set with only <set>_start and <set>_end (as a
+# vowel tier normalised on its own). Those are judged as any other 0-1
+# column (fit_t01_col()).
+landmark_t01 <- function(d, time) {
+  if (!is.data.frame(d) || !is.character(time) || length(time) != 1 || is.na(time) ||
+      !grepl("_t01$", time) || identical(time, "token_t01")) return(FALSE)
+  paste0(sub("_t01$", "", time), "_i") %in% names(d)
+}
+
+# A fit gives each token its own 0 to 1 on more axes than <set>_t01
+# (fit_unit_per_token()). With one part of a set per token, as with
+# <set>_position, its curves then pool the syllables of a word as on
+# <set>_t01. fit_t01_col(): the column to check the tone on as if the fit
+# were on it: `time` itself when the <set>_t01 of a landmark set
+# (landmark_t01()); else, when the fit puts each token on 0-1, the set's
+# <set>_t01 when each token is one part of the set. The set comes from a
+# <set>_position token, else from a <set>_tseq or <set>_tbound time (another
+# tier's sequence, as word_tseq with syllable tokens, still puts each
+# syllable on 0-1). NULL otherwise.
+fit_t01_col <- function(d, time, token, sequential = FALSE) {
+  if (!is.data.frame(d) || !is.character(time) || length(time) != 1 || is.na(time))
+    return(NULL)
+  if (landmark_t01(d, time)) return(time)
+  sets <- c(if (is.character(token) && length(token) == 1 && !is.na(token) &&
+                grepl("_position$", token)) sub("_position$", "", token),
+            if (grepl("_(tseq|tbound)$", time)) sub("_(tseq|tbound)$", "", time))
+  for (set in unique(sets)) {
+    t01 <- paste0(set, "_t01")
+    if (t01 %in% names(d) && identical(t01_parts(d, t01, token), 1L) &&
+        fit_unit_per_token(d, time, token, sequential, later_part_rows(d, set))) return(t01)
+  }
+  NULL
+}
+t01_fit_pooled <- function(d, time, token, tone, sequential = FALSE) {
+  t01 <- fit_t01_col(d, time, token, sequential)
+  if (!is.null(t01) && isTRUE(t01_word_tone(d, t01, token, tone))) "tone" else NULL
+}
+
+# ---------------------------------------------------------------------------
+# Word tones, for Summarise's view of syllables in sequence.
+#
+# word_tone_labels(): TRUE when the labels of `tone` are a word tone and the
+# syllable's place in the word, as Normalise makes them in <set>_tone
+# (T1T4_1, T1T4_2). Every row with a tone must end in "_" and a number, and
+# for some <set>_i column that number must be the row's segment number on
+# every such row; zero-padded numbers ("01") count as numbers. Some word
+# tone must also have two or more places, so a file of one-syllable words
+# stays as it is. Labels that only look alike, such as tone_1 to tone_4 for
+# four tones, do not follow a <set>_i and stay as they are too.
+# With `token`, each token must also hold one place, so that it is one
+# syllable (<set>_position): a whole word as a token holds T1T4_1 and
+# T1T4_2, and its contour, or curve, is then the whole word's. A stray row
+# with another word tone's label at the same place does not count.
+word_tone_labels <- function(d, tone, token = NULL) {
+  if (!is.data.frame(d) || !is.character(tone) || length(tone) != 1 ||
+      is.na(tone) || !tone %in% names(d)) return(FALSE)
+  lab <- trimws(as.character(d[[tone]]))
+  has <- !is.na(lab) & nzchar(lab)
+  if (!any(has) || !all(grepl("_[0-9]+$", lab[has]))) return(FALSE)
+  part <- suppressWarnings(as.integer(sub("^.*_", "", lab[has])))
+  word <- sub("_[0-9]+$", "", lab[has])
+  if (!any(tapply(part, word, function(p) length(unique(p)) >= 2))) return(FALSE)
+  if (!is.null(token) && !tokens_one_place(d, token, tone)) return(FALSE)
+  !is.null(word_tone_set(d, tone))
+}
+
+# word_tone_sets(): every set whose <set>_i column gives the place number
+# of every label of `tone` (as word_tone_labels() asks). Tiers with the same
+# intervals (a tone tier aligned with the syllable tier) all count.
+# word_tone_set(): one of them, or NULL: the tone column's own set
+# (<set>_tone), else one Normalise has split by (<set>_t01 in the data),
+# else the first.
+word_tone_sets <- function(d, tone) {
+  if (!is.data.frame(d) || !is.character(tone) || length(tone) != 1 ||
+      is.na(tone) || !tone %in% names(d)) return(character(0))
+  lab <- trimws(as.character(d[[tone]]))
+  has <- !is.na(lab) & nzchar(lab)
+  if (!any(has)) return(character(0))
+  part <- suppressWarnings(as.integer(sub("^.*_", "", lab[has])))
+  if (anyNA(part)) return(character(0))
+  ics <- setdiff(grep("_i$", names(d), value = TRUE), tone)
+  ok <- vapply(ics, function(ic) {
+    i <- suppressWarnings(as.integer(trimws(as.character(d[[ic]][has]))))
+    !anyNA(i) && all(i == part)
+  }, TRUE)
+  sub("_i$", "", ics[ok])
+}
+word_tone_set <- function(d, tone) {
+  sets <- word_tone_sets(d, tone)
+  if (!length(sets)) return(NULL)
+  own <- sub("_tone$", "", tone)
+  if (own %in% sets) return(own)
+  split <- sets[paste0(sets, "_t01") %in% names(d)]
+  if (length(split)) split[1] else sets[1]
+}
+
+# trim_word_labels(): word-tone labels without spaces around them, and a
+# blank label as NA, so that labels that differ only by spaces are one tone
+# and a blank one is left out, as NA is (Summarise, before its mean
+# contours, and its R code).
+trim_word_labels <- function(x) {
+  x <- trimws(as.character(x))
+  x[!is.na(x) & !nzchar(x)] <- NA
+  x
+}
+
+# fit_word_marks(): the marks a GCA or GAMM tab puts on its predictions for
+# Summarise. "pooled": t01_fit_pooled() (`sequential`: the fit keeps a
+# <set>_tseq or <set>_tbound in sequence, as GAMM does). "word_tones": the
+# Tone gives each syllable's place in its word (word_tone_labels()), and
+# each label's curve is one syllable on 0 to 1. On the labels' own
+# <set>_t01 it is, whatever the token. Elsewhere each token must hold one
+# syllable, and the fit must put each token on 0-1 (fit_unit_per_token()):
+# it does on a vowel tier's <vowel>_t01, but on time_prop, or a word tier's
+# <word>_t01, a syllable's curve covers only part of the axis. "word_labels" and "word_col": the data's labels and
+# their column, so that Summarise marks a syllable with no curve "?", and
+# its R code does the same.
+fit_word_marks <- function(pdat, d, time, token, tone, sequential = FALSE) {
+  if (is.null(pdat)) return(pdat)
+  attr(pdat, "pooled") <- t01_fit_pooled(d, time, token, tone, sequential)
+  # The labels' own <set>_t01, whatever the token; else (another tier's
+  # <tier>_t01 too, as a vowel tier inside the syllables) one syllable per
+  # token, each put on 0-1. On another tier's <tier>_t01 each token must
+  # also hold one part of it: a syllable of two phones on a phone_t01 lays
+  # them over each other, as Summarise's own means refuse (t01_pooled()).
+  lm <- landmark_t01(d, time)
+  word <- (lm && word_tone_labels(d, tone) &&
+             sub("_t01$", "", time) %in% word_tone_sets(d, tone)) ||
+          (word_tone_labels(d, tone, token) &&
+           (!lm || identical(t01_parts(d, time, token), 1L)) && {
+            lab <- trimws(as.character(d[[tone]]))
+            pl  <- suppressWarnings(as.integer(sub("^.*_", "", lab)))
+            fit_unit_per_token(d, time, token, sequential,
+                               grepl("_[0-9]+$", lab) & !is.na(pl) & pl >= 2L)
+          })
+  attr(pdat, "word_tones") <- word
+  if (word) {
+    attr(pdat, "word_labels") <- unique(as.character(d[[tone]]))
+    attr(pdat, "word_col") <- tone
+  }
+  pdat
+}
+
+# tokens_one_place(): TRUE when every token of `token` holds one place of
+# the word-tone labels of `tone` (the number after the last "_"; rows with
+# no label aside). FALSE without the token column.
+tokens_one_place <- function(d, token, tone) {
+  if (!is.character(token) || length(token) != 1 || is.na(token) || !token %in% names(d))
+    return(FALSE)
+  lab <- trimws(as.character(d[[tone]]))
+  tok <- as.character(d[[token]])
+  ok  <- !is.na(lab) & nzchar(lab) & !is.na(tok)
+  if (!any(ok)) return(FALSE)
+  place <- suppressWarnings(as.integer(sub("^.*_", "", lab[ok])))
+  all(tapply(place, tok[ok], function(x) length(unique(x)) == 1L))
+}
+
+# split_word_tones(): each label (T1T4_2) with its word tone (T1T4) and its
+# place in the word (2). A label with no "_<number>" at its end is a word
+# tone of one syllable.
+split_word_tones <- function(labels) {
+  lab <- unique(as.character(labels))
+  lab <- lab[!is.na(lab) & nzchar(trimws(lab))]
+  num <- grepl("_[0-9]+$", trimws(lab))
+  data.frame(tone = lab,
+             word = ifelse(num, sub("_[0-9]+$", "", trimws(lab)), trimws(lab)),
+             part = ifelse(num, suppressWarnings(as.integer(sub("^.*_", "", trimws(lab)))), 1L),
+             stringsAsFactors = FALSE)
+}
+
+# join_word_numerals(): per word tone, in the order of sort_tones(), the
+# numerals of its syllables joined in order ("55-51"), by each method, and
+# their tone letters (a space between syllables). `parts` is
+# split_word_tones() of every tone with a contour; `tone`, `refline` and
+# `interval` are the numerals per syllable. A syllable with no numeral (too
+# little f0 in the part read, or no contour) is "?". `n` is the number of
+# syllables, the highest place in the word; `missing` lists the places
+# with "?".
+join_word_numerals <- function(parts, tone, refline, interval) {
+  letters_of <- function(x) {
+    out <- x; ok <- x != "?"
+    out[ok] <- chao_to_letters(x[ok])
+    paste(out, collapse = " ")
+  }
+  words <- sort_tones(unique(parts$word))
+  out <- lapply(words, function(w) {
+    n <- max(parts$part[parts$word == w])
+    pick <- function(num) vapply(seq_len(n), function(k) {
+      lab <- parts$tone[parts$word == w & parts$part == k]
+      v <- if (length(lab)) num[match(lab[1], tone)] else NA_character_
+      if (is.na(v) || !nzchar(v)) "?" else as.character(v)
+    }, "")
+    ref <- pick(refline); int <- pick(interval)
+    data.frame(word = w, n = n,
+               refline = paste(ref, collapse = "-"), interval = paste(int, collapse = "-"),
+               ref_letters = letters_of(ref), int_letters = letters_of(int),
+               missing = paste(which(ref == "?" | int == "?"), collapse = ","),
+               stringsAsFactors = FALSE)
+  })
+  do.call(rbind, out)
+}
+
+# ---------------------------------------------------------------------------
+# The "Tones in the plot" menu above a predicted-contour plot (GAMM, GCA),
+# and what the plot then shows. Empty, as at first: every tone, overlaid
+# and coloured as before. With picks, only those, at most pred_tone_cap
+# curves at a time: the palette below has that many colours, and GAMM as
+# many line types, so each curve shown keeps a colour of its own. With word
+# tones (word_tone_labels()), the menu lists the word tones and a pick shows
+# each of its syllables (T1T4 is T1T4_1 and T1T4_2), so the cap counts
+# syllables: 4 word tones of two syllables.
+#
+# pred_tone_colours: thematic's qualitative palette, Okabe-Ito in its order
+# (thematic::okabe_ito()), which thematic_shiny() in server.R gives the
+# tones of an app plot while they are no more than 8. A filtered plot names
+# its colours (scale_colour_manual()), so that while all the tones fit the
+# palette, each keeps the colour of its place among all, and hiding a tone
+# does not recolour the rest. With more tones than colours, the full plot
+# has evenly spaced hues, too close to tell apart, and the tones shown take
+# the palette in order.
+# ---------------------------------------------------------------------------
+pred_tone_colours <- c("#E69F00", "#009E73", "#0072B2", "#CC79A7",
+                       "#999999", "#D55E00", "#F0E442", "#56B4E9")
+pred_tone_cap <- length(pred_tone_colours)
+
+# The menu's keys for each tone label: the label, or with word tones its
+# word tone. How many picks the cap allows: pred_tone_cap curves, over the
+# syllables of the longest word tone.
+pred_tone_keys <- function(levels, word = FALSE) {
+  levels <- as.character(levels)
+  if (isTRUE(word)) sub("_[0-9]+$", "", levels) else levels
+}
+pred_tone_max <- function(keys) {
+  if (!length(keys)) return(pred_tone_cap)
+  # Every curve has a slot of its own: no cap past the number of choices
+  if (length(keys) <= pred_tone_cap) return(length(unique(keys)))
+  max(1L, pred_tone_cap %/% max(table(keys)))
+}
+
+# What a plot of these tone labels (in level order) shows for these picks:
+# shown, the labels kept, in level order; pos, each one's slot in
+# pred_tone_colours (and GAMM's line types), or NULL for no filter (every
+# tone, coloured by thematic as before). Picks that name no tone are
+# dropped, and those past the cap.
+pred_tone_view <- function(levels, picks, word = FALSE) {
+  levels <- as.character(levels)
+  keys   <- pred_tone_keys(levels, word)
+  # A word tone with more syllables than the palette has colours: no picks
+  # (pred_tone_menu() draws no menu), and every tone shows, as before
+  if (length(keys) && max(table(keys)) > pred_tone_cap) return(list(shown = levels, pos = NULL))
+  picks  <- utils::head(intersect(as.character(picks), unique(keys)), pred_tone_max(keys))
+  if (!length(picks)) return(list(shown = levels, pos = NULL))
+  shown <- levels[keys %in% picks]
+  pos   <- if (length(levels) <= pred_tone_cap) match(shown, levels) else seq_along(shown)
+  list(shown = shown, pos = pos)
+}
+
+# The menu, for a plot's data (its tone column, and attr "word_tones").
+# `kept`: the last picks, kept where the same tones are there. NULL for
+# fewer than two tones, or for a word tone with more syllables than the
+# palette has colours (as a sentence of nine), where the plot shows them all.
+pred_tone_menu <- function(id, pdat, kept = NULL) {
+  word <- isTRUE(attr(pdat, "word_tones"))
+  keys <- pred_tone_keys(unique(as.character(pdat$tone)), word)
+  choices <- unique(keys)
+  if (length(choices) < 2 || max(table(keys)) > pred_tone_cap) return(NULL)
+  n_max <- pred_tone_max(keys)
+  what  <- if (word) "word tones" else "tones"
+  tags$div(style = "margin: 6px 0 2px; max-width: 800px;",
+    selectizeInput(id, if (word) "Word tones in the plot" else "Tones in the plot",
+                   choices = choices, multiple = TRUE, width = "100%",
+                   selected = utils::head(intersect(as.character(kept), choices), n_max),
+                   options = list(plugins = list("remove_button"), maxItems = n_max,
+                                  placeholder = sprintf("All %d %s. Pick some to show only those.",
+                                                        length(choices), what))),
+    if (length(choices) > n_max)
+      tags$div(style = "color: #888; font-size: 0.78rem; margin-top: -8px;",
+               if (word)
+                 sprintf("Up to %d at a time, so that each syllable shown has a colour of its own.",
+                         n_max)
+               else
+                 sprintf("Up to %d at a time, so that each has a colour of its own.", n_max)))
+}
+
+# ---------------------------------------------------------------------------
+# t01_tone_text(): the "tone" case in words, for Summarise (menu "Tone",
+# what "contour") and the GCA and GAMM notes ("Tone category", "curve" or
+# "smooth"). No example label and no column name in the first sentence:
+# the menu above shows the pick, and the labels vary from file to file. The
+# Tone to pick: <set>_tone when Normalise made it (its values end in the
+# part's number), with where to get it when it is missing; otherwise
+# (another column of that name, or no <set>_i to make it) a Tone that
+# labels each part on its own.
+# ---------------------------------------------------------------------------
+t01_tone_text <- function(d, time, token, tone, menu = "Tone", what = "contour", html = TRUE) {
+  esc <- if (html) htmltools::htmlEscape else identity
+  cd  <- if (html) function(x) sprintf("<code>%s</code>", htmltools::htmlEscape(x)) else identity
+  ap  <- if (html) "&rsquo;" else "'"
+  set <- sub("_t01$", "", time); u <- set_unit_word(set)
+  us  <- esc(set_unit_plural(u)); wd <- set_unit_whole(u); u <- esc(u)
+  ic  <- paste0(set, "_i"); tc <- paste0(set, "_tone")
+  made <- tc %in% names(d) && ic %in% names(d) && {
+    v <- as.character(d[[tc]]); k <- !is.na(v)
+    iv <- as.character(d[[ic]][k]); ii <- suppressWarnings(as.integer(iv))
+    any(k) && all(endsWith(v[k], paste0("_", ifelse(is.na(ii), iv, as.character(ii)))))
+  }
+  head <- sprintf(paste("The %s variable is the same on every %s of each %s, so each",
+                        "tone%ss %s would pool the %s of its %ss. For one %s, pick"),
+                  menu, u, wd, ap, what, us, wd,
+                  if (what == "contour") paste("numeral per", u) else paste(what, "per tone and", u))
+  place <- sprintf("%s, the %s%ss tone with the %s%ss place, as the %s.", cd(tc), wd, ap, u, ap, menu)
+  if (made) paste(head, place)
+  else if (!tc %in% names(d) && ic %in% names(d))
+    sprintf("%s %s Normalise adds it when it normalises time by the %s tier, with %s as its Tone category.",
+            head, place, esc(set), cd(tone))
+  else
+    sprintf("%s a %s variable that labels each %s on its own.", head, menu, u)
+}
+
+# t01_word_tone_note(): the amber warning for the "tone" case on the GAMM
+# and GCA tabs (`what`: "smooth" or "curve"), or NULL: when the fit's curves
+# would pool the syllables of each word (t01_fit_pooled(), as the tabs mark
+# their fits; `sequential` as there), in the words for the set's <set>_t01.
+t01_word_tone_note <- function(d, time, token, tone, what = "smooth", sequential = FALSE) {
+  t01 <- if (identical(t01_fit_pooled(d, time, token, tone, sequential), "tone"))
+           fit_t01_col(d, time, token, sequential)
+  if (is.null(t01)) return(NULL)
+  tags$div(
+    style = paste("background-color:#fff8e1; border-left:4px solid #e0a800;",
+                  "padding:10px 14px; margin:8px 0; border-radius:4px;",
+                  "color:#7a5d00; font-size:0.9rem;"),
+    tags$span(style = "color:#c0392b;", icon("triangle-exclamation")),
+    HTML(paste0(" ", t01_tone_text(d, t01, token, tone, "Tone category", what))))
+}
+
+# ---------------------------------------------------------------------------
+# norm_time_lines(): the Normalise step in the exported code's data-source
+# note (Model, GCA and GAMM). The time columns there need the f0 (Hz) and
+# token columns that tab used, since each token, or each part of a tier,
+# runs from its first f0 to its last. A time column the data had before
+# Normalise (`before`) gets the general line. A token <set>_position and a
+# tone <set>_tone that Normalise made (each part a token of its own) are
+# made by the same call, also with a plain time column, from the word's
+# token and tone columns, which this tab does not know ("<token>", "<tone>").
+# ---------------------------------------------------------------------------
+norm_time_lines <- function(time_var, token_var, before = NULL, tone_var = NULL) {
+  q   <- function(x) encodeString(x, quote = '"')
+  new <- function(x) is.character(x) && length(x) == 1 && !x %in% names(before)
+  tier <- grepl("_(t01|tseq|tbound)$", time_var) && !identical(time_var, "token_t01")
+  # The set from the time column, else (on a plain time column) from a
+  # token <set>_position or a tone <set>_tone that the file before
+  # Normalise does not have
+  set  <- if (tier) sub("_(t01|tseq|tbound)$", "", time_var) else {
+    cand <- c(if (new(token_var) && grepl("._position$", token_var))
+                sub("_position$", "", token_var),
+              if (new(tone_var) && grepl("._tone$", tone_var))
+                sub("_tone$", "", tone_var))
+    if (length(cand) && !is.null(before)) cand[1] else ""
+  }
+  pos  <- nzchar(set) && identical(token_var, paste0(set, "_position")) && new(token_var)
+  ton  <- nzchar(set) && identical(tone_var, paste0(set, "_tone")) && new(tone_var)
+  if (new(time_var) && identical(time_var, "token_t01")) {
+    c("# token_t01, made with the time, token and f0 (Hz) columns that tab used:",
+      sprintf('#   dat <- shinytone::normalise_time_token(dat, "<time>", %s,', q(token_var)),
+      '#                                          f0 = "<f0 (Hz)>")')
+  } else if ((tier && new(time_var)) || pos || ton) {
+    made <- c(if (tier) time_var, if (pos) token_var, if (ton) tone_var)
+    made <- if (length(made) > 1)
+              paste(paste(made[-length(made)], collapse = ", "), "and", made[length(made)])
+            else made
+    c(sprintf("# %s, made with the time, token%s and f0 (Hz) columns that tab used:", made,
+              if (ton) ", tone" else ""),
+      sprintf('#   dat <- shinytone::normalise_time_landmarks(dat, "<time>", %s,', q(set)),
+      sprintf('#                                              f0 = "<f0 (Hz)>", token = %s%s',
+              if (pos) '"<token>"' else q(token_var), if (ton) "," else ")"),
+      if (ton) '#                                              tone = "<tone>")')
+  } else {
+    c("# if it made a time column, normalise_time_token() or normalise_time_landmarks()",
+      "# with the f0 (Hz) and token columns that tab used (f0 =, token =).")
+  }
+}
+
+# ---------------------------------------------------------------------------
 # Chinese characters in static plots.
 # renderPlot() and ggsave() draw with ragg, one font family per text element.
 # The app font (Open Sans) has no Chinese glyphs, and the system fallback can
@@ -1452,17 +1984,28 @@ t01_parts <- function(d, time, token) {
 
 # TRUE if any text in x has a CJK character. Code points, not a regex class:
 # a \x{3000} class errors in PCRE when R is not in UTF-8 mode.
+.is_cjk_cp <- function(cp)
+  (cp >= 0x2E80 & cp <= 0x9FFF) |    # radicals, CJK punctuation, kana, ideographs
+  (cp >= 0xAC00 & cp <= 0xD7AF) |    # Hangul syllables
+  (cp >= 0xF900 & cp <= 0xFAFF) |    # compatibility ideographs
+  (cp >= 0xFF00 & cp <= 0xFFEF) |    # full-width forms
+  (cp >= 0x20000 & cp <= 0x3134F)    # ideograph extensions B to G
 has_cjk <- function(x) {
   x <- .text_values(x)
   x <- enc2utf8(x[!is.na(x) & nzchar(x)])
   x <- x[validUTF8(x)]
   if (!length(x)) return(FALSE)
-  cp <- utf8ToInt(paste(x, collapse = ""))
-  any((cp >= 0x2E80 & cp <= 0x9FFF) |    # radicals, CJK punctuation, kana, ideographs
-      (cp >= 0xAC00 & cp <= 0xD7AF) |    # Hangul syllables
-      (cp >= 0xF900 & cp <= 0xFAFF) |    # compatibility ideographs
-      (cp >= 0xFF00 & cp <= 0xFFEF) |    # full-width forms
-      (cp >= 0x20000 & cp <= 0x3134F))   # ideograph extensions B to G
+  any(.is_cjk_cp(utf8ToInt(paste(x, collapse = ""))))
+}
+# The number of CJK characters in each string of x (0 for NA), by the same
+# code points: about 1 em wide each, where Latin letters and digits are
+# about 0.6 (the width of a label, as in the Summarise plot's Word column).
+cjk_count <- function(x) {
+  x <- enc2utf8(as.character(x))
+  vapply(x, function(s) {
+    if (is.na(s) || !nzchar(s) || !validUTF8(s)) return(0L)
+    sum(.is_cjk_cp(utf8ToInt(s)))
+  }, 0L, USE.NAMES = FALSE)
 }
 
 # The CJK family to use, or "". Not cached: cjk_family() caches it.

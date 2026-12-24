@@ -471,6 +471,106 @@ test_that("the Cluster guide puts the syllables in sequence, not stacked", {
 
 # --- Tone menus and Cluster's candidate contours (tiles and plotly) --------
 
+test_that("Normalise's Tone can be (none): the simple mean is then the default, and equal weighting stops", {
+  env <- cvnc_env()
+  d   <- cvnc_data()
+  radios <- function(html)
+    sub('name="mean_calc_method" ', "", regmatches(html, gregexpr(
+      'name="mean_calc_method" value="[a-z]+"( checked="checked")?', html))[[1]], fixed = TRUE)
+  # The radio's changes in place, recorded
+  upd <- new.env(); upd$calls <- list()
+  rec_update <- function(session, inputId, label = NULL, choices = NULL, selected = NULL, ...)
+    upd$calls[[length(upd$calls) + 1L]] <- list(id = inputId, choices = choices, selected = selected)
+  # No column named like a tone: the Tone is (none), not an arbitrary column.
+  # Both choices show, with the simple average selected and a note.
+  dn  <- d; names(dn)[names(dn) == "tone"] <- "tn"
+  norm <- cvnc_bind(env, "normalised_ui", dataset = rv(dn), normalised_data = rv(),
+                    curated_data = NULL, curated_norm_data = NULL,
+                    updateRadioButtons = rec_update)
+  shiny::testServer(norm, {
+    html <- cvnc_text(output$ui_normalise)
+    expect_identical(cvnc_selected(output$ui_normalise, "norm_tone_var"), "__none__")
+    expect_identical(radios(html), c('value="simple" checked="checked"', 'value="weighted"'))
+    expect_match(gsub("\\s+", " ", html),
+                 paste("No Tone category, so the default is the simple average, which counts every",
+                       "data point alike. Equal weighting by tone needs tone labels."), fixed = TRUE)
+    expect_match(html, "data-display-if=\"input.norm_tone_var == &#39;__none__&#39;\"", fixed = TRUE)
+    # The client sends the Tone the panel drew: nothing to move
+    session$setInputs(norm_tone_var = "__none__", mean_calc_method = "simple")
+    expect_length(upd$calls, 0)
+    # A Tone moves the choice to equal weighting, the default with a Tone;
+    # the choices stay as they are
+    session$setInputs(norm_tone_var = "tn")
+    expect_length(upd$calls, 1)
+    expect_null(upd$calls[[1]]$choices)
+    expect_identical(upd$calls[[1]]$selected, "weighted")
+    # Another Tone column: nothing to move
+    session$setInputs(mean_calc_method = "weighted", norm_tone_var = "item")
+    expect_length(upd$calls, 1)
+    # The user's choice with a Tone survives a spell of (none)
+    session$setInputs(mean_calc_method = "simple")
+    session$setInputs(norm_tone_var = "__none__")
+    expect_identical(upd$calls[[2]]$selected, "simple")
+    session$setInputs(mean_calc_method = "simple", norm_tone_var = "tn")
+    expect_identical(upd$calls[[3]]$selected, "simple")
+  })
+  # With a tone column: the user's pick of (none), and their mean choice made
+  # with a Tone, are both kept when the panel is drawn again
+  ds <- rv(d)
+  norm <- cvnc_bind(env, "normalised_ui", dataset = ds, normalised_data = rv(),
+                    curated_data = NULL, curated_norm_data = NULL,
+                    updateRadioButtons = rec_update)
+  shiny::testServer(norm, {
+    html <- cvnc_text(output$ui_normalise)
+    expect_identical(cvnc_selected(output$ui_normalise, "norm_tone_var"), "tone")
+    expect_identical(radios(html), c('value="simple"', 'value="weighted" checked="checked"'))
+    session$setInputs(norm_tone_var = "tone", mean_calc_method = "simple")
+    ds(transform(d, extra = 1))
+    session$flushReact()
+    expect_identical(radios(cvnc_text(output$ui_normalise)),
+                     c('value="simple" checked="checked"', 'value="weighted"'))
+    session$setInputs(norm_tone_var = "__none__")
+    ds(transform(d, extra = 2))
+    session$flushReact()
+    expect_identical(cvnc_selected(output$ui_normalise, "norm_tone_var"), "__none__")
+    expect_identical(radios(cvnc_text(output$ui_normalise)),
+                     c('value="simple" checked="checked"', 'value="weighted"'))
+  })
+  # The run. Without tok01, S1 has fewer T2 rows than T1 rows, so the two
+  # means differ.
+  du <- d[d$token != "tok01", ]
+  nd <- rv()
+  toasts <- new.env(); toasts$all <- list()
+  norm <- cvnc_bind(env, "normalised_ui", dataset = rv(du), normalised_data = nd,
+                    curated_data = NULL, curated_norm_data = NULL,
+                    showNotification = function(ui, ..., type = "default")
+                      toasts$all[[length(toasts$all) + 1L]] <- list(text = paste(ui, collapse = " "),
+                                                                    type = type))
+  shiny::testServer(norm, {
+    # (none) with the simple mean
+    session$setInputs(norm_f0_var = "f0_corrected", norm_speaker_var = "speaker",
+                      norm_tone_var = "__none__", mean_calc_method = "simple",
+                      normalisation_method = "zscore", sd_correction = TRUE,
+                      norm_time_set = "__none__", normalise_button = 1)
+    want <- normalise_f0(du, "f0_corrected", "speaker", tone = NULL, method = "zscore",
+                         mean_method = "simple")
+    expect_equal(nd()$speaker_mean, want$speaker_mean)
+    expect_equal(nd()$f0_zscore, want$f0_zscore)
+    # (none) with equal weighting: f0 is not normalised, and a toast says why
+    toasts$all <- list()
+    session$setInputs(mean_calc_method = "weighted", normalise_button = 2)
+    expect_true(any(vapply(toasts$all, function(t) identical(t$type, "warning") && grepl(
+      paste("f0 normalisation skipped: Equally weighted by each tone needs a Tone category.",
+            "Pick one, or choose Simple average."), t$text, fixed = TRUE), logical(1))))
+    # With the tone, equal weighting works, and differs on these data
+    session$setInputs(norm_tone_var = "tone", normalise_button = 3)
+    weighted <- normalise_f0(du, "f0_corrected", "speaker", tone = "tone", method = "zscore",
+                             mean_method = "weighted")
+    expect_equal(nd()$speaker_mean, weighted$speaker_mean)
+    expect_false(isTRUE(all.equal(weighted$speaker_mean, want$speaker_mean)))
+  })
+})
+
 test_that("the Tone menus of Visualise, Normalise and Cluster say the column is used as a factor", {
   env <- cvnc_env()
   d   <- cvnc_data()
@@ -489,7 +589,8 @@ test_that("the Tone menus of Visualise, Normalise and Cluster say the column is 
                     curated_data = NULL, curated_norm_data = NULL)
   shiny::testServer(norm, {
     ui <- output$ui_normalise
-    opts <- expect_tone_menu(ui, "norm_tone_var", d, plain_id = "norm_speaker_var")
+    opts <- expect_tone_menu(ui, "norm_tone_var", d, lead = c("(none)" = "__none__"),
+                             plain_id = "norm_speaker_var")
     expect_identical(names(opts)[opts == "tone"], "tone {character \u2192 factor}")
     expect_identical(cvnc_selected(ui, "norm_tone_var"), "tone")
   })

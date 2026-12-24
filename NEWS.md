@@ -1,5 +1,102 @@
 # shinytone (development version)
 
+* One numeral per syllable, without editing the file. When Normalise
+  normalises time by a tier, it now also adds `<tier>_position`, which
+  splits each token by syllable (`w01_1`, `w01_2`), and `<tier>_tone`,
+  which does the same for the tone (`T1T4_1`, `T1T4_2`). Both are made from
+  the token and tone columns that tab uses (`normalise_time_landmarks(tone
+  = )`), `<tier>_tone` only when a Tone category is set. The token and
+  tone columns stay as they are. A column already named `<tier>_position`
+  or `<tier>_tone` is made again, as on a second run of Normalise, and the
+  toast then says "Made" or "Remade". With `<tier>_t01` as
+  the time, these two in the Token ID and Tone menus give one contour, and
+  one numeral, for each syllable of each tone pattern, in Summarise and in
+  a GAMM or GCA fit. Neither column is written over the token or tone
+  column, or over the labels of a tier (a file extracted with 1.1.0 or
+  earlier from a tier named `syllable tone` next to a tier named
+  `syllable` has them as `syllable_tone`).
+  Normalise then keeps the column and says so. A box of steps in the
+  Summarise guide shows the route with a small example table.
+* Summarise puts the syllables of each word back together. With a Tone
+  whose labels give each syllable's place in its word, as `<tier>_tone`
+  does (`T1T4_1`, `T1T4_2`), and one syllable per token, as in
+  `<tier>_position`, a new table gives each word tone with its syllables'
+  numerals joined in order (T1T4 as 55-51), in both methods and in tone
+  letters. A syllable in the data with no numeral, or no contour, is "?".
+  Labels are read without spaces around them, and a blank one counts as no
+  label. The table of
+  syllables below it gives the word tone and the syllable. The plot shows
+  each scale as a row of panels, one per syllable in order and edge to
+  edge, with each word tone in one colour, and lists each word tone's
+  joined numeral at the right. A "Word tones in the plot" menu picks which
+  word tones the plot shows: at first all of them up to 8, else the first
+  8, and at most 10 at a time, the number of colours in the plot's
+  palette. The user's picks stay when the data are converted again,
+  while any of them is there. The tables always list them all. A "Shared at each syllable"
+  table lists the numerals that two or more word tones share at the same
+  syllable, by each method, and the syllable table outlines them. Where
+  the tones of that syllable differ, the share may point to a merger, as
+  in tone sandhi. The CSV adds the word tone, the syllable and the joined
+  numerals, and the R code adds the step that joins them and lists the
+  shared numerals. This also works with GAMM and GCA predictions fit on
+  such a Tone where each syllable's curve runs from 0 to 1: on the tier's
+  own `<tier>_t01`, or with one syllable per token on a time the fit
+  rescales per token, or on a 0-1 column that runs from 0 to 1 within each
+  syllable. The place is checked against `<tier>_i`, so labels such as
+  `tone_1` for four tones are left as they are. A fit whose labels differ
+  only in spaces has two curves for one syllable, so Summarise names the
+  labels and stops. With whole words as tokens, a token's contour
+  would take one syllable's label for the whole word, so Summarise stops
+  and says what to pick instead.
+* The GAMM and GCA tabs have a "Tones in the plot" menu above the plot of
+  predicted contours. It is empty at first, and the plot shows every tone
+  overlaid, as before. Picks show only those tones, up to 8 curves at a
+  time, the number of colours in the palette (and of GAMM's line types).
+  While all the tones fit the palette, each keeps its colour from the full
+  plot, and any of them can be picked. With word tones as the Tone
+  (`<tier>_tone`), the menu lists word tones, and a pick shows each of its
+  syllables, so past 8 curves in all, up to 4 disyllabic word tones at a
+  time. The PNG download and GAMM's R code follow the picks, while the
+  fit's tones are still in the data.
+* Summarise now stops, with a note under the Time menu, when contours on a
+  `<tier>_t01` would pool the syllables of a word. This happens with whole
+  words as tokens, or with one token per syllable and a tone that is a
+  word's own label (as `T1T4`), the same on every syllable of each word. A
+  label that monosyllables also carry, such as T1 on both syllables of a
+  reduplicated word, counts as a syllable's tone. Before, Summarise only
+  showed a toast that rows at the same time were averaged, or nothing. The
+  GAMM and GCA tabs warn in both cases. Summarise refuses predictions from
+  a fit whose tone is a word's own label, and a refusal now clears the last
+  result. One token per syllable pools them in the same way wherever each
+  syllable is put on 0 to 1: on a time that is rescaled per token, or on a
+  0-1 column such as a `token_t01` made per syllable. Summarise's own
+  means stop there too, and fits are warned of and refused. GAMM keeps
+  `<tier>_tseq` and `<tier>_tbound` in sequence, and on a 0-1 column such
+  as `time_prop` the syllables of a longer word keep their place in it,
+  so the word's own tone is a whole-word curve there. The second and later
+  syllables decide this, so that many monosyllables do not hide it. With
+  whole words as tokens on `<tier>_t01`, the GAMM and GCA tabs add the
+  warning under their notes on multisyllabic time axes.
+* Summarise says in a warning box, not a toast, why some picks give no
+  numerals. The box shows as soon as the picks are made, before *Convert
+  to Chao Digits* is clicked. It sits under the Time or Tone menu, or under
+  the Data source menu for Curated data and for a GAMM or GCA fit. A line
+  above the button points to it, and the button gives no numerals while
+  the box shows. Before, Summarise refused a GAMM fit across segments in
+  sequence with a toast after the click.
+* Normalise: the Tone category menu has a "(none)" entry, for data whose
+  tones are not known yet, such as data you will cluster to propose tone
+  categories. It is the default when no column is named like a tone.
+  Before, the menu fell back to the third column, and the speaker mean was
+  weighted by it. While the Tone is "(none)", the speaker mean defaults to
+  the simple average, with a note. A run with equal weighting by tone then
+  stops with a message, since it needs tone labels, and time normalisation
+  makes no `<tier>_tone`. `normalise_f0()` takes `tone = NULL` with
+  `mean_method = "simple"`, and says why `"weighted"` needs a tone column.
+* `compute_mean_contour()` leaves out rows with no token ID (`NA`), with a
+  message when they have f0 and a time. Before, those rows were averaged in
+  as one more token, and rows outside a tier were counted as a dropped
+  token.
 * Curate: the plot's panels keep one shape, about 1.5 times as wide as
   they are tall (a little narrower when the y tick labels are wide), with
   one panel or many (by speaker, by item, or All tones). The plot's height
@@ -20,6 +117,22 @@
   zoom and selection kept. The legend stays at the bottom of the plot,
   with or without facets; when it wraps onto more lines, the plot grows
   taller and the panels keep their size.
+* GCA and GAMM: a fit on data with one speaker no longer fails. With the
+  default settings, lme4 stopped with "grouping factors must have > 1
+  sampled level" and mgcv with "contrasts not defined for 0 degrees of
+  freedom", until the speaker terms were turned off by hand. Now, when the
+  rows with f0 have one speaker, the fit leaves out every speaker random
+  effect, *Speaker × tone* too. With one item, it leaves out every item
+  random effect. The boxes stay as they are. A note under the random
+  effects names the terms the fit leaves out and says why, and a note
+  above the results says that they are for this speaker only. *Show R
+  code* leaves out the same terms, with a comment. On the GAMM tab, this
+  note takes the place of the one that asked you to untick the item
+  options by hand, and its size warning counts only the terms the fit
+  uses. A GCA needs at least one random effect. With one item and no
+  speaker term left, the note says so and the fit does not run. That
+  happens with one speaker, with no speaker box ticked, or with
+  *Speaker × tone* as the only speaker box and fewer than 3 speakers.
 * GAMM: the box for a line type for each tone is under the title of the
   predicted tone contours, above the plot. With *Duration × tone*, the key
   gives each tone's median duration in brackets, as "2 (0.280)", in place

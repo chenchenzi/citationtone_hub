@@ -218,11 +218,92 @@ test_that("missing columns are an error; no _i means no _tseq or _tbound", {
   expect_null(normalise_time_landmarks(NULL, "time", "syllable"))
   no_i <- fx[setdiff(names(fx), "syllable_i")]
   expect_message(out <- normalise_time_landmarks(no_i, "time", "syllable"),
-                 "No syllable_i column, so syllable_tseq and syllable_tbound are not added",
+                 "No syllable_i column, so syllable_tseq, syllable_tbound and syllable_position are not added",
                  fixed = TRUE)
-  expect_false(any(c("syllable_tseq", "syllable_tbound") %in% names(out)))
+  expect_false(any(c("syllable_tseq", "syllable_tbound", "syllable_position") %in% names(out)))
+  no_i$tone <- "T1T4"
+  expect_message(out <- normalise_time_landmarks(no_i, "time", "syllable", tone = "tone"),
+                 paste("No syllable_i column, so syllable_tseq, syllable_tbound, syllable_position",
+                       "and syllable_tone are not added. They need"), fixed = TRUE)
+  expect_false("syllable_tone" %in% names(out))
+  expect_error(normalise_time_landmarks(fx, "time", "syllable", tone = "pattern"),
+               "Column(s) not found in data: pattern", fixed = TRUE)
   # Without _i, the label marks the labelled segments
   expect_equal(out$syllable_t01, lm_axes(fx)$syllable_t01)
+})
+
+test_that("normalise_time_landmarks makes each syllable a token, and its tone says its place", {
+  df <- data.frame(token = rep(c("w1", "w2"), each = 6),
+                   tone  = rep(c("T1T4", "T2T1"), each = 6),
+                   time  = rep(seq(0.01, 0.06, by = 0.01), 2),
+                   f0    = c(200, 205, 210, 190, 185, 180, 150, 160, NA, 220, 221, 222),
+                   syllable_start = rep(rep(c(0, 0.035), each = 3), 2),
+                   syllable_end   = rep(rep(c(0.035, 0.07), each = 3), 2),
+                   syllable_i     = rep(rep(1:2, each = 3), 2))
+  df$syllable_i[12] <- NA       # a row outside the tier
+  df$tone[1] <- ""              # a row with no tone
+  out <- normalise_time_landmarks(df, "time", "syllable", tone = "tone")
+  expect_identical(out$syllable_position,
+                   c(rep("w1_1", 3), rep("w1_2", 3), rep("w2_1", 3), rep("w2_2", 2), NA))
+  expect_identical(out$syllable_tone,
+                   c(NA, "T1T4_1", "T1T4_1", rep("T1T4_2", 3), rep("T2T1_1", 3),
+                     rep("T2T1_2", 2), NA))
+  # Without tone: the token per syllable only, and the time columns as before
+  out2 <- normalise_time_landmarks(df, "time", "syllable")
+  expect_false("syllable_tone" %in% names(out2))
+  expect_identical(out2$syllable_position, out$syllable_position)
+  expect_identical(out2[c("syllable_t01", "syllable_tseq", "syllable_tbound")],
+                   out[c("syllable_t01", "syllable_tseq", "syllable_tbound")])
+  # A factor tone and a numeric token are read as text
+  df$tone <- factor(df$tone); df$token <- rep(1:2, each = 6)
+  out3 <- normalise_time_landmarks(df, "time", "syllable", tone = "tone")
+  expect_identical(out3$syllable_position[c(1, 4, 7)], c("1_1", "1_2", "2_1"))
+  expect_identical(out3$syllable_tone, out$syllable_tone)
+  # One numeral per syllable from these columns. The row outside the tier
+  # has no token, and is not reported as a dropped token
+  expect_no_message(mc <- compute_mean_contour(out, token = "syllable_position", f0 = "f0",
+                                               time = "syllable_t01", tone = "syllable_tone"),
+                    message = "Dropped")
+  expect_identical(unique(mc$tone), c("T1T4_1", "T1T4_2", "T2T1_1", "T2T1_2"))
+})
+
+test_that("normalise_time_landmarks keeps a column it would write over", {
+  df <- data.frame(token = rep("w1", 6), tone = "T1T4",
+                   time = seq(0.01, 0.06, by = 0.01), f0 = c(200, 205, 210, 190, 185, 180),
+                   syllable_start = rep(c(0, 0.035), each = 3),
+                   syllable_end   = rep(c(0.035, 0.07), each = 3),
+                   syllable_i     = rep(1:2, each = 3))
+  # The tone column itself, one label per syllable
+  st <- transform(df, syllable_tone = rep(c("T1", "T4"), each = 3))
+  expect_message(out <- normalise_time_landmarks(st, "time", "syllable", tone = "syllable_tone"),
+                 "syllable_tone is not made, since that is the token or tone column. It is kept as it is.",
+                 fixed = TRUE)
+  expect_identical(out$syllable_tone, st$syllable_tone)
+  expect_identical(out$syllable_position, rep(c("w1_1", "w1_2"), each = 3))
+  # The labels of a tier named "syllable tone", as extracted before
+  tt <- transform(df, syllable_tone = rep(c("H", "HL"), each = 3),
+                  syllable_tone_start = df$syllable_start, syllable_tone_end = df$syllable_end)
+  expect_message(out <- normalise_time_landmarks(tt, "time", "syllable", tone = "tone"),
+                 "since that column holds the labels of the syllable_tone tier", fixed = TRUE)
+  expect_identical(out$syllable_tone, tt$syllable_tone)
+  # The token column itself
+  sp <- transform(df, syllable_position = "a")
+  expect_message(out <- normalise_time_landmarks(sp, "time", "syllable", token = "syllable_position",
+                                                 tone = "tone"),
+                 "syllable_position is not made", fixed = TRUE)
+  expect_identical(out$syllable_position, sp$syllable_position)
+  expect_identical(out$syllable_tone, rep(c("T1T4_1", "T1T4_2"), each = 3))
+  # Any other column of that name is replaced, as the help page says
+  ot <- transform(df, syllable_tone = "old")
+  expect_no_message(out <- normalise_time_landmarks(ot, "time", "syllable", tone = "tone"))
+  expect_identical(out$syllable_tone, rep(c("T1T4_1", "T1T4_2"), each = 3))
+})
+
+test_that("tier prefixes keep clear of the per-syllable columns", {
+  expect_identical(unname(landmark_prefixes(c("syllable", "syllable_tone"))),
+                   c("syllable", "syllable_tone_2"))
+  expect_identical(unname(landmark_prefixes("syllable", reserved = "syllable_position")),
+                   "syllable_2")
 })
 
 test_that("F0 Correction output: the default f0 says to pass f0_corrected", {

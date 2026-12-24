@@ -3,7 +3,7 @@
 cjk_helpers <- function() {
   global <- system.file("app", "global.R", package = "shinytone")
   skip_if(!nzchar(global), "app not found")
-  keep <- c(".cjk_probe", ".cjk_candidates", ".text_values", "has_cjk", ".find_cjk_family",
+  keep <- c(".cjk_probe", ".cjk_candidates", ".text_values", ".is_cjk_cp", "has_cjk", ".find_cjk_family",
             "cjk_family", "cjk_font_notice", "label_family", ".plot_text", "cjk_family_theme")
   defs <- Filter(function(e) is.call(e) && identical(e[[1]], as.name("<-")) &&
                    as.character(e[[2]]) %in% keep,

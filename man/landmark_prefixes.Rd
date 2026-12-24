@@ -49,7 +49,8 @@ tier whose name is already its own prefix keeps it, and the others are
 numbered in the byte order of their names. So tiers \code{syllable}, \code{Syllable}
 and \verb{syllable!} give \code{syllable}, \code{syllable_2} and \code{syllable_3}, and a tier
 named \code{time} gives \code{time_2}. Columns made later from a prefix (\code{p_t01},
-\code{p_tseq}, \code{p_tbound}, \code{p_f0_dur}) are kept apart too.
+\code{p_tseq}, \code{p_tbound}, \code{p_f0_dur}, \code{p_position}, \code{p_tone}) are kept apart
+too.
 }
 \examples{
 landmark_prefixes(c("syllable", "Syllable (broad)", "time"))

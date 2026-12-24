@@ -404,6 +404,9 @@ test_that("GAMM: the red warning and the in-sequence note count the parts of the
                  fixed = TRUE)
     expect_match(warn, "not a valid time axis for a whole-word model", fixed = TRUE)
     expect_match(warn, "<code>token_t01</code> (whole word, syllable ratio kept)", fixed = TRUE)
+    # Each syllable is on 0-1 here, so the word's own tone pools them: the
+    # other warning too, as Summarise refuses such a fit
+    expect_match(warn, "so each tone&rsquo;s smooth would pool the syllables of its words", fixed = TRUE)
     expect_null(output$gamm_timenorm_note)
 
     # word_t01 has one part per token: a whole-token axis, so the blue note
@@ -481,6 +484,63 @@ test_that("GAMM: the red warning and the in-sequence note count the parts of the
     expect_no_match(warn, "&hellip;", fixed = TRUE)
     expect_match(guide, "so keep each token", fixed = TRUE)
     expect_no_match(guide, "fit one smooth across the whole word", fixed = TRUE)
+    # ... and the columns for one syllable at a time, in the warning, the
+    # guide and the in-sequence note
+    expect_match(warn, paste("with <code>syllable_position</code> as the Token ID and",
+                             "<code>syllable_tone</code> as the Tone category (Normalise adds both",
+                             "when it normalises time by the tier, with the tone column as its Tone",
+                             "category)"),
+                 fixed = TRUE)
+    expect_match(guide, paste("<code>&lt;syllable_tier&gt;_t01</code>, with",
+                              "<code>&lt;syllable_tier&gt;_position</code> as the Token ID and",
+                              "<code>&lt;syllable_tier&gt;_tone</code> as the Tone category."), fixed = TRUE)
+    session$setInputs(gamm_time_var = "syllable_tseq")
+    expect_match(gamm_c_html(output$gamm_timenorm_note),
+                 paste("on <code>syllable_t01</code>, with <code>syllable_position</code> as the Token ID",
+                       "and <code>syllable_tone</code> as the Tone category."),
+                 fixed = TRUE)
+    # One token per syllable, but the word's own tone: each tone's smooth
+    # would pool the word's syllables, so the other warning, and where to
+    # get the per-syllable tone (this data has none)
+    session$setInputs(gamm_time_var = "syllable_t01", gamm_token_var = "syllable_position")
+    warn <- gamm_c_html(output$gamm_multisyl_note)
+    expect_match(warn, paste("The Tone category variable is the same on every syllable of each",
+                             "word, so each tone&rsquo;s smooth would pool the syllables of its words. For one smooth per tone and syllable, pick",
+                             "<code>syllable_tone</code>, the word&rsquo;s tone with the syllable&rsquo;s",
+                             "place, as the Tone category. Normalise adds it when it normalises time by",
+                             "the syllable tier, with <code>tone</code> as its Tone category."),
+                 fixed = TRUE)
+    expect_no_match(warn, "not a valid time axis", fixed = TRUE)
+  })
+  # With the tone per syllable as the Tone, syllable_t01 is a whole-token axis: no warning
+  d2 <- normalise_time_landmarks(d, "time", "syllable", f0 = "f0", token = "token", tone = "tone")
+  shiny::testServer(gamm_c_server(d2)$server, {
+    do.call(session$setInputs, modifyList(gamm_c_fit_inputs, list(
+      gamm_f0_var = "f0", gamm_time_var = "syllable_t01", gamm_token_var = "syllable_position")))
+    # The word's tone still warns, now without where to get syllable_tone
+    warn <- gamm_c_html(output$gamm_multisyl_note)
+    expect_match(warn, "is the same on every syllable of each word", fixed = TRUE)
+    expect_no_match(warn, "Normalise adds", fixed = TRUE)
+    session$setInputs(gamm_tone_var = "syllable_tone")
+    expect_null(output$gamm_multisyl_note)
+  })
+  # The predictions carry the mark that Summarise refuses: the word's tone
+  # pools the syllables whatever the token, a tone per syllable does not
+  srv2 <- gamm_c_server(d2)
+  shiny::testServer(srv2$server, {
+    do.call(session$setInputs, modifyList(gamm_c_fit_inputs, list(
+      gamm_f0_var = "f0", gamm_time_var = "syllable_t01", gamm_token_var = "syllable_position",
+      gamm_ri_item = FALSE)))
+    suppressWarnings(session$setInputs(gamm_button = 1))
+    expect_false(is.null(srv2$pred()))
+    expect_identical(attr(srv2$pred(), "pooled"), "tone")
+    session$setInputs(gamm_tone_var = "syllable_tone")
+    suppressWarnings(session$setInputs(gamm_button = 2))
+    expect_true(all(grepl("_[12]$", srv2$pred()$tone)))
+    expect_null(attr(srv2$pred(), "pooled"))
+    session$setInputs(gamm_token_var = "token")
+    suppressWarnings(session$setInputs(gamm_button = 3))
+    expect_null(attr(srv2$pred(), "pooled"))
   })
 
   # Only the word tier: the Time menu picks word_t01, not word_tseq
@@ -697,6 +757,27 @@ test_that("GAMM: the size warning names the duration x tone terms", {
     session$setInputs(gamm_rs_type = "none")
     expect_match(gamm_c_html(output$gamm_warning),
                  "Large dataset (5,280 rows) with AR1 correction. Fitting", fixed = TRUE)
+  })
+})
+
+test_that("GAMM: with one speaker, the size warning counts only the terms the fit uses", {
+  d <- gamm_c_data()
+  d <- d[d$speaker == d$speaker[1], ]
+  big <- d[rep(seq_len(nrow(d)), ceiling(5100 / nrow(d))), ]
+  srv <- gamm_c_server(big)
+  shiny::testServer(srv$server, {
+    do.call(session$setInputs, utils::modifyList(gamm_c_fit_inputs, list(
+      gamm_rs_type = "ref_diff", gamm_ri_item = FALSE, gamm_ar1 = TRUE)))
+    # The fit leaves out the speaker smooths, so they are not "complex
+    # random effects" here
+    expect_identical(gamm_re_use()$rs_type, "none")
+    html <- gamm_c_html(output$gamm_warning)
+    expect_match(html, "rows) with AR1 correction. Fitting", fixed = TRUE)
+    expect_no_match(html, "complex random effects", fixed = TRUE)
+    # The coefficients too: as many as with no speaker smooths picked
+    coefs <- gamm_model_size()$coefs
+    session$setInputs(gamm_rs_type = "none")
+    expect_equal(gamm_model_size()$coefs, coefs)
   })
 })
 
@@ -1754,11 +1835,25 @@ test_that("GAMM: a note says when the item option does not suit the items", {
     expect_lt(mean(share), 0.25)
     for (choice in c("item", "ref_diff"))
       expect_identical(note(gamm_item_var = "fifth", gamm_rs_item = choice), "")
-    # A single item cannot have a random effect, the intercept included
-    for (choice in c("none", "item", "item_tone", "item_by_tone", "ref_diff"))
-      expect_match(note(gamm_item_var = "one", gamm_rs_item = choice, gamm_ri_item = choice == "none"),
-                   "There is only one item. In one, all tokens are the same item.", fixed = TRUE)
+    # A single item cannot have a random effect, the intercept included: the
+    # note under this one says that the fit leaves it out
+    groups <- function() {
+      x <- output$gamm_groups_note
+      if (is.null(x)) "" else gsub("[[:space:]]+", " ", gsub("<[^>]*>", "", gamm_c_html(x)))
+    }
+    out <- c(none = "Item under Random intercepts", item = "Item under Random smooths (item)",
+             item_tone = "Item \u00d7 Tone under Random smooths (item)",
+             item_by_tone = "Item by Tone under Random smooths (item)",
+             ref_diff = "Item + Item by Tone under Random smooths (item)")
+    for (choice in names(out)) {
+      expect_identical(note(gamm_item_var = "one", gamm_rs_item = choice,
+                            gamm_ri_item = choice == "none"), "")
+      expect_match(groups(), paste0("One item, so no item random effects. The rows with f0 have ",
+                                    "one value in one, and a random effect needs two or more. ",
+                                    "The fit leaves out ", out[[choice]], "."), fixed = TRUE)
+    }
     expect_identical(note(gamm_rs_item = "none", gamm_ri_item = FALSE), "")
+    expect_identical(groups(), "")
     note(gamm_item_var = "item")
     txt <- note(gamm_rs_item = "item")
     expect_match(txt, "Consider Item + Item by Tone. In item, all 2 items occur with two or more tones", fixed = TRUE)
@@ -1776,6 +1871,92 @@ test_that("GAMM: a note says when the item option does not suit the items", {
     expect_null(output$gamm_item_note)
     session$setInputs(gamm_rs_type = "speaker")
     expect_match(gamm_c_html(output$gamm_item_note), "only one tone", fixed = TRUE)
+  })
+})
+
+test_that("GAMM with one speaker leaves out every speaker term, says so, and the R code matches", {
+  skip_if_not_installed("mgcv")
+  d <- gamm_c_data()
+  d <- d[d$speaker == "S1", ]
+  csv <- tempfile("gamm_one_", fileext = ".csv")
+  utils::write.csv(d, csv, row.names = FALSE)
+  on.exit(unlink(csv), add = TRUE)
+  shiny::testServer(gamm_c_server(d)$server, {
+    squash <- function(x) gsub("[[:space:]]+", " ", gamm_c_html(x))
+    # The tab's default random smooths (Speaker + Speaker by Tone), with a
+    # speaker intercept too
+    do.call(session$setInputs, utils::modifyList(gamm_c_fit_inputs, list(
+      gamm_smooth_type = "difference", gamm_rs_type = "ref_diff", gamm_ri_speaker = TRUE,
+      gamm_ar1 = TRUE, dataset_name = sub("[.]csv$", "", csv), gamm_show_code = 1)))
+    note <- squash(output$gamm_groups_note)
+    expect_match(note, paste("One speaker, so no speaker random effects.</strong> The rows with",
+                             "f0 have one value in <code>speaker</code>, and a random effect needs",
+                             "two or more. The fit leaves out Speaker under Random",
+                             "intercepts and Speaker + Speaker by Tone under Random smooths",
+                             "(speaker). The results are for this speaker only."), fixed = TRUE)
+    expect_no_match(note, "One item", fixed = TRUE)
+    # Under the random effects, after the note on the item options
+    ui <- gamm_c_html(output$ui_gamm)
+    expect_true(regexpr('id="gamm_item_note"', ui, fixed = TRUE) <
+                  regexpr('id="gamm_groups_note"', ui, fixed = TRUE))
+    # Before a fit, the R code leaves them out too
+    left_out <- paste0("# The rows with f0 have one value in speaker, so the model has no ",
+                       "speaker\n# random effects, as in the app.\n# Fit initial model")
+    code <- gamm_c_code(output$gamm_r_code)
+    expect_match(code, left_out, fixed = TRUE)
+    expect_no_match(code, "s(time_norm, speaker", fixed = TRUE)
+    expect_no_match(code, 's(speaker, bs = "re")', fixed = TRUE)
+
+    # The fit: no mgcv error, and only the item term
+    suppressWarnings(session$setInputs(gamm_button = 1))
+    fit <- gamm_fit_obj()
+    expect_false(is.null(fit))
+    expect_identical(fit$random_smooth, "none")
+    expect_no_match(fit$formula_str, "speaker", fixed = TRUE)
+    expect_match(fit$formula_str, 's(item, bs = "re")', fixed = TRUE)
+    # Above the results, an amber note
+    html <- squash(output$gamm_summary)
+    at <- regexpr(paste("There is one speaker, so the model has no speaker random effects.",
+                        "The results are for this speaker only."), html, fixed = TRUE)
+    expect_true(at > 0)
+    expect_true(at < regexpr("Model formula:", html, fixed = TRUE))
+    expect_match(html, "background-color:#fff8e1; border-left:4px solid #e0a800;", fixed = TRUE)
+    # The R code fits the same model: the same curves
+    code <- gamm_c_code(output$gamm_r_code)
+    expect_match(code, left_out, fixed = TRUE)
+    run <- gamm_c_run(code)
+    curves <- gamm_plot_data()
+    j <- match(paste(curves$tone, round(curves$time, 10)),
+               paste(run$newdat$tone.ord, round(run$newdat$time_norm, 10)))
+    expect_equal(run$newdat$fit[j], curves$f0_predicted, tolerance = 1e-5)
+
+    # Without AR1 the comment is above the one bam() call
+    session$setInputs(gamm_ar1 = FALSE)
+    expect_match(gamm_c_code(output$gamm_r_code),
+                 sub("Fit initial model$", "Fit GAMM", left_out), fixed = TRUE)
+    # No speaker option set: no note, and no line above the results
+    session$setInputs(gamm_rs_type = "none", gamm_ri_speaker = FALSE)
+    expect_null(output$gamm_groups_note)
+    expect_no_match(gamm_c_code(output$gamm_r_code), "no speaker random effects", fixed = TRUE)
+    suppressWarnings(session$setInputs(gamm_button = 2))
+    expect_null(gamm_summary_data()$groups_note)
+    expect_no_match(squash(output$gamm_summary), "no speaker random effects", fixed = TRUE)
+  })
+
+  # One item: the fit leaves out the item intercept, and fits
+  d1 <- gamm_c_data()
+  d1$item <- "w1"
+  shiny::testServer(gamm_c_server(d1)$server, {
+    do.call(session$setInputs, utils::modifyList(gamm_c_fit_inputs, list(gamm_rs_type = "speaker",
+                                                                         gamm_ri_speaker = FALSE)))
+    expect_match(gamm_c_html(output$gamm_groups_note),
+                 "The fit leaves out Item under Random intercepts.", fixed = TRUE)
+    suppressWarnings(session$setInputs(gamm_button = 1))
+    fit <- gamm_fit_obj()
+    expect_false(is.null(fit))
+    expect_no_match(fit$formula_str, "item", fixed = TRUE)
+    expect_match(gamm_c_html(output$gamm_summary),
+                 "There is one item, so the model has no item random effects.", fixed = TRUE)
   })
 })
 
@@ -1819,7 +2000,7 @@ test_that("GAMM: the tone contour plot has a title and, when ticked, a line type
     gamm_plot_data(many)
     session$flushReact()
     expect_identical(as.character(lines(types = TRUE)$linetype), gamm_line_types[c(1:8, 1)])
-    expect_match(gamm_c_html(output$gamm_plot_options), "The line types repeat after the eighth tone.", fixed = TRUE)
+    expect_match(gamm_c_html(output$gamm_plot_options), "The line types repeat after the eighth tone, while all the tones are shown.", fixed = TRUE)
 
     # The key takes more rows only when ggplot2's own (at most five tones in
     # a row) would be wider than the saved plot. Nine tones with durations

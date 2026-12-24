@@ -242,3 +242,20 @@ test_that("an f0 column named speaker_mean is read before it is overwritten", {
   x <- c(100, 120, 140, 160)
   expect_equal(out$f0_zscore, (x - mean(x)) / sd(x))
 })
+
+test_that("normalise_f0() takes tone = NULL with the simple mean, and says why the weighted mean needs it", {
+  d <- data.frame(speaker = rep(c("a", "b"), each = 6),
+                  f0 = c(100, 110, 120, 130, 140, 150, 200, 210, 220, 230, 240, 250),
+                  tone = rep(c("T1", "T1", "T2"), 4))
+  simple <- normalise_f0(d, "f0", "speaker", tone = NULL, method = "zscore", mean_method = "simple")
+  expect_identical(simple, normalise_f0(d, "f0", "speaker", tone = "tone", method = "zscore",
+                                        mean_method = "simple"))
+  # No tone column at all: the simple mean does not read it
+  expect_identical(normalise_f0(d[, c("speaker", "f0")], "f0", "speaker", tone = NULL,
+                                method = "semitone", mean_method = "simple")$f0_st,
+                   normalise_f0(d, "f0", "speaker", method = "semitone", mean_method = "simple")$f0_st)
+  for (tn in list(NULL, NA_character_, "", c("tone", "tone")))
+    expect_error(normalise_f0(d, "f0", "speaker", tone = tn, mean_method = "weighted"),
+                 "mean_method = \"weighted\" counts each tone once, so it needs the name of a tone column",
+                 fixed = TRUE)
+})

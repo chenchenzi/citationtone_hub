@@ -372,7 +372,15 @@ test_that("Normalise stacks the syllables from the first f0 to the last in each"
     # The boundary frames without f0 take no room
     expect_true(all(is.na(out$syllable_tseq[out$time %in% c(0.095, 0.105)])))
     expect_true(all(c("time", "token", "f0_corrected", "syllable_i", "syllable_t01", "syllable_tseq",
-                      "syllable_tbound") %in% names(norm_display())))
+                      "syllable_tbound", "syllable_position", "syllable_tone") %in% names(norm_display())))
+    # Each syllable a token of its own, and its tone with its place, from the
+    # token and tone menus
+    ref2 <- normalise_time_landmarks(d, "time", "syllable", f0 = "f0_corrected", token = "token",
+                                     tone = "tone")
+    expect_identical(out$syllable_position, ref2$syllable_position)
+    expect_identical(out$syllable_tone, ref2$syllable_tone)
+    expect_identical(out$syllable_position[1:2], c("a1_1", "a1_1"))
+    expect_identical(unique(out$syllable_tone[out$token == "a2"]), c("T2_1", "T2_2"))
     msg <- vf_toasts(env)
     expect_true(any(grepl(paste("Added syllable_t01, syllable_tseq and syllable_tbound, with the tokens",
                                 "in column token. Each syllable runs from its first f0 (0) to its last f0",
@@ -380,8 +388,85 @@ test_that("Normalise stacks the syllables from the first f0 to the last in each"
                                 "1 to 2, and so on. In syllable_tbound, the TextGrid boundaries sit at 1, 2,",
                                 "and so on, and the gaps are kept. Rows before the first f0 or after the",
                                 "last are NA."), msg, fixed = TRUE)))
+    expect_true(any(grepl(paste("syllable_position and syllable_tone split the token and tone by",
+                                "syllable (a1_1, T1_1). For one Chao numeral per syllable in Summarise,",
+                                "pick them in the Token ID and Tone menus, with syllable_t01."),
+                          msg, fixed = TRUE)))
     # No message about the clock: time and the boundaries are both in seconds
     expect_false(any(vapply(env$toasts, function(t) t$type == "warning", NA)))
+  })
+})
+
+test_that("Normalise keeps a per-syllable tone column that is the Tone, and says only what it made", {
+  env <- vf_env()
+  d <- vf_norm_data()
+  d$syllable_tone <- ifelse(is.na(d$syllable_i), NA, paste0("H", d$syllable_i))
+  nd  <- shiny::reactiveVal(NULL)
+  srv <- vf_norm(env, d, list(token = "token", time = "time", f0 = "f0_corrected"), nd = nd)
+  shiny::testServer(srv, {
+    vf_norm_inputs(session, set = "syllable")
+    env$toasts <- list()
+    session$setInputs(norm_tone_var = "syllable_tone", normalise_button = 2)
+    out <- nd()
+    expect_identical(out$syllable_tone, d$syllable_tone)
+    expect_identical(out$syllable_position[1:2], c("a1_1", "a1_1"))
+    msg <- vf_toasts(env)
+    expect_true(any(grepl(paste("syllable_position splits the token by syllable (a1_1). For one Chao",
+                                "numeral per syllable in Summarise, pick it in the Token ID menu, with",
+                                "syllable_t01. syllable_tone is kept as it is, since it is the Tone",
+                                "category variable."), msg, fixed = TRUE)))
+    expect_false(any(grepl("syllable_position and syllable_tone split", msg, fixed = TRUE)))
+  })
+})
+
+test_that("Normalise keeps a per-syllable token that is the Token ID, and says it made only the tone", {
+  env <- vf_env()
+  d <- normalise_time_landmarks(vf_norm_data(), "time", "syllable", f0 = "f0_corrected",
+                                token = "token", tone = "tone")
+  d$syllable_tone <- NULL
+  nd  <- shiny::reactiveVal(NULL)
+  srv <- vf_norm(env, d, list(token = "token", time = "time", f0 = "f0_corrected"), nd = nd)
+  shiny::testServer(srv, {
+    vf_norm_inputs(session, set = "syllable")
+    env$toasts <- list()
+    session$setInputs(norm_time_token_var = "syllable_position", normalise_button = 2)
+    out <- nd()
+    expect_identical(out$syllable_position, d$syllable_position)
+    expect_identical(out$syllable_tone[1:2], c("T1_1", "T1_1"))
+    msg <- vf_toasts(env)
+    expect_true(any(grepl(paste("syllable_tone splits the tone by syllable (T1_1). For one Chao numeral",
+                                "per syllable in Summarise, pick it in the Tone menu, with syllable_t01.",
+                                "syllable_position is kept as it is, since it is the Token ID variable."),
+                          msg, fixed = TRUE)))
+  })
+})
+
+test_that("Normalise with the Tone (none) makes no <set>_tone, and says why", {
+  env <- vf_env()
+  nd  <- shiny::reactiveVal(NULL)
+  srv <- vf_norm(env, vf_norm_data(), list(token = "token", time = "time", f0 = "f0_corrected"),
+                 nd = nd)
+  shiny::testServer(srv, {
+    vf_norm_inputs(session, set = "syllable")
+    env$toasts <- list()
+    session$setInputs(norm_tone_var = "__none__", normalise_button = 2)
+    expect_true("syllable_position" %in% names(nd()))
+    expect_false("syllable_tone" %in% names(nd()))
+    msg <- vf_toasts(env)
+    expect_true(any(grepl(paste("pick it in the Token ID menu, with syllable_t01. There is no",
+                                "syllable_tone, since no Tone category is set."), msg, fixed = TRUE)))
+  })
+  # An old syllable_tone is left as it was, and the toast says so
+  d <- normalise_time_landmarks(vf_norm_data(), "time", "syllable", f0 = "f0_corrected",
+                                token = "token", tone = "tone")
+  srv <- vf_norm(env, d, list(token = "token", time = "time", f0 = "f0_corrected"), nd = nd)
+  shiny::testServer(srv, {
+    vf_norm_inputs(session, set = "syllable")
+    env$toasts <- list()
+    session$setInputs(norm_tone_var = "__none__", normalise_button = 2)
+    expect_identical(nd()$syllable_tone, d$syllable_tone)
+    expect_true(any(grepl("syllable_tone is left as it was, since no Tone category is set.",
+                          vf_toasts(env), fixed = TRUE)))
   })
 })
 
@@ -395,9 +480,12 @@ test_that("Normalise without <set>_i adds only <set>_t01, and says the clock mus
   shiny::testServer(srv, {
     vf_norm_inputs(session, set = "syllable")
     expect_true("syllable_t01" %in% names(nd()))
-    expect_false(any(c("syllable_tseq", "syllable_tbound") %in% names(nd())))
-    expect_true(any(grepl(paste("Added syllable_t01 (no syllable_i column, so no syllable_tseq or",
-                                "syllable_tbound), with the tokens in column token."),
+    expect_false(any(c("syllable_tseq", "syllable_tbound", "syllable_position", "syllable_tone") %in%
+                       names(nd())))
+    expect_false(any(grepl("syllable_position splits", vf_toasts(env), fixed = TRUE)))
+    expect_true(any(grepl(paste("Added syllable_t01 (no syllable_i column, so no syllable_tseq,",
+                                "syllable_tbound, syllable_position or syllable_tone), with the tokens",
+                                "in column token."),
                           vf_toasts(env), fixed = TRUE)))
     expect_false(any(grepl("In syllable_tbound", vf_toasts(env), fixed = TRUE)))
   })
@@ -675,7 +763,9 @@ test_that("Normalise's illustrated guide shows Token A on top and the three axes
     expect_match(g, "one GAMM smooth cannot follow an f0 jump", fixed = TRUE)
     expect_match(g, paste("To model the whole word, use <code>syllable_tbound</code> (in sequence, gap kept)",
                           "or <code>token_t01</code>, or model each syllable as its own token on",
-                          "<code>syllable_t01</code>."), fixed = TRUE)
+                          "<code>syllable_t01</code>, with <code>syllable_position</code> as the token",
+                          "and <code>syllable_tone</code> as the tone. This step adds both,",
+                          "<code>syllable_tone</code> only when a Tone category is set."), fixed = TRUE)
   })
 })
 
@@ -828,9 +918,9 @@ test_that("the Normalise table shows the new axes first, rounded, in a box that 
   shiny::testServer(srv, {
     vf_norm_inputs(session, set = "syllable")
     dt <- norm_table(norm_display(), norm_lead())
-    expect_identical(names(dt$x$data)[2:8],
+    expect_identical(names(dt$x$data)[2:10],
                      c("time", "token", "syllable_i", "syllable_t01", "syllable_tseq", "syllable_tbound",
-                       "f0_corrected"))
+                       "syllable_position", "syllable_tone", "f0_corrected"))
     expect_true(isTRUE(dt$x$options$scrollX))
     rnd <- Filter(function(cd) !is.null(cd$render), dt$x$options$columnDefs)
     digits <- vapply(rnd, function(cd) as.integer(sub(".*formatRound\\(data, (\\d+).*", "\\1", cd$render)), 1L)
@@ -844,7 +934,9 @@ test_that("the Normalise table shows the new axes first, rounded, in a box that 
     expect_equal(norm_display()$f0_corrected, d$f0_corrected)
     session$setInputs(output_filename = "out")
     dl <- utils::read.csv(output$download_data, stringsAsFactors = FALSE)
-    expect_true(all(c("syllable_t01", "syllable_tseq", "syllable_tbound") %in% names(dl)))
+    expect_true(all(c("syllable_t01", "syllable_tseq", "syllable_tbound", "syllable_position",
+                      "syllable_tone") %in% names(dl)))
+    expect_identical(dl$syllable_tone, norm_display()$syllable_tone)
     expect_equal(dl$syllable_tbound, norm_display()$syllable_tbound)
   })
 })

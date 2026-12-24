@@ -372,17 +372,51 @@ test_that("Summarise marks a tone whose contour does not reach 0 or 1 (F5)", {
     expect_match(guide, "done at the middle of the part read, halfway between <em>Start at</em> and <em>End at</em>", fixed = TRUE)
     expect_match(guide, "<em>late 0.11</em> means that only 11% of the rise or fall is done by the middle", fixed = TRUE)
     expect_match(guide, "A dash means that the tone has a turning point or moves by less than 0.5 Chao units.", fixed = TRUE)
-    expect_match(guide, "which runs from each syllable's first f0 (0) to its last f0 (1)", fixed = TRUE)
-    # One syllable per token: the guide recommends the syllable tier's _t01
-    # and no longer lists the whole-word axes
-    txt <- gsub("<[^>]*>", "", guide)
+    # One syllable per token: the guide points to the box of steps, which
+    # names the columns Normalise makes, and no longer lists the whole-word axes
+    txt <- gsub("\\s+", " ", gsub("<[^>]*>", "", guide))
     expect_match(txt, paste("One syllable per token. Each numeral describes one syllable's tone, as in",
-                            "citation tones. For multisyllabic words, use &lt;syllable_tier&gt;_t01 from",
-                            "Normalise, which runs from each syllable's first f0 (0) to its last f0 (1).",
-                            "Make each syllable its own token (the token ID plus &lt;syllable_tier&gt;_i,",
-                            "its number in the word), and label its tone with the word's tone pattern",
-                            "and its place (e.g. T1T3_1, T1T3_2). Each syllable then gets its own",
-                            "numeral, all on one range."), fixed = TRUE)
+                            "citation tones. For words of two or more syllables, each syllable needs a",
+                            "contour of its own. See Working with multisyllabic words? below."), fixed = TRUE)
+    expect_match(txt, paste("A Chao numeral, such as 55 or 214, describes the tone of one syllable."),
+                 fixed = TRUE)
+    expect_match(txt, "Pick the tier in Normalise time by. It adds syllable_t01 and the two columns above.",
+                 fixed = TRUE)
+    # The example table: per menu, the user's own column for the whole word,
+    # and the one Normalise adds, with one value per syllable
+    cells <- gsub("\\s+", " ", gsub("<[^>]*>", "|", sub(".*<table class=\"msg-eg\">(.*?)</table>.*", "\\1",
+                                                     guide)))
+    cells <- trimws(strsplit(cells, "\\|")[[1]]); cells <- cells[nzchar(cells)]
+    expect_identical(cells, c("Sidebar menu", "Each value gets", "Your column (whole word)",
+                              "Added in Normalise (per syllable)",
+                              "Token ID variable", "one contour", "token", "w01",
+                              "&#10132;", "syllable_position", "w01_1, w01_2",
+                              "Tone variable", "one numeral, from the mean of its contours", "tone",
+                              "T1T4", "&#10132;", "syllable_tone", "T1T4_1, T1T4_2"))
+    expect_match(txt, paste("Your token and tone columns name the whole word, and they stay as they are.",
+                            "When you normalise time by the syllable tier in the Normalise tab, two more",
+                            "columns are added that split them by syllable. For one word, w01, of tone",
+                            "T1T4:"), fixed = TRUE)
+    # The tab's name is a chip, as in the steps
+    expect_match(guide, 'in the\\s+<span class="msg-tab">Normalise</span>\\s+tab, two more columns')
+    expect_match(txt, paste("For one numeral per syllable, pick the added columns in these two menus, in",
+                            "place of your own. With w01 as the Token ID, both syllables would form one",
+                            "contour. With T1T4 as the Tone, the first and second syllables of every T1T4",
+                            "word would be averaged together into one numeral. With syllable_tone, T1T4_1",
+                            "(every first syllable) and T1T4_2 (every second syllable) each get a numeral",
+                            "of their own, such as 55 and 51. Summarise then joins them, so the table gives",
+                            "T1T4 as 55-51 and the plot shows its syllables in sequence. The number after",
+                            "the tone is the syllable's place in the word, not its tone."),
+                 fixed = TRUE)
+    expect_match(txt, paste("If your file already gives each syllable its own tone (T1, then T4), you can",
+                            "pick that column as the Tone variable instead."), fixed = TRUE)
+    expect_match(txt, paste("Each syllable gets its own Chao numeral, such as 55 for T1T4_1 and 51 for",
+                            "T1T4_2, and the word tone reads 55-51."), fixed = TRUE)
+    expect_match(txt, paste("fit one GAMM on syllable_t01, with syllable_position as the Token ID variable",
+                            "and syllable_tone as the Tone category variable."), fixed = TRUE)
+    expect_match(txt, "Summarise cannot read numerals from such a fit, since a Chao numeral describes one syllable.",
+                 fixed = TRUE)
+    expect_match(guide, '<details class="msg-route">', fixed = TRUE)
     expect_no_match(txt, "is read as one contour", fixed = TRUE)
     expect_no_match(txt, "&lt;tier&gt;", fixed = TRUE)
     # time_prop is used as it is: the contours start at its second point
@@ -517,7 +551,7 @@ test_that("the averaged-ties toast writes a large count of tokens with a separat
   expect_match(env$toasts[[1]], "as <tier>_t01 does at each syllable of a word.", fixed = TRUE)
 })
 
-test_that("Summarise refuses a GAMM fit across syllables in sequence, with a warning", {
+test_that("Summarise refuses a GAMM fit across syllables in sequence, with a box", {
   env <- sum_app_env()
   rec <- new.env()
   rec$toasts <- list()
@@ -538,25 +572,30 @@ test_that("Summarise refuses a GAMM fit across syllables in sequence, with a war
     session$setInputs(sum_source = "gamm", sum_boundary_tol = 0.1, sum_turn_threshold = 0.5,
                       sum_button = 1)
     expect_null(sum_result())
-    expect_length(rec$toasts, 1)
-    expect_identical(rec$toasts[[1]]$type, "warning")
-    expect_identical(rec$toasts[[1]]$text,
-                     paste("Chao numerals describe one syllable's contour, and this",
-                           "GAMM was fit across 2 segments in sequence.",
-                           "For one numeral per syllable, model each syllable as its own",
-                           "token on <syllable_tier>_t01 (see the guide)."))
-    expect_no_match(rec$toasts[[1]]$text, "stacked", fixed = TRUE)
-    # One segment (a GAMM on <tier>_t01 or token_t01): numerals, no toast
+    # No toast: a box under the Data source menu says why, and a line by
+    # the button points to it
+    expect_length(rec$toasts, 0)
+    note <- sum_html(output$sum_fit_note)
+    expect_match(note, paste("Chao numerals describe one syllable's contour, and this",
+                             "GAMM was fit across 2 segments in sequence.",
+                             "For one numeral per syllable, model each syllable on",
+                             "&lt;syllable_tier&gt;_t01, with &lt;syllable_tier&gt;_position as the",
+                             "Token ID and &lt;syllable_tier&gt;_tone as the Tone category (see the",
+                             "guide)."), fixed = TRUE)
+    expect_no_match(note, "stacked", fixed = TRUE)
+    expect_match(sum_html(output$sum_run_note), "Convert gives no numerals while the warning above shows.", fixed = TRUE)
+    # One segment (a GAMM on <tier>_t01 or token_t01): numerals, no box
     pred$time <- pred$time / 2
     attr(pred, "time_axis") <- "sequential"
     attr(pred, "n_segments") <- 1L
     gamm(pred)
-    rec$toasts <- list()
+    session$flushReact()
+    expect_null(output$sum_fit_note)
+    expect_null(output$sum_run_note)
     session$setInputs(sum_button = 2)
     expect_false(is.null(sum_result()))
     expect_identical(sum_result()$tone, c("T1", "T2"))
-    expect_false(any(grepl("segments in sequence", vapply(rec$toasts, function(t) t$text, ""),
-                           fixed = TRUE)))
+    expect_length(rec$toasts, 0)
   })
 })
 
@@ -850,5 +889,848 @@ test_that("Summarise names the shape from the numeral the user chooses", {
     expect_identical(int$`Int Numeral`, ref$`Int Numeral`)
     expect_match(sum_html(output$summarise_summary), "from interval", fixed = TRUE)
     expect_match(run_shape()[2], "chao_summary$interval", fixed = TRUE)
+  })
+})
+
+# Two-syllable words, one speaker: T1T4 is high level then falling, T2T1
+# rising then high level. Each syllable has 11 frames; the boundary has none.
+# Four words of each pattern: by default T1T4 and T2T1, whose syllables share
+# no numeral
+sum_disyl_fixture <- function(pats = c("T1T4", "T2T1")) {
+  set.seed(5)
+  shp <- list(T1 = function(t) 250 + 0 * t, T4 = function(t) 250 - 130 * t,
+              T2 = function(t) 160 + 90 * t^2)
+  d <- do.call(rbind, lapply(seq_len(4 * length(pats)), function(w) {
+    pat <- pats[(w - 1) %/% 4 + 1]
+    do.call(rbind, lapply(1:2, function(i) {
+      u <- seq(0, 1, length.out = 11)
+      data.frame(token = sprintf("w%02d", w), tone = pat, speaker = "S1",
+                 time = 0.25 * (i - 1) + 0.2 * u,
+                 f0 = shp[[substr(pat, 2 * i - 1, 2 * i)]](u) + stats::rnorm(11, sd = 1),
+                 syllable = c("ma", "ba")[i], syllable_start = c(0, 0.22)[i],
+                 syllable_end = c(0.22, 0.47)[i], syllable_i = i, stringsAsFactors = FALSE)
+    }))
+  }))
+  normalise_time_landmarks(d, "time", "syllable", f0 = "f0", token = "token", tone = "tone")
+}
+
+test_that("Summarise reads one numeral per syllable, and stops on whole words on syllable_t01", {
+  env <- sum_app_env()
+  d <- sum_disyl_fixture()
+  norm <- shiny::reactiveVal(d)
+  srv <- sum_bind(env, dataset = shiny::reactiveVal(d), normalised_data = norm)
+  shiny::testServer(srv, {
+    # Whole words on syllable_t01: the note under the Time menu, and Run stops
+    session$setInputs(sum_source = "raw_hz", sum_raw_token_var = "token", sum_raw_f0_var = "f0",
+                      sum_raw_time_var = "syllable_t01", sum_raw_tone_var = "tone",
+                      sum_raw_speaker_var = ".none", sum_boundary_tol = 0.1,
+                      sum_turn_threshold = 0.5)
+    note <- sum_html(output$sum_raw_t01_note)
+    expect_match(note, paste("<code>syllable_t01</code> starts again at 0 in each syllable, but some",
+                             "tokens hold several syllables, so their contours would be mixed into",
+                             "one. Pick <code>syllable_position</code> as the Token ID and",
+                             "<code>syllable_tone</code> as the Tone."), fixed = TRUE)
+    expect_no_match(note, "<code>token</code>", fixed = TRUE)
+    expect_no_match(note, "Normalise adds", fixed = TRUE)
+    expect_match(sum_html(output$sum_run_note), "Convert gives no numerals while the warning above shows.", fixed = TRUE)
+    env$toasts <- list()
+    session$setInputs(sum_button = 1)
+    expect_null(sum_result())
+    expect_length(env$toasts, 0)
+    # One token per syllable, but the word's own tone: each tone would pool
+    # the word's syllables, so a note of its own, and Run stops
+    session$setInputs(sum_raw_token_var = "syllable_position")
+    note <- sum_html(output$sum_raw_t01_note)
+    expect_match(note, paste("The Tone variable is the same on every syllable of each word, so",
+                             "each tone&rsquo;s contour would pool the syllables of its words. For one",
+                             "numeral per syllable, pick <code>syllable_tone</code>, the word&rsquo;s",
+                             "tone with the syllable&rsquo;s place, as the Tone."), fixed = TRUE)
+    expect_no_match(note, "T1T4", fixed = TRUE)
+    expect_match(sum_html(output$sum_run_note), "Convert gives no numerals while the warning above shows.", fixed = TRUE)
+    env$toasts <- list()
+    session$setInputs(sum_button = 2)
+    expect_null(sum_result())
+    expect_length(env$toasts, 0)
+    # A tone per syllable (T1, then T4) is not the word's label: no note
+    d1 <- d; d1$tone_syl <- ifelse(is.na(d1$syllable_i), NA,
+                                   substr(d1$tone, 2 * d1$syllable_i - 1, 2 * d1$syllable_i))
+    expect_null(sum_t01_mixed(d1, "syllable_t01", "syllable_position", "tone_syl"))
+    expect_identical(as.vector(sum_t01_mixed(d1, "syllable_t01", "syllable_position", "tone")), "tone")
+    # One token per syllable and its tone with its place: no note, one numeral per syllable
+    session$setInputs(sum_raw_tone_var = "syllable_tone")
+    expect_null(output$sum_raw_t01_note)
+    session$setInputs(sum_button = 3)
+    expect_identical(sum_result()$tone, c("T1T4_1", "T1T4_2", "T2T1_1", "T2T1_2"))
+    # T1 high level, T4 falling, T2 rising, T1 high level, on one range
+    expect_identical(sum_result()$refline, c("55", "51", "35", "55"))
+    # The whole word on syllable_tseq is not a 0-1 axis of one syllable,
+    # but it is not this note's case either
+    session$setInputs(sum_raw_token_var = "token", sum_raw_time_var = "syllable_tseq")
+    expect_null(output$sum_raw_t01_note)
+    # The Normalised f0 source: the same note; without the columns, where to get them
+    nd <- d[setdiff(names(d), c("syllable_position", "syllable_tone"))]
+    norm(nd)
+    session$setInputs(sum_source = "normalised", sum_norm_token_var = "token",
+                      sum_norm_f0_var = "f0", sum_norm_time_var = "syllable_t01",
+                      sum_norm_tone_var = "tone")
+    note <- sum_html(output$sum_norm_t01_note)
+    expect_match(note, "hold several syllables, so their contours would be mixed into one.",
+                 fixed = TRUE)
+    expect_match(note, paste("Normalise adds <code>syllable_position</code> and",
+                             "<code>syllable_tone</code> when it normalises time by the syllable tier,",
+                             "with <code>tone</code> as its Tone category."),
+                 fixed = TRUE)
+    session$setInputs(sum_button = 4)
+    expect_null(sum_result())
+    # Without syllable_i, Normalise cannot add them: the note says what they need
+    ni <- nd[setdiff(names(nd), "syllable_i")]
+    norm(ni)
+    session$flushReact()
+    note <- sum_html(output$sum_norm_t01_note)
+    expect_match(note, paste("<code>syllable_position</code> and <code>syllable_tone</code> need each",
+                             "syllable&rsquo;s number in the word, <code>syllable_i</code>, which F0",
+                             "Extraction adds with the tier."), fixed = TRUE)
+    expect_no_match(note, "Normalise adds", fixed = TRUE)
+  })
+})
+
+test_that("Summarise refuses a GCA or GAMM fit whose tones pool the syllables of a word", {
+  env <- sum_app_env()
+  d <- sum_disyl_fixture()
+  gamm_pred <- shiny::reactiveVal(NULL); gca_pred <- shiny::reactiveVal(NULL)
+  norm <- shiny::reactiveVal(d)
+  srv <- sum_bind(env, dataset = shiny::reactiveVal(d), normalised_data = norm,
+                  gamm_pred_data = gamm_pred, gca_pred_data = gca_pred)
+  shiny::testServer(srv, {
+    # Summarise's own means (sum_t01_mixed(), as t01_pooled(), global.R):
+    # whole words as tokens mix, whatever the tone, since a token has one
+    # tone; one token per syllable mixes with the word's tone
+    expect_identical(as.vector(sum_t01_mixed(d, "syllable_t01", "token", "tone")), "token")
+    expect_identical(as.vector(sum_t01_mixed(d, "syllable_t01", "token", "syllable_tone")), "token")
+    expect_identical(as.vector(sum_t01_mixed(d, "syllable_t01", "syllable_position", "tone")), "tone")
+    expect_null(sum_t01_mixed(d, "syllable_t01", "syllable_position", "syllable_tone"))
+    expect_null(sum_t01_mixed(d, "syllable_tseq", "token", "tone"))
+    # compute_mean_contour() rescales each token as GCA does, so one token
+    # per syllable with the word's tone pools on raw time and on a
+    # <set>_tseq too, named by the set's <set>_t01; whole words do not
+    for (tv in c("time", "syllable_tseq")) {
+      why <- sum_t01_mixed(d, tv, "syllable_position", "tone")
+      expect_identical(as.vector(why), "tone")
+      expect_identical(attr(why, "col"), "syllable_t01")
+    }
+    expect_null(sum_t01_mixed(d, "time", "token", "tone"))
+    expect_null(sum_t01_mixed(d, "time", "syllable_position", "syllable_tone"))
+    env$toasts <- list()
+    session$setInputs(sum_source = "normalised", sum_norm_token_var = "syllable_position",
+                      sum_norm_f0_var = "f0", sum_norm_time_var = "time",
+                      sum_norm_tone_var = "tone", sum_boundary_tol = 0.1,
+                      sum_turn_threshold = 0.5, sum_button = 1)
+    expect_null(sum_result())
+    expect_length(env$toasts, 0)
+    expect_match(sum_html(output$sum_norm_t01_note), "is the same on every syllable of each word",
+                 fixed = TRUE)
+    expect_match(sum_html(output$sum_norm_t01_note), "<code>syllable_tone</code>", fixed = TRUE)
+    expect_match(sum_html(output$sum_run_note), "Convert gives no numerals while the warning above shows.", fixed = TRUE)
+    # The marks of a fit (t01_fit_pooled()): one curve per tone, so only the
+    # tone counts, with whole words as tokens too
+    expect_identical(env$t01_fit_pooled(d, "syllable_t01", "token", "tone"), "tone")
+    expect_null(env$t01_fit_pooled(d, "syllable_t01", "token", "syllable_tone"))
+    expect_identical(env$t01_fit_pooled(d, "syllable_t01", "syllable_position", "tone"), "tone")
+    expect_null(env$t01_fit_pooled(d, "syllable_t01", "syllable_position", "syllable_tone"))
+    # A good result first, which a refusal must clear
+    session$setInputs(sum_source = "normalised", sum_norm_token_var = "syllable_position",
+                      sum_norm_f0_var = "f0", sum_norm_time_var = "syllable_t01",
+                      sum_norm_tone_var = "syllable_tone", sum_boundary_tol = 0.1,
+                      sum_turn_threshold = 0.5, sum_button = 2)
+    expect_false(is.null(sum_result()))
+    # A stand-in for the predictions: a level and a rising tone on 0-1,
+    # marked as the tabs mark them
+    tt <- seq(0, 1, length.out = 21)
+    p <- data.frame(time = c(tt, tt), tone = rep(c("T1T4", "T2T1"), each = 21),
+                    f0_predicted = c(rep(200, 21), 150 + 50 * tt))
+    attr(p, "pooled") <- "tone"
+    gamm_pred(p); gca_pred(p)
+    n <- 2
+    for (src in c("gamm", "gca")) {
+      env$toasts <- list()
+      n <- n + 1
+      session$setInputs(sum_source = src, sum_button = n)
+      expect_null(sum_result())
+      expect_length(env$toasts, 0)
+      expect_match(sum_html(output$sum_fit_note),
+                   sprintf(paste("and each tone in this %s pools the syllables of its words.",
+                                 "For one numeral per syllable, fit it again on",
+                                 "&lt;syllable_tier&gt;_t01 with a Tone category that labels each",
+                                 "syllable on its own"), toupper(src)), fixed = TRUE)
+      expect_match(sum_html(output$sum_run_note), "Convert gives no numerals while the warning above shows.", fixed = TRUE)
+      # Back to a good result before the next refusal
+      session$setInputs(sum_source = "normalised", sum_button = n + 10)
+      expect_false(is.null(sum_result()))
+    }
+    # An unmarked fit converts
+    attr(p, "pooled") <- NULL
+    gamm_pred(p)
+    session$setInputs(sum_source = "gamm", sum_button = 30)
+    expect_identical(sum_result()$tone, c("T1T4", "T2T1"))
+    # A GAMM on a sequential axis is refused, and clears the last result too
+    attr(p, "time_axis") <- "sequential"; attr(p, "n_segments") <- 2L
+    gamm_pred(p)
+    session$setInputs(sum_button = 31)
+    expect_null(sum_result())
+  })
+})
+
+test_that("t01_word_tone() tells a word's label from a syllable's, and reads each syllable's majority tone", {
+  env <- sum_app_env()
+  mk <- function(words) do.call(rbind, lapply(seq_along(words), function(w) {
+    tn <- words[[w]]
+    do.call(rbind, lapply(seq_along(tn), function(i)
+      data.frame(token = sprintf("w%02d_%d", w, i), syllable_i = i, tone = tn[i],
+                 syllable_t01 = seq(0, 1, 0.25))))
+  }))
+  wt <- function(d, token = "token") env$t01_word_tone(d, "syllable_t01", token, "tone")
+  # Word labels on disyllables: TRUE
+  w <- mk(list(c("T1T4", "T1T4"), c("T2T3", "T2T3"), "T1", "T2"))
+  expect_true(wt(w))
+  # One word tone pattern only: TRUE as well
+  expect_true(wt(mk(list(c("T1T4", "T1T4"), c("T1T4", "T1T4")))))
+  # One stray row in a syllable does not change its tone
+  w2 <- w; w2$tone[w2$token == "w02_1"][1] <- "T1T4"
+  expect_true(wt(w2))
+  # Per-syllable labels: a word whose syllables differ, so FALSE
+  expect_false(wt(mk(list(c("T1", "T4"), c("T2", "T2"), "T3"))))
+  # A reduplicated word whose label monosyllables also carry: a syllable's tone
+  expect_false(wt(mk(list("T1", "T2", "T3", "T4", c("T1", "T1")))))
+  # Only monosyllables: FALSE
+  expect_false(wt(mk(list("T1", "T2"))))
+  # Whole words as tokens (no _<i> ending): the word is the token
+  w3 <- w; w3$token <- sub("_[0-9]+$", "", w3$token)
+  expect_true(wt(w3))
+  w4 <- w3; w4$tone <- ifelse(w4$tone == "T1T4", ifelse(w4$syllable_i == 1, "T1", "T4"), w4$tone)
+  w4$tone[w4$tone == "T2T3"] <- ifelse(w4$syllable_i[w4$tone == "T2T3"] == 1, "T2", "T3")
+  expect_false(wt(w4))
+  # A syllable with no f0 (no time) or no tone still counts as a part, so a
+  # word with one such syllable is no monosyllable
+  wv <- w; wv$syllable_t01[wv$token %in% c("w01_2", "w02_2")] <- NA
+  expect_true(wt(wv))
+  wv <- w; wv$tone[wv$token %in% c("w01_2", "w02_2")] <- ""
+  expect_true(wt(wv))
+  # A word whose only syllable is the second has two
+  ws <- w[w$token != "w01_1" & w$token != "w02_1", ]
+  expect_true(wt(ws))
+  # A blank token is left out, without an error
+  wb <- w; wb$token[wb$token == "w01_1"] <- ""
+  expect_true(wt(wb))
+  w3b <- w; w3b$token <- sub("_[0-9]+$", "", w3b$token); w3b$token[w3b$token == "w01"] <- ""
+  expect_true(wt(w3b))
+  # Per-syllable tokens named in another way (syl001, w01-1) do not say their
+  # word, so there is no verdict, even with a tone found only on second
+  # syllables (a neutral tone) or labels with the place (T1T4-1)
+  wn <- mk(list(c("T1", "T0"), c("T4", "T0"), "T2", "T3"))
+  wn$token <- sprintf("syl%03d", match(wn$token, unique(wn$token)))
+  expect_false(wt(wn))
+  expect_null(env$t01_pooled(wn, "syllable_t01", "token", "tone"))
+  expect_null(env$t01_fit_pooled(wn, "syllable_t01", "token", "tone"))
+  wd <- mk(list(c("T1T4-1", "T1T4-2"), c("T2T3-1", "T2T3-2"), "T1-1"))
+  wd$token <- sub("_", "-", wd$token)
+  expect_false(wt(wd))
+  # Part numbers as text with a leading zero, as a script may leave them:
+  # w01_1 still ends in its part number
+  wz <- w; wz$syllable_i <- sprintf("%02d", wz$syllable_i)
+  expect_true(wt(wz))
+  wz2 <- wz; wz2$tone <- paste0(wz2$tone, "_", as.integer(wz2$syllable_i))
+  expect_false(wt(wz2))
+  # The note names no example label (labels vary from file to file) and no
+  # column in its first sentence
+  m <- mk(list("T1", c("T1", "T1"), c("T1T4", "T1T4"), c("T2T3", "T2T3")))
+  expect_true(wt(m))
+  txt <- env$t01_tone_text(m, "syllable_t01", "token", "tone", html = FALSE)
+  expect_match(txt, "The Tone variable is the same on every syllable of each word, so", fixed = TRUE)
+  expect_no_match(txt, "(as ", fixed = TRUE)
+  # Column and tier names from the data are escaped in the HTML: the tone
+  # column, and the tier's name in its unit word
+  mh <- m; names(mh)[names(mh) == "tone"] <- "t<b>"
+  html <- env$t01_tone_text(mh, "syllable_t01", "token", "t<b>")
+  expect_match(html, "<code>t&lt;b&gt;</code>", fixed = TRUE)
+  expect_no_match(html, "<b>", fixed = TRUE)
+  html <- env$t01_tone_text(m, "s<b>_t01", "token", "tone")
+  expect_match(html, "every s&lt;b&gt; part of each word", fixed = TRUE)
+  expect_no_match(html, "<b>", fixed = TRUE)
+  # When the parts are words, they make up an utterance
+  expect_match(env$t01_tone_text(m, "word_t01", "token", "tone", html = FALSE),
+               "is the same on every word of each utterance, so each tone's contour would pool the",
+               fixed = TRUE)
+  # Plurals: nuclei and feet
+  expect_identical(env$set_unit_plural("nucleus"), "nuclei")
+  expect_identical(env$set_unit_plural("foot"), "feet")
+  expect_identical(env$set_unit_plural("syllable"), "syllables")
+  expect_identical(env$set_unit_plural("phone part"), "phone parts")
+  expect_match(txt, paste("pick syllable_tone, the word's tone with the syllable's place, as the Tone.",
+                          "Normalise adds it when it normalises time by the syllable tier, with tone",
+                          "as its Tone category."), fixed = TRUE)
+})
+
+test_that("word tones: labels that give each syllable's place, split and joined", {
+  env <- sum_app_env()
+  d <- sum_disyl_fixture()
+  # Normalise's <tier>_tone follows <tier>_i: word tones. The word's own tone does not.
+  expect_true(env$word_tone_labels(d, "syllable_tone"))
+  expect_false(env$word_tone_labels(d, "tone"))
+  expect_false(env$word_tone_labels(d, "no_such_column"))
+  expect_false(env$word_tone_labels(NULL, "syllable_tone"))
+  # One-syllable words only: no word has two places
+  expect_false(env$word_tone_labels(data.frame(tone = c("T1_1", "T2_1"), syllable_i = 1), "tone"))
+  # Labels that only look alike (tone_1 to tone_4) do not follow a <set>_i
+  expect_false(env$word_tone_labels(data.frame(tone = c("tone_1", "tone_4", "tone_2"), syllable_i = 1),
+                                    "tone"))
+  # Zero-padded places count as numbers
+  expect_true(env$word_tone_labels(data.frame(tone = c("T1T4_01", "T1T4_02"), syllable_i = 1:2), "tone"))
+
+  parts <- env$split_word_tones(c("T1T4_2", "T1T4_1", "T3", NA, ""))
+  expect_identical(parts$tone, c("T1T4_2", "T1T4_1", "T3"))
+  expect_identical(parts$word, c("T1T4", "T1T4", "T3"))
+  expect_identical(parts$part, c(2L, 1L, 1L))
+
+  # A syllable with no numeral is "?", and its place is listed
+  w <- env$join_word_numerals(env$split_word_tones(c("T2T1_1", "T2T1_2", "T1T4_1", "T1T4_2")),
+                              tone = c("T1T4_1", "T1T4_2", "T2T1_1"),
+                              refline = c("55", "51", "25"), interval = c("55", "51", "35"))
+  expect_identical(w$word, c("T1T4", "T2T1"))
+  expect_identical(w$refline, c("55-51", "25-?"))
+  expect_identical(w$interval, c("55-51", "35-?"))
+  expect_identical(w$missing, c("", "2"))
+  expect_identical(w$n, c(2L, 2L))
+  expect_match(w$ref_letters[2], " ?", fixed = TRUE)
+})
+
+test_that("Summarise joins each word tone's numerals and lists its syllables under it", {
+  env <- sum_app_env()
+  d <- sum_disyl_fixture()
+  srv <- sum_bind(env, dataset = shiny::reactiveVal(d), normalised_data = shiny::reactiveVal(d))
+  shiny::testServer(srv, {
+    session$setInputs(sum_source = "normalised", sum_norm_token_var = "syllable_position",
+                      sum_norm_f0_var = "f0", sum_norm_time_var = "syllable_t01",
+                      sum_norm_tone_var = "syllable_tone", sum_boundary_tol = 0.1,
+                      sum_turn_threshold = 0.5, sum_button = 1)
+    res <- sum_result()
+    expect_identical(res$word_tone, c("T1T4", "T1T4", "T2T1", "T2T1"))
+    expect_identical(res$syllable, c(1L, 2L, 1L, 2L))
+    w <- sum_params()$words
+    expect_identical(w$word, c("T1T4", "T2T1"))
+    expect_identical(w$refline, c("55-51", "25-55"))
+    expect_identical(w$interval, c("55-51", "25-55"))
+    html <- sum_html(output$summarise_summary)
+    expect_match(html, "Word tones:", fixed = TRUE)
+    expect_match(html, "Each syllable:", fixed = TRUE)
+    expect_match(html, "55-51", fixed = TRUE)
+    expect_match(html, 'rowspan="2"', fixed = TRUE)
+    expect_match(html, "give each syllable's place in its word, such as T1T4_1", fixed = TRUE)
+    # No syllable shares a numeral here: no table of shares, no outline
+    expect_no_match(html, "Shared at each syllable", fixed = TRUE)
+    expect_no_match(html, "chao-shared", fixed = TRUE)
+
+    # The menu over the plot: both word tones, no note for so few
+    pick <- sum_html(output$sum_word_pick)
+    expect_match(pick, "Word tones in the plot", fixed = TRUE)
+    expect_match(pick, '"maxItems":10', fixed = TRUE)
+    expect_error(output$sum_word_pick_note)
+    expect_identical(sum_word_show(), c("T1T4", "T2T1"))
+    session$setInputs(sum_plot_words = "T2T1")
+    expect_identical(sum_word_show(), "T2T1")
+    expect_identical(sum_plot_data()$words$show, "T2T1")
+    # The plot draws, syllables in sequence, at the height for word tones
+    png <- tempfile(fileext = ".png")
+    grDevices::png(png, width = 980, height = 800)
+    expect_no_error(draw_sum_plot())
+    grDevices::dev.off()
+    session$setInputs(sum_plot_words = character(0))
+    expect_identical(sum_word_show(), c("T1T4", "T2T1"))
+
+    # The CSV: each word tone's joined numerals on its syllables' rows
+    tab <- utils::read.csv(output$sum_download_csv, check.names = FALSE, stringsAsFactors = FALSE)
+    expect_true(all(c("Word tone", "Syllable", "Word Ref Numeral", "Word Int Numeral") %in% names(tab)))
+    expect_identical(tab[["Word Ref Numeral"]], c("55-51", "55-51", "25-55", "25-55"))
+
+    # The R code joins them too, and lists the shared numerals
+    session$setInputs(sum_show_code = 1)
+    code <- sum_html(output$summarise_r_code)
+    expect_match(code, "Step 6: Word tones", fixed = TRUE)
+    expect_match(code, "Shared at each syllable", fixed = TRUE)
+  })
+})
+
+test_that("Summarise lists and outlines the numerals word tones share at a syllable", {
+  env <- sum_app_env()
+  # T1T1 shares its first syllable with T1T4 (55) and its second with T2T1 (55)
+  d <- sum_disyl_fixture(c("T1T4", "T2T1", "T1T1"))
+  srv <- sum_bind(env, dataset = shiny::reactiveVal(d), normalised_data = shiny::reactiveVal(d))
+  shiny::testServer(srv, {
+    session$setInputs(sum_source = "normalised", sum_norm_token_var = "syllable_position",
+                      sum_norm_f0_var = "f0", sum_norm_time_var = "syllable_t01",
+                      sum_norm_tone_var = "syllable_tone", sum_boundary_tol = 0.1,
+                      sum_turn_threshold = 0.5, sum_button = 1)
+    expect_identical(sum_params()$words$refline, c("55-55", "55-51", "25-55"))
+    html <- sum_html(output$summarise_summary)
+    expect_match(html, "Shared at each syllable:", fixed = TRUE)
+    expect_match(html, "Where the tones differ, they may merge at that syllable, as in tone sandhi.",
+                 fixed = TRUE)
+    txt <- gsub("\\s+", " ", gsub("<[^>]+>", " ", html))
+    expect_match(txt, "1 55 T1T1, T1T4 T1T1, T1T4", fixed = TRUE)
+    expect_match(txt, "2 55 T1T1, T2T1 T1T1, T2T1", fixed = TRUE)
+    # The syllable table outlines them, with the word tones in the title
+    expect_match(html, "Word tone T1T4 has the same numeral at syllable 1 by this method.", fixed = TRUE)
+    expect_match(html, "Word tone T1T1 has the same numeral at syllable 2 by this method.", fixed = TRUE)
+    # The outline key covers both tables
+    expect_match(html, "or in the syllable table, the same numeral at that syllable", fixed = TRUE)
+    # No two whole word tones are the same, so the word-tone table has no outline
+    word_part <- sub("Shared at each syllable.*$", "", html)
+    expect_no_match(word_part, "chao-shared", fixed = TRUE)
+  })
+})
+
+test_that("Summarise shows at most as many word tones as the plot has colours", {
+  env <- sum_app_env()
+  cap <- length(env$.chao_style$tones)
+  expect_identical(cap, 10L)
+  # Twelve made-up word tones of two syllables, one token each
+  wt <- sprintf("W%02d", 1:12)
+  tt <- seq(0, 1, length.out = 11)
+  d <- do.call(rbind, lapply(seq_along(wt), function(w) do.call(rbind, lapply(1:2, function(i)
+    data.frame(token = sprintf("%s_%d", wt[w], i), tone = sprintf("%s_%d", wt[w], i),
+               syllable_i = i, time = tt, f0 = 150 + 5 * w + 20 * i * tt)))))
+  srv <- sum_bind(env, dataset = shiny::reactiveVal(d), normalised_data = shiny::reactiveVal(d))
+  shiny::testServer(srv, {
+    session$setInputs(sum_source = "raw_hz", sum_raw_token_var = "token", sum_raw_f0_var = "f0",
+                      sum_raw_time_var = "time", sum_raw_tone_var = "tone",
+                      sum_raw_speaker_var = ".none", sum_boundary_tol = 0.1,
+                      sum_turn_threshold = 0.5, sum_button = 1)
+    expect_identical(sum_params()$words$word, wt)
+    pick <- sum_html(output$sum_word_pick)
+    expect_match(pick, '"maxItems":10', fixed = TRUE)
+    expect_match(sum_html(output$sum_word_pick_note),
+                 paste("The plot shows the first 8 of the 12 word tones. Pick up to 10 to compare",
+                       "here, so that each has a colour of its own. The tables list them all."),
+                 fixed = TRUE)
+    expect_identical(sum_word_show(), wt[1:8])
+    # Past the cap, the first ten picks
+    session$setInputs(sum_plot_words = rev(wt))
+    expect_identical(sum_word_show(), rev(wt)[1:10])
+  })
+})
+
+test_that("word tones need one syllable per token", {
+  env <- sum_app_env()
+  d <- sum_disyl_fixture()
+  expect_true(env$tokens_one_place(d, "syllable_position", "syllable_tone"))
+  expect_false(env$tokens_one_place(d, "token", "syllable_tone"))
+  expect_false(env$tokens_one_place(d, "no_such_column", "syllable_tone"))
+  expect_true(env$word_tone_labels(d, "syllable_tone", "syllable_position"))
+  expect_false(env$word_tone_labels(d, "syllable_tone", "token"))
+  expect_identical(env$word_tone_set(d, "syllable_tone"), "syllable")
+  # One stray row with another word tone's label at the same place: still
+  # one syllable per token
+  ds <- d
+  ds$syllable_tone[which(ds$syllable_position == ds$syllable_position[1])[1]] <- "T2T1_1"
+  expect_true(env$word_tone_labels(ds, "syllable_tone", "syllable_position"))
+  # Whole words as tokens: a token's contour takes one label, so the
+  # numerals would describe whole words under one syllable's label. Refused,
+  # with what to pick instead
+  srv <- sum_bind(env, dataset = shiny::reactiveVal(d), normalised_data = shiny::reactiveVal(d))
+  shiny::testServer(srv, {
+    env$toasts <- list()
+    session$setInputs(sum_source = "normalised", sum_norm_token_var = "token",
+                      sum_norm_f0_var = "f0", sum_norm_time_var = "time",
+                      sum_norm_tone_var = "syllable_tone", sum_boundary_tol = 0.1,
+                      sum_turn_threshold = 0.5, sum_button = 1)
+    expect_null(sum_params())
+    expect_null(sum_result())
+    expect_length(env$toasts, 0)
+    expect_match(sum_html(output$sum_norm_word_note),
+                 paste("The Tone labels each syllable, but some tokens hold several syllables.",
+                       "Pick <code>syllable_position</code> as the Token ID and",
+                       "<code>syllable_t01</code> as the time."), fixed = TRUE)
+    expect_match(sum_html(output$sum_run_note), "Convert gives no numerals while the warning above shows.", fixed = TRUE)
+    # Each token one syllable: no box, and numerals
+    session$setInputs(sum_norm_token_var = "syllable_position", sum_norm_time_var = "syllable_t01",
+                      sum_button = 2)
+    expect_null(output$sum_norm_word_note)
+    expect_null(output$sum_run_note)
+    expect_false(is.null(sum_result()))
+  })
+  # Curated data has the Start page's token, so the advice names it
+  cd <- d
+  attr(cd, "curate_vars") <- list(token = "token", tone = "syllable_tone")
+  env2 <- sum_app_env()
+  srv2 <- sum_bind(env2, dataset = shiny::reactiveVal(d), curated_data = shiny::reactiveVal(cd),
+                   start_cols = shiny::reactiveVal(list(token = "token", time = "time", f0 = "f0")))
+  shiny::testServer(srv2, {
+    env2$toasts <- list()
+    session$setInputs(sum_source = "curated", sum_boundary_tol = 0.1,
+                      sum_turn_threshold = 0.5, sum_button = 1)
+    expect_null(sum_result())
+    expect_length(env2$toasts, 0)
+    expect_match(sum_html(output$sum_cur_stop_note),
+                 paste("The Tone labels each syllable, but some tokens hold several syllables.",
+                       "Set <code>syllable_position</code> as the token on the Start page, or use",
+                       "Curated + normalised f0 with <code>syllable_position</code> as the Token ID",
+                       "and <code>syllable_t01</code> as the time."), fixed = TRUE)
+    expect_match(sum_html(output$sum_run_note), "Convert gives no numerals while the warning above shows.", fixed = TRUE)
+  })
+  # One syllable per token with the word's own tone pools them on raw time:
+  # the stop says where Curated data's columns are set
+  cd3 <- d
+  attr(cd3, "curate_vars") <- list(token = "syllable_position", tone = "tone")
+  env3 <- sum_app_env()
+  srv3 <- sum_bind(env3, dataset = shiny::reactiveVal(d), curated_data = shiny::reactiveVal(cd3),
+                   start_cols = shiny::reactiveVal(list(token = "syllable_position", time = "time",
+                                                        f0 = "f0")))
+  shiny::testServer(srv3, {
+    env3$toasts <- list()
+    session$setInputs(sum_source = "curated", sum_boundary_tol = 0.1,
+                      sum_turn_threshold = 0.5, sum_button = 1)
+    expect_null(sum_result())
+    expect_length(env3$toasts, 0)
+    expect_match(sum_html(output$sum_cur_stop_note),
+                 paste("pick <code>syllable_tone</code>, the word&rsquo;s tone with the",
+                       "syllable&rsquo;s place, as the Tone. Curated data takes its token from the",
+                       "Start page and its Tone from Curate, so set them there, or use the Curated +",
+                       "normalised f0 source."), fixed = TRUE)
+    expect_match(sum_html(output$sum_run_note), "Convert gives no numerals while the warning above shows.", fixed = TRUE)
+  })
+})
+
+test_that("word tones: the R code, spaced and blank labels, and a word tone with no contour", {
+  env <- sum_app_env()
+  d <- sum_disyl_fixture(c("T1T4", "T2T1", "T4T1"))
+  # No contour for T1T4's second syllable, nor for any syllable of T4T1
+  d$f0[d$syllable_tone %in% c("T1T4_2", "T4T1_1", "T4T1_2")] <- NA
+  # Spaces around the labels of one syllable token, and one word with no label
+  d$syllable_tone[d$syllable_position == "w06_1"] <- "T2T1_1 "
+  blank <- d[d$token == "w07", ]
+  blank$token <- "w99"; blank$syllable_position <- paste0("w99_", blank$syllable_i)
+  blank$syllable_tone <- ""
+  d <- rbind(d, blank)
+  f <- withr::local_tempfile(fileext = ".csv")
+  utils::write.csv(d, f, row.names = FALSE)
+  srv <- sum_bind(env, dataset = shiny::reactiveVal(d), normalised_data = shiny::reactiveVal(d))
+  shiny::testServer(srv, {
+    suppressMessages(session$setInputs(sum_source = "normalised", dataset_name = sub("\\.csv$", "", f),
+                      sum_norm_token_var = "syllable_position",
+                      sum_norm_f0_var = "f0", sum_norm_time_var = "syllable_t01",
+                      sum_norm_tone_var = "syllable_tone", sum_boundary_tol = 0.1,
+                      sum_turn_threshold = 0.5, sum_button = 1))
+    w <- sum_params()$words
+    expect_setequal(w$word, c("T1T4", "T2T1", "T4T1"))
+    ref <- stats::setNames(w$refline, w$word)
+    expect_match(ref[["T1T4"]], "^[1-5]+-[?]$")
+    expect_identical(ref[["T4T1"]], "?-?")
+    # The spaced labels are the same syllable, and the blank word is left out
+    expect_true(all(c("T2T1_1", "T2T1_2") %in% sum_result()$tone))
+    expect_false(any(c("", "T2T1_1 ") %in% sum_result()$tone))
+    expect_no_error(sum_html(output$summarise_summary))
+    # The R code gives the same word tones, "?" included
+    session$setInputs(sum_show_code = 1)
+    lines <- strsplit(sum_code(output$summarise_r_code), "\n", fixed = TRUE)[[1]]
+    lines <- lines[!grepl("^(library\\(|stopifnot\\()", lines)]
+    run <- new.env(parent = globalenv())
+    suppressMessages(utils::capture.output(eval(parse(text = lines), envir = run)))
+    got <- stats::setNames(run$word_summary$refline, run$word_summary$word_tone)
+    expect_identical(got[names(ref)], ref)
+    # Read from 10% to 90%, with only the word tone that has no contour: its
+    # two empty panels draw
+    suppressMessages(session$setInputs(sum_start_at = 10, sum_end_at = 90, sum_button = 2))
+    session$setInputs(sum_plot_words = "T4T1")
+    grDevices::pdf(NULL); on.exit(grDevices::dev.off())
+    expect_no_error(draw_sum_plot())
+  })
+})
+
+test_that("fits mark word tones, and pooled syllables on every axis that rescales them", {
+  env <- sum_app_env()
+  d <- sum_disyl_fixture()
+  p <- data.frame(time = 0, tone = "x", f0_predicted = 1)
+  mark <- function(...) env$fit_word_marks(p, d, ...)
+  # The word's own tone (T1T4) with one syllable per token: each syllable is
+  # put on 0-1, so the curves pool them, whatever the time column
+  expect_identical(attr(mark("syllable_t01", "syllable_position", "tone"), "pooled"), "tone")
+  expect_identical(attr(mark("time", "syllable_position", "tone"), "pooled"), "tone")
+  expect_identical(attr(mark("syllable_tseq", "syllable_position", "tone"), "pooled"), "tone")
+  # GAMM keeps a sequential axis in sequence, and whole words as tokens are
+  # whole-word curves
+  expect_null(attr(mark("syllable_tseq", "syllable_position", "tone", sequential = TRUE), "pooled"))
+  expect_null(attr(mark("time", "token", "tone"), "pooled"))
+  # The tabs say so
+  note <- function(...) paste(as.character(env$t01_word_tone_note(d, ...)), collapse = "")
+  expect_match(note("time", "syllable_position", "tone", "curve"), "syllable_tone", fixed = TRUE)
+  expect_identical(note("syllable_tseq", "syllable_position", "tone", "smooth", sequential = TRUE), "")
+  # Word tones: one syllable per token, or whole words on a <set>_t01, where
+  # each label's curve runs from 0 to 1 all the same
+  m <- mark("syllable_t01", "token", "syllable_tone")
+  expect_true(attr(m, "word_tones"))
+  expect_identical(attr(m, "word_col"), "syllable_tone")
+  expect_setequal(attr(m, "word_labels"), unique(d$syllable_tone))
+  expect_false(attr(mark("time", "token", "syllable_tone"), "word_tones"))
+  expect_true(attr(mark("time", "syllable_position", "syllable_tone"), "word_tones"))
+  # A 0-1 column the fit uses as it is: syllable tokens keep their place in
+  # the word on time_prop, so nothing pools, and a syllable's curve is only
+  # part of the axis, so no word tones either
+  wd <- d
+  wd$time_prop <- stats::ave(wd$time, wd$token, FUN = function(x) (x - min(x)) / (max(x) - min(x)))
+  m <- env$fit_word_marks(p, wd, "time_prop", "syllable_position", "tone")
+  expect_null(attr(m, "pooled"))
+  expect_false(attr(env$fit_word_marks(p, wd, "time_prop", "syllable_position", "syllable_tone"),
+                    "word_tones"))
+  # A token_t01 made with one token per syllable: each syllable on 0-1, so
+  # the word's own tone pools them
+  wd$token_t01 <- stats::ave(wd$time, wd$syllable_position,
+                             FUN = function(x) (x - min(x)) / (max(x) - min(x)))
+  expect_identical(attr(env$fit_word_marks(p, wd, "token_t01", "syllable_position", "tone"), "pooled"),
+                   "tone")
+  # Another tier's <tier>_t01 (the whole word here) with the syllables'
+  # labels: each label's curve is only part of it, so no word tones
+  wd$word_t01 <- wd$time_prop; wd$word_i <- 1L
+  expect_false(attr(env$fit_word_marks(p, wd, "word_t01", "token", "syllable_tone"), "word_tones"))
+  # A hand-made per-syllable 0-1 column named like a landmark axis, with no
+  # set behind it, is judged as any other column the fit uses as it is
+  wd$my_t01 <- wd$token_t01
+  expect_identical(attr(env$fit_word_marks(p, wd, "my_t01", "syllable_position", "tone"), "pooled"),
+                   "tone")
+  # Another tier's sequence with syllable tokens: GCA rescales each syllable,
+  # so the word's own tone pools them; the set comes from the token
+  wd$word_tseq <- wd$time_prop
+  expect_identical(env$fit_t01_col(wd, "word_tseq", "syllable_position"), "syllable_t01")
+  expect_identical(attr(env$fit_word_marks(p, wd, "word_tseq", "syllable_position", "tone"), "pooled"),
+                   "tone")
+  # A tier aligned with the syllable tier (the same interval numbers, and its
+  # column first): the labels' own set still counts, on syllable_t01
+  wa <- cbind(lexton_i = wd$syllable_i, wd)
+  expect_setequal(env$word_tone_sets(wa, "syllable_tone"), c("lexton", "syllable"))
+  expect_identical(env$word_tone_set(wa, "syllable_tone"), "syllable")
+  expect_true(attr(env$fit_word_marks(p, wa, "syllable_t01", "syllable_position", "syllable_tone"),
+                   "word_tones"))
+  # Mostly monosyllables on a 0-1 column used as it is: the syllables of the
+  # longer words still cover only their part, so no token is put on 0-1 of
+  # its own as a whole
+  mono <- do.call(rbind, lapply(1:12, function(k)
+    data.frame(tok = sprintf("m%02d_1", k), time_prop = seq(0, 1, length.out = 11))))
+  di <- do.call(rbind, lapply(1:4, function(k) rbind(
+    data.frame(tok = sprintf("d%02d_1", k), time_prop = seq(0, 0.44, length.out = 11)),
+    data.frame(tok = sprintf("d%02d_2", k), time_prop = seq(0.56, 1, length.out = 11)))))
+  expect_false(env$fit_unit_per_token(rbind(mono, di), "time_prop", "tok"))
+  expect_true(env$fit_unit_per_token(mono, "time_prop", "tok"))
+  # Few disyllables among many monosyllables, on a token_t01 made per word:
+  # the second syllables decide, and they cover only their part of it
+  mkw <- function(w, n, tn) do.call(rbind, lapply(seq_len(n), function(i) {
+    tt <- seq(0, 1, length.out = 11)
+    data.frame(token = w, syllable_i = i, syllable_position = sprintf("%s_%d", w, i),
+               tone = tn, syllable_tone = sprintf("%s_%d", tn, i), syllable_t01 = tt,
+               time = (i - 1) * 0.2 + tt * 0.18, f0 = 200)
+  }))
+  dd <- rbind(do.call(rbind, lapply(1:72, function(k) mkw(sprintf("m%02d", k), 1, c("T1", "T4")[k %% 2 + 1]))),
+              do.call(rbind, lapply(1:4, function(k) mkw(sprintf("d%02d", k), 2, "T1T4"))))
+  dd$token_t01 <- stats::ave(dd$time, dd$token, FUN = function(x) (x - min(x)) / (max(x) - min(x)))
+  expect_null(attr(env$fit_word_marks(p, dd, "token_t01", "syllable_position", "tone"), "pooled"))
+  expect_false(attr(env$fit_word_marks(p, dd, "token_t01", "syllable_position", "syllable_tone"),
+                    "word_tones"))
+  expect_true(env$fit_unit_per_token(dd, "token_t01", "syllable_position"))
+  expect_false(env$fit_unit_per_token(dd, "token_t01", "syllable_position",
+                                      later = dd$syllable_i >= 2))
+  # On raw time the fit rescales each syllable: pooled, and word tones
+  expect_identical(attr(env$fit_word_marks(p, dd, "time", "syllable_position", "tone"), "pooled"), "tone")
+  expect_true(attr(env$fit_word_marks(p, dd, "time", "syllable_position", "syllable_tone"), "word_tones"))
+  # A set with only <set>_start and <set>_end (a vowel tier normalised on
+  # its own) is judged as any 0-1 column, through the syllables
+  dv <- dd; dv$vowel_t01 <- dv$syllable_t01; dv$vowel_start <- 0; dv$vowel_end <- 1
+  expect_false(env$landmark_t01(dv, "vowel_t01"))
+  expect_true(env$landmark_t01(dv, "syllable_t01"))
+  expect_identical(attr(env$fit_word_marks(p, dv, "vowel_t01", "syllable_position", "tone"), "pooled"),
+                   "tone")
+  expect_true(attr(env$fit_word_marks(p, dv, "vowel_t01", "syllable_position", "syllable_tone"),
+                   "word_tones"))
+  # With vowel_i from F0 Extraction too (none on onset rows): each vowel is
+  # still on 0-1, so the word view stays, and the word's tone still pools
+  dv$vowel_i <- ifelse(dv$syllable_t01 < 0.2, NA, dv$syllable_i)
+  expect_true(env$landmark_t01(dv, "vowel_t01"))
+  expect_true(attr(env$fit_word_marks(p, dv, "vowel_t01", "syllable_position", "syllable_tone"),
+                   "word_tones"))
+  expect_identical(attr(env$fit_word_marks(p, dv, "vowel_t01", "syllable_position", "tone"), "pooled"),
+                   "tone")
+  # A phone tier with two phones in some syllables: each phone starts again
+  # at 0, so a syllable's curve lays them over each other, and no word view
+  dp <- dd
+  dp$phone_i <- ifelse(grepl("^d", dp$token) & dp$syllable_t01 >= 0.3, 2L, 1L)
+  dp$phone_t01 <- stats::ave(dp$syllable_t01, dp$syllable_position, dp$phone_i,
+                             FUN = function(x) (x - min(x)) / (max(x) - min(x)))
+  expect_identical(env$t01_parts(dp, "phone_t01", "syllable_position"), 2L)
+  expect_false(attr(env$fit_word_marks(p, dp, "phone_t01", "syllable_position", "syllable_tone"),
+                    "word_tones"))
+  # Whole words on syllable_t01 with the word's own tone: GCA's note warns,
+  # as Summarise refuses the fit
+  expect_match(note("syllable_t01", "token", "tone", "curve"), "would pool the syllables", fixed = TRUE)
+  # CJK characters are counted by code point, the extensions too
+  expect_identical(env$cjk_count(c("T1", "\u4e00\u4e8c", NA, intToUtf8(0x28862))), c(0L, 2L, 0L, 1L))
+})
+
+test_that("a word tone's syllable with no contour is ?, its last one too", {
+  env <- sum_app_env()
+  d <- sum_disyl_fixture()
+  # No f0 on any second syllable of T2T1: no contour for T2T1_2
+  d$f0[d$syllable_tone %in% "T2T1_2"] <- NA
+  srv <- sum_bind(env, dataset = shiny::reactiveVal(d), normalised_data = shiny::reactiveVal(d))
+  shiny::testServer(srv, {
+    suppressMessages(session$setInputs(sum_source = "normalised", sum_norm_token_var = "syllable_position",
+                      sum_norm_f0_var = "f0", sum_norm_time_var = "syllable_t01",
+                      sum_norm_tone_var = "syllable_tone", sum_boundary_tol = 0.1,
+                      sum_turn_threshold = 0.5, sum_button = 1))
+    w <- sum_params()$words
+    expect_identical(w$refline, c("55-51", "25-?"))
+    expect_identical(w$missing, c("", "2"))
+    expect_identical(w$n, c(2L, 2L))
+    expect_match(sum_html(output$summarise_summary), "A ? marks a syllable with too little f0", fixed = TRUE)
+    # Shown alone, T2T1 still has a panel for each syllable
+    session$setInputs(sum_plot_words = "T2T1")
+    pd <- sum_plot_data()
+    expect_true("T2T1_2" %in% pd$words$parts$tone)
+    png <- tempfile(fileext = ".png")
+    grDevices::png(png, width = 980, height = 800)
+    g <- env$plot_chao_panels(pd$pdat, pd$ref_point_df, pd$int_point_df, pd$tol,
+                              read = pd$read, words = pd$words)
+    grDevices::dev.off()
+    labels <- function(x) {
+      if (inherits(x, "text")) return(as.character(x$label))
+      kids <- c(if (!is.null(x$grobs)) x$grobs, if (!is.null(x$children)) as.list(x$children))
+      unlist(lapply(kids, labels))
+    }
+    labs <- labels(g)
+    expect_true("Syllable 2" %in% labs)
+    expect_true("25-?" %in% labs)
+  })
+  # A fit marks its word tones and gives the data's labels, so a syllable
+  # with no curve is "?" there too
+  gamm_pred <- shiny::reactiveVal(NULL)
+  srv <- sum_bind(env, dataset = shiny::reactiveVal(d), gamm_pred_data = gamm_pred)
+  shiny::testServer(srv, {
+    tt <- seq(0, 1, length.out = 21)
+    p <- data.frame(time = rep(tt, 3), tone = rep(c("T1T4_1", "T1T4_2", "T2T1_1"), each = 21),
+                    f0_predicted = c(rep(250, 21), 250 - 130 * tt, 160 + 90 * tt^2))
+    attr(p, "word_tones") <- TRUE
+    attr(p, "word_labels") <- c("T1T4_1", "T1T4_2", "T2T1_1", "T2T1_2")
+    gamm_pred(p)
+    session$setInputs(sum_source = "gamm", sum_boundary_tol = 0.1, sum_turn_threshold = 0.5,
+                      sum_button = 1)
+    expect_identical(sum_params()$words$refline, c("55-51", "25-?"))
+    # The R code names the labels of the data the fit used, so it gives "?"
+    # too, whatever data it reads
+    session$setInputs(sum_show_code = 1)
+    code <- sum_code(output$summarise_r_code)
+    expect_match(code, 'labels <- unique(c(pred_tones,\n  c("T1T4_1", "T1T4_2", "T2T1_1", "T2T1_2")))',
+                 fixed = TRUE)
+    expect_match(code, 'pred <- pred[grepl("_[0-9]+$", trimws(as.character(pred$tone))), ]', fixed = TRUE)
+    # A blank-label curve high above the others: left out, so the numerals stay
+    p2 <- rbind(p, data.frame(time = tt, tone = "", f0_predicted = 400))
+    attributes(p2)[c("word_tones", "word_labels")] <- list(TRUE, c(attr(p, "word_labels"), ""))
+    gamm_pred(p2)
+    session$setInputs(sum_button = 2)
+    expect_identical(sum_params()$words$refline, c("55-51", "25-?"))
+    expect_false("" %in% sum_result()$tone)
+    # Two curves for one syllable, from labels that differ only in spaces:
+    # refused, with the labels named
+    p3 <- rbind(p, data.frame(time = tt, tone = "T1T4_1 ", f0_predicted = 240))
+    attributes(p3)[c("word_tones", "word_labels")] <- list(TRUE, c(attr(p, "word_labels"), "T1T4_1 "))
+    env$toasts <- list()
+    gamm_pred(p3)
+    session$flushReact()
+    expect_match(sum_html(output$sum_fit_note),
+                 paste('The GAMM fit has a curve of its own for each of "T1T4_1", "T1T4_1 ", labels',
+                       "that differ only in spaces. Remove the spaces around the labels in the data,",
+                       "then fit again."), fixed = TRUE)
+    expect_match(sum_html(output$sum_run_note), "Convert gives no numerals while the warning above shows.", fixed = TRUE)
+    session$setInputs(sum_button = 3)
+    expect_null(sum_result())
+    expect_length(env$toasts, 0)
+  })
+})
+
+test_that("the whole-word stop says where the columns come from when the data has none", {
+  env <- sum_app_env()
+  d <- sum_disyl_fixture()
+  d$lab <- d$syllable_tone
+  d$syllable_position <- d$syllable_t01 <- d$syllable_tone <- NULL
+  ds <- shiny::reactiveVal(d)
+  srv <- sum_bind(env, dataset = ds)
+  shiny::testServer(srv, {
+    env$toasts <- list()
+    session$setInputs(sum_source = "raw_hz", sum_raw_token_var = "token", sum_raw_f0_var = "f0",
+                      sum_raw_time_var = "time", sum_raw_tone_var = "lab",
+                      sum_raw_speaker_var = ".none", sum_boundary_tol = 0.1,
+                      sum_turn_threshold = 0.5, sum_button = 1)
+    expect_null(sum_result())
+    expect_length(env$toasts, 0)
+    expect_match(sum_html(output$sum_raw_word_note),
+                 paste("The Tone labels each syllable, but some tokens hold several syllables.",
+                       "Normalise time by the syllable tier in Normalise, then pick",
+                       "<code>syllable_position</code> as the Token ID and <code>syllable_t01</code>",
+                       "as the time on the Normalised f0 source."), fixed = TRUE)
+    expect_match(sum_html(output$sum_run_note), "Convert gives no numerals while the warning above shows.", fixed = TRUE)
+    # The Time menu's box comes first: with whole words on a <set>_t01 the
+    # Tone menu shows none
+    ds(sum_disyl_fixture())
+    session$setInputs(sum_raw_time_var = "syllable_t01", sum_raw_tone_var = "syllable_tone")
+    expect_match(sum_html(output$sum_raw_t01_note), "starts again at 0 in each syllable", fixed = TRUE)
+    expect_null(output$sum_raw_word_note)
+    expect_match(sum_html(output$sum_run_note), "Convert gives no numerals while the warning above shows.", fixed = TRUE)
+  })
+})
+
+test_that("a new Run keeps the user's word-tone picks, and makes the app's own pick again", {
+  env <- sum_app_env()
+  mk <- function(ids) {
+    tt <- seq(0, 1, length.out = 11)
+    do.call(rbind, lapply(ids, function(w) do.call(rbind, lapply(1:2, function(i)
+      data.frame(token = sprintf("W%02d_%d", w, i), tone = sprintf("W%02d_%d", w, i),
+                 syllable_i = i, time = tt, f0 = 150 + 5 * w + 20 * i * tt)))))
+  }
+  data <- shiny::reactiveVal(mk(c(2, 4, 6, 9, 11)))
+  srv <- sum_bind(env, dataset = data)
+  shiny::testServer(srv, {
+    run <- function(n) session$setInputs(sum_source = "raw_hz", sum_raw_token_var = "token",
+                                         sum_raw_f0_var = "f0", sum_raw_time_var = "time",
+                                         sum_raw_tone_var = "tone", sum_raw_speaker_var = ".none",
+                                         sum_boundary_tol = 0.1, sum_turn_threshold = 0.5,
+                                         sum_button = n)
+    run(1)
+    five <- sprintf("W%02d", c(2, 4, 6, 9, 11))
+    expect_identical(sum_word_show(), five)
+    # The browser sends back the menu's first value
+    session$setInputs(sum_plot_words = five)
+    # More word tones: the app's own pick is made again, the first 8
+    data(mk(1:12))
+    run(2)
+    expect_identical(sum_word_show(), sprintf("W%02d", 1:8))
+    expect_match(sum_html(output$sum_word_pick_note), "The plot shows the first 8 of the 12 word tones.",
+                 fixed = TRUE)
+    # The user's picks stay over a new Run, here with one more word tone
+    session$setInputs(sum_plot_words = c("W12", "W03"))
+    expect_identical(sum_word_show(), c("W12", "W03"))
+    data(mk(1:13))
+    run(3)
+    expect_identical(sum_word_show(), c("W12", "W03"))
+    pick <- sum_html(output$sum_word_pick)
+    expect_match(sum_html(output$sum_word_pick_note),
+                 "The plot shows the word tones picked here, of 13 in all.", fixed = TRUE)
+    expect_match(pick, '<option value="W12" selected>', fixed = TRUE)
+    expect_no_match(pick, '<option value="W01" selected>', fixed = TRUE)
+    # Cleared: the first ones again, and the note says so
+    session$setInputs(sum_plot_words = character(0))
+    expect_identical(sum_word_show(), sprintf("W%02d", 1:8))
+    expect_match(sum_html(output$sum_word_pick_note), "The plot shows the first 8 of the 13 word tones.",
+                 fixed = TRUE)
+    # A Run with one word tone draws no menu, so the menu's last value stays
+    # in the browser. The next Run goes by the picks the app holds, not by it.
+    session$setInputs(sum_plot_words = "W04")
+    data(mk(2)); run(4)
+    expect_identical(sum_word_show(), "W02")
+    data(mk(c(2, 4, 6, 9, 11))); run(5)
+    expect_identical(sum_word_show(), five)
   })
 })

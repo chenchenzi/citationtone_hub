@@ -581,7 +581,8 @@ test_that("the Normalised-data note names the time-column call with its f0 and t
     e3_upload(session, f, TRUE)
     nd <- normalise_time_token(dataset(), "time", "token", f0 = "f0")
     nd$syllable_start <- 0; nd$syllable_end <- 1; nd$syllable_i <- 1L
-    nd <- normalise_time_landmarks(nd, "time", "syllable", f0 = "f0", token = "token")
+    nd <- normalise_time_landmarks(nd, "time", "syllable", f0 = "f0", token = "token",
+                                   tone = "tone")
     normalised_data(nd)
     session$setInputs(model_dataset = "normalised", gca_dataset = "normalised",
                       gamm_dataset = "normalised", model_token_var = "token",
@@ -614,6 +615,37 @@ test_that("the Normalised-data note names the time-column call with its f0 and t
                        fixed = TRUE)
         }
       }
+    }
+    # One token per syllable: the same call makes syllable_position and
+    # syllable_tone from the word's token and tone, which the note leaves to
+    # fill in, as it does the time and f0
+    tv <- "syllable_t01"
+    session$setInputs(model_time_var = tv, gca_time_var = tv, gamm_time_var = tv,
+                      model_token_var = "syllable_position", gca_token_var = "syllable_position",
+                      gamm_token_var = "syllable_position", model_tone_var = "syllable_tone",
+                      gca_tone_var = "syllable_tone", gamm_tone_var = "syllable_tone")
+    for (code in list(e3_code(output$model_r_code), e3_code(output$gca_r_code),
+                      e3_code(output$gamm_r_code))) {
+      note <- substring(code, 1, e3_pos(code, "read_csv_utf8("))
+      expect_match(note, paste("# syllable_t01, syllable_position and syllable_tone, made with the",
+                               "time, token, tone and f0 (Hz) columns that tab used:"), fixed = TRUE)
+      expect_match(note, paste0('#   dat <- shinytone::normalise_time_landmarks(dat, "<time>", ',
+                                '"syllable",'), fixed = TRUE)
+      expect_match(note, paste0('f0 = "<f0 (Hz)>", token = "<token>",\n',
+                                '#                                              tone = "<tone>")'),
+                   fixed = TRUE)
+    }
+    # On the time column itself (each syllable_position token rescaled by
+    # the fit), the same call still makes the token and tone columns
+    session$setInputs(model_time_var = "time", gca_time_var = "time", gamm_time_var = "time")
+    for (code in list(e3_code(output$model_r_code), e3_code(output$gca_r_code),
+                      e3_code(output$gamm_r_code))) {
+      note <- substring(code, 1, e3_pos(code, "read_csv_utf8("))
+      expect_match(note, paste("# syllable_position and syllable_tone, made with the",
+                               "time, token, tone and f0 (Hz) columns that tab used:"), fixed = TRUE)
+      expect_match(note, paste0('#   dat <- shinytone::normalise_time_landmarks(dat, "<time>", ',
+                                '"syllable",'), fixed = TRUE)
+      expect_no_match(note, "if it made a time column", fixed = TRUE)
     }
   })
 })

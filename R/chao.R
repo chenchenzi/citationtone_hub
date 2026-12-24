@@ -54,7 +54,9 @@
 #'    time order. Other rows of a
 #'    token at the same time, such as two recordings that share a token
 #'    name, are averaged, with a message. Tokens with f0 at fewer than two
-#'    time points are dropped, with a message.
+#'    time points are dropped, with a message. Rows with no token ID (`NA`),
+#'    as outside the tier on `<tier>_position`, are left out. A message
+#'    gives the number of those that have both f0 and a time.
 #' 3. At each time point, take the mean of `f0` across the tokens of each
 #'    tone. A token's tone is the most frequent non-empty value of `tone`
 #'    on its rows with f0 (a tie goes to the value that comes first in
@@ -148,10 +150,18 @@ compute_mean_contour <- function(data,
   y[!f0_rows(data, f0)] <- NA_real_
   key <- token_group_key(data[[token]])
   seg <- stack_segments(data, time, token)
+  # Rows with no token ID (NA), as outside the tier on <tier>_position, are
+  # no token: left out, and not counted as a dropped token. Those with f0
+  # and time are named in a message.
+  no_id <- is.na(data[[token]])
   ok  <- is.finite(tn) & is.finite(y)
+  if (any(ok & no_id)) {
+    message("Left out ", sum(ok & no_id), " row(s) with f0 but no token ID.")
+  }
+  ok  <- ok & !no_id
   by_token <- split(which(ok), key[ok])
   usable   <- vapply(by_token, function(i) length(unique(tn[i])) >= 2, logical(1))
-  n_drop   <- length(unique(key)) - sum(usable)
+  n_drop   <- length(unique(key[!no_id])) - sum(usable)
   if (n_drop > 0) {
     message("Dropped ", n_drop, " token(s) with f0 at fewer than two time points.")
   }
