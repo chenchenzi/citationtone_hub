@@ -53,8 +53,9 @@ it carries the fit's `time_axis` and `n_segments` as attributes.
 ## Details
 
 The durations are those of the tone's tokens, one value per token (its
-mean over the rows the model fits), so a tone is drawn only at durations
-its own tokens have. The curve at the 50th percentile is the one
+mean over the tone's rows the model fits), so a tone is drawn only at
+durations its own tokens have. The curve at the 50th percentile is the
+one
 [`predict_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm.md)
 draws. Random effects are left out, and the duration terms are kept, as
 in

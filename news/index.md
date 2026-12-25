@@ -7,15 +7,63 @@
   tone of the first syllable, with each word tone coloured by the tone
   of its second (or last) syllable. That tone has the same colour in
   every panel, and a numbered tone, such as T4, has it in every tab too.
-  Visualise offers it under Graph options, where more than 12 tones are
-  drawn in one colour. GAMM and GCA offer it as a box above the plot,
+  Visualise offers it under Graph options while the first tones, its
+  panels, are at most 40. Rows with no tone are light grey there, in a
+  panel of their own that the plot’s size now counts. Before, that panel
+  squashed the others. GAMM and GCA offer it as a box above the plot,
   which then shows every tone and grows to fit the panels. With word
   tones, each syllable has a column of its own. The R code of Visualise
   and GAMM draws the same plot. Summarise can show one first tone at a
   time, in the same colours, as well as the word tones picked in its
-  menu. A word tone splits at one separator used in every label, or else
-  before each tone (`T1T4`). Labels that do not split this way, such as
-  `T1` to `T13` or Chao numerals like `214`, are drawn as before.
+  menu. GAMM fits with *Duration × tone* get the plot too, with each
+  curve’s median duration at its end, in its colour. A word tone splits
+  at one separator used in every label, or else before each tone
+  (`T1T4`). Labels that do not split this way, such as `T1` to `T13` or
+  Chao numerals like `214`, are drawn as before.
+- Visualise colours more than 12 tones. Before, they were drawn in one
+  colour. Where the plot knows each row’s syllable, each syllable takes
+  the colour of its own tone, darker in the first syllable, so that a
+  T1T4 word is T1’s green and then T4’s lighter vermillion. That is the
+  case for Normalise’s word tones, and for word tones aligned by
+  syllable. The legend lists each tone and syllable. Other word tones
+  that split take a shade of their second syllable’s colour, dark to
+  light by the first syllable’s tone, with the legend as a table of a
+  column per second syllable’s tone. In both, a tone whose colour is
+  close in hue to another’s, such as T5 to T2, takes another hue. Other
+  tones take a colour along a gradient, in tone order. Tones picked keep
+  the colours of the plot of every tone while those are one per tone or
+  per syllable. A note above the plot says how the colours are made, and
+  points to the plots with panels and to *Tones in the plot*. Rows with
+  no tone are light grey, and the legend takes more columns in a short
+  plot so that it fits. A number column, which looks continuous, and
+  more than 40 word tones that are not coloured by syllable are still
+  drawn in one colour. The R code draws the same colours.
+- Visualise has two more Graph options. *Tones in the plot* shows only
+  the tones picked, in every layout. Up to 12 tones shown each have a
+  colour of their own, and while all the tones fit the 12 colours, a
+  tone keeps its colour when others are left out. With Normalise’s word
+  tones, the menu lists word tones, and a pick shows each of its
+  syllables. *Compare by* takes a column of 2 to 8 values, such as a
+  type or condition, and colours the contours by it, with a panel per
+  tone. It is offered while the Tone variable holds tone labels. The R
+  code draws the same plot. When the side panel is drawn again, after a
+  Normalise run or on another data source, Visualise keeps the tier and
+  layout picked, the picks and the plot. Before, the plot went blank
+  until the next click and the axis went back to the raw X variable.
+- GAMM and GCA fits where each token is a whole word and Tone has a
+  label per syllable, such as `syllable_tone` on `syllable_tseq`, draw
+  each syllable’s curve only where its label has f0. Before, each curve
+  ran over the whole word, so most of it was extrapolated. A word tone’s
+  syllables now share one colour and follow each other on the axis, and
+  the menu above the plot lists word tones. The By-first-tone plot is
+  offered for these fits too, with one panel per first tone. The R code
+  of GAMM cuts and colours the curves in the same way.
+- [`fit_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gamm.md)
+  with `duration_by_tone = TRUE` takes one duration per token and tone.
+  A whole word as a token, with a label per syllable, has one for each
+  label. Before, each token took the tone of its first row, so every
+  later syllable’s label had no duration and its curve was missing. Fits
+  whose tokens each have one tone are unchanged.
 - F0 Correction’s speaker and tone filter reads the metadata added in F0
   Extraction, from the filenames or a CSV, so it needs no upload. It has
   its own drawer, *Filter by speaker or tone*, which says where its

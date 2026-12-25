@@ -166,8 +166,9 @@ An S3 object of class `"shinytone_gamm"`, a list with:
   tone (`FALSE` without a duration column).
 
 - `duration_median`: with a duration column, the median token duration
-  of each tone (one value per token, over the rows the model fits), as a
-  numeric vector named by tone, in tone level order; else `NULL`.
+  of each tone (one value per token and tone, over the rows the model
+  fits), as a numeric vector named by tone, in tone level order; else
+  `NULL`.
 
 - `data_key`: a hash of the f0 values of each token the model is fitted
   to, which
@@ -316,7 +317,9 @@ then draws each tone at its own median token duration, with the duration
 terms kept. Give one duration per token, such as `token_f0_dur` from
 [`contour_duration()`](https://chenchenzi.github.io/citationtone_hub/reference/contour_duration.md).
 A column that varies within a token counts as its mean over the token's
-rows.
+rows. A token with two or more tones, such as a whole word with a tone
+label per syllable, gives one value for each tone: its mean over that
+tone's rows.
 
 ## References
 
