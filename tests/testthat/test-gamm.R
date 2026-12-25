@@ -807,6 +807,16 @@ test_that("duration_median takes one value per token over the rows the model fit
                                               .tone = factor(c("T1", "T1", "T1", "T1", "T2")),
                                               .duration = c(1, 3, 4, 4, 7))),
                c(T1 = 3, T2 = 7))
+  # A whole word as a token, with a label per syllable: a duration for each
+  # label, so that a later syllable's label has one too
+  w <- data.frame(.token = factor(c("w1", "w1", "w1", "w2", "w2", "w2")),
+                  .tone = factor(c("T1T4_1", "T1T4_1", "T1T4_2", "T1T4_1", "T1T4_2", "T1T4_2")),
+                  .duration = c(0.2, 0.2, 0.3, 0.1, 0.4, 0.6))
+  td <- gamm_token_durations(w)
+  expect_identical(td$token, c("w1", "w1", "w2", "w2"))
+  expect_identical(as.character(td$tone), c("T1T4_1", "T1T4_2", "T1T4_1", "T1T4_2"))
+  expect_equal(td$duration, c(0.2, 0.3, 0.1, 0.5))
+  expect_equal(gamm_tone_durations(w), c(T1T4_1 = 0.15, T1T4_2 = 0.4))
 })
 
 test_that("backmap_gamm_terms names the duration x tone terms", {

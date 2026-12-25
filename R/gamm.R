@@ -147,7 +147,9 @@
 #' its own median token duration, with the duration terms kept. Give one
 #' duration per token, such as `token_f0_dur` from [contour_duration()]. A
 #' column that varies within a token counts as its mean over the token's
-#' rows.
+#' rows. A token with two or more tones, such as a whole word with a tone
+#' label per syllable, gives one value for each tone: its mean over that
+#' tone's rows.
 #'
 #' @param data A long-format data frame with one row per f0 sample.
 #' @param f0,time,token,tone,speaker,item Column names. Tone levels follow
@@ -219,8 +221,9 @@
 #' * `duration_by_tone`: `TRUE` when the model has the duration terms by
 #'   tone (`FALSE` without a duration column).
 #' * `duration_median`: with a duration column, the median token duration
-#'   of each tone (one value per token, over the rows the model fits), as a
-#'   numeric vector named by tone, in tone level order; else `NULL`.
+#'   of each tone (one value per token and tone, over the rows the model
+#'   fits), as a numeric vector named by tone, in tone level order; else
+#'   `NULL`.
 #' * `data_key`: a hash of the f0 values of each token the model is fitted
 #'   to, which [compare_gamm()] checks. `predictor_keys` has one for each
 #'   predictor in the model, named by its column.
@@ -619,17 +622,22 @@ gamm_fit_rows <- function(gamm_obj) {
 }
 
 
-# One duration per token, over the rows `dat` (the rows the model fits,
-# from gamm_fit_rows()): the mean of the token's .duration, which is its
-# one value for a per-token column. A data frame with `token`, `tone` (the
-# token's first row's tone, a factor in the fit's tone level order) and
-# `duration`. Internal helper.
+# One duration per token and tone, over the rows `dat` (the rows the model
+# fits, from gamm_fit_rows()): the mean of .duration over the token's rows
+# of that tone, which is its one value for a per-token column. A token of
+# one tone has one row; a whole word as a token, with a tone label per
+# syllable (T1T4_1, T1T4_2), has one per label, so that each label has
+# durations. A data frame with `token`, `tone` (a factor in the fit's tone
+# level order) and `duration`, in token order. Internal helper.
 gamm_token_durations <- function(dat) {
-  tok  <- droplevels(as.factor(dat$.token))
-  dur  <- tapply(dat$.duration, tok, mean)
-  tone <- as.character(dat$.tone)[match(levels(tok), as.character(tok))]
-  data.frame(token    = levels(tok),
-             tone     = factor(tone, levels = levels(droplevels(dat$.tone))),
+  tok   <- droplevels(as.factor(dat$.token))
+  tonef <- droplevels(as.factor(dat$.tone))
+  code  <- (as.integer(tok) - 1L) * nlevels(tonef) + as.integer(tonef)
+  key   <- factor(code, levels = sort(unique(code)))
+  dur   <- tapply(dat$.duration, key, mean)
+  first <- match(levels(key), as.character(key))
+  data.frame(token    = as.character(tok)[first],
+             tone     = factor(as.character(tonef)[first], levels = levels(tonef)),
              duration = as.numeric(dur),
              stringsAsFactors = FALSE)
 }
@@ -912,7 +920,7 @@ gamm_axis_attrs <- function(out, gamm_obj) {
 #'
 #' @details
 #' The durations are those of the tone's tokens, one value per token (its
-#' mean over the rows the model fits), so a tone is drawn only at durations
+#' mean over the tone's rows the model fits), so a tone is drawn only at durations
 #' its own tokens have. The curve at the 50th percentile is the one
 #' [predict_gamm()] draws. Random effects are left out, and the duration
 #' terms are kept, as in [predict_gamm()].

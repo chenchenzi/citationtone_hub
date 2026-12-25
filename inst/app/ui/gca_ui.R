@@ -1239,6 +1239,12 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     # Chinese tone names in their traditional order; ggplot2 would sort the
     # labels by code point.
     tone_lv <- unique(c(as.character(pdat$tone), if (show_overlay) as.character(obs$tone)))
+    # Whole words as tokens with a label per syllable (T1T4_1, T1T4_2):
+    # each curve only where its label's rows are (cut_word_spans(),
+    # global.R), and a word tone's syllables in one colour, one after the
+    # other
+    spans   <- isTRUE(attr(pdat, "word_spans"))
+    pdat    <- cut_word_spans(pdat)
     combos  <- if (isTRUE(first)) gca_combos(pdat)
     if (!is.null(combos))
       return(gca_first_plot(pdat, if (show_overlay) obs, combos, tone_var, y_lab))
@@ -1247,7 +1253,7 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     # fit's tones decide, as in the menu (pred_tone_menu()): a tone with
     # observed means but no curve comes after them, and goes with a pick.
     view <- pred_tone_view(unique(as.character(pdat$tone)), show,
-                           isTRUE(attr(pdat, "word_tones")))
+                           isTRUE(attr(pdat, "word_tones")), spans)
     if (!is.null(view$pos)) {
       pdat <- pdat[as.character(pdat$tone) %in% view$shown, , drop = FALSE]
       if (show_overlay) obs <- obs[as.character(obs$tone) %in% view$shown, , drop = FALSE]
@@ -1255,9 +1261,18 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     }
     pdat$tone <- factor(pdat$tone, levels = tone_lv)
     if (show_overlay) obs$tone <- factor(obs$tone, levels = tone_lv)
-    p <- ggplot(pdat, aes(x = time, y = f0_predicted, colour = tone))
-    if (!is.null(view$pos))
-      p <- p + scale_colour_manual(values = stats::setNames(pred_tone_colours[view$pos], tone_lv))
+    # The key: each tone, or with `spans` each word tone
+    key_of <- function(x) if (spans) factor(pred_tone_keys(as.character(x), TRUE),
+                                            levels = unique(pred_tone_keys(tone_lv, TRUE)))
+                          else x
+    pdat$.key <- key_of(pdat$tone)
+    if (show_overlay) obs$.key <- key_of(obs$tone)
+    p <- ggplot(pdat, aes(x = time, y = f0_predicted, colour = .key, group = tone))
+    if (!is.null(view$pos)) {
+      keep <- if (spans) !duplicated(pred_tone_keys(tone_lv, TRUE)) else rep(TRUE, length(tone_lv))
+      p <- p + scale_colour_manual(values = stats::setNames(pred_tone_colours[view$pos[keep]],
+                                                            levels(pdat$.key)))
+    }
     if (show_overlay) {
       p <- p + geom_point(data = obs, alpha = 0.4, size = 1.5,
                           show.legend = FALSE)
@@ -1289,14 +1304,23 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
   # syllable.
   gca_combos <- function(pdat) {
     if (is.null(pdat) || !nrow(pdat)) return(NULL)
-    tone_combos(unique(as.character(pdat$tone)), word = isTRUE(attr(pdat, "word_tones")))
+    tone_combos(unique(as.character(pdat$tone)),
+                word = isTRUE(attr(pdat, "word_tones")) || isTRUE(attr(pdat, "word_spans")))
   }
-  gca_first_on <- function(pdat) isTRUE(input$gca_first_panels) && !is.null(gca_combos(pdat))
+  # The box's state, kept here: a reactiveVal changes only with the box, so
+  # the box's first value (FALSE, as it is drawn) does not draw the menu
+  # above the plot again
+  gca_first_val <- reactiveVal(FALSE)
+  observeEvent(input$gca_first_panels, gca_first_val(isTRUE(input$gca_first_panels)))
+  gca_first_on <- function(pdat) gca_first_val() && !is.null(gca_combos(pdat))
   gca_plot_height <- function(pdat) {
     if (!gca_first_on(pdat)) return(500)
     combos <- gca_combos(pdat)
     n <- length(attr(combos, "first_levels"))
-    if (any(!is.na(combos$place))) 150 + 210 * n else 150 + 280 * combo_grid(n, 2)[2]
+    # A column per syllable, unless the syllables follow each other on the
+    # axis ("word_spans")
+    if (any(!is.na(combos$place)) && !isTRUE(attr(pdat, "word_spans"))) 150 + 210 * n
+    else 150 + 280 * combo_grid(n, 2)[2]
   }
   # The By-first-tone plot: one panel per first-syllable tone (with word
   # tones, one row per first tone and one column per syllable), each curve
@@ -1304,7 +1328,9 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
   # colour in every panel (combo_tone_cols(), global.R). Every tone with a
   # curve shows; observed means of a tone with no curve are left out.
   gca_first_plot <- function(pdat, obs, combos, tone_var, y_lab) {
-    word  <- any(!is.na(combos$place))
+    # With "word_spans" a word tone's syllables follow each other on the
+    # axis: one panel per first tone
+    word  <- any(!is.na(combos$place)) && !isTRUE(attr(pdat, "word_spans"))
     set   <- combo_word_set(pdat)
     title <- paste0(tone_var, ", ", combo_last_word(combos))
     pdat  <- combo_columns(pdat, combos, "tone", set)
@@ -1342,7 +1368,7 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
   output$gca_plot_tones_ui <- renderUI({
     req(gca_plot_data())
     combos <- gca_combos(gca_plot_data())
-    first  <- isTRUE(input$gca_first_panels) && !is.null(combos)
+    first  <- gca_first_val() && !is.null(combos)
     tagList(
       if (!first)
         pred_tone_menu("gca_plot_tones", gca_plot_data(), isolate(input$gca_plot_tones)),

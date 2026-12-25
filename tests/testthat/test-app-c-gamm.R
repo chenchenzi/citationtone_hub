@@ -685,7 +685,9 @@ test_that("GAMM: Duration x tone reaches the fit, the tables, the caption and th
       session$setInputs(dataset_name = sub("[.]csv$", "", csv), gamm_show_code = 1)
       code <- gamm_c_code(output$gamm_r_code)
       expect_match(code, sub("time,", "time_norm,", ti_by, fixed = TRUE), fixed = TRUE, info = st)
-      expect_match(code, "tok_dur  <- tapply(dat$dur, dat$token, mean)", fixed = TRUE)
+      expect_match(code, 'tok_key  <- interaction(dat$token, dat$tone, drop = TRUE, sep = "\\r")',
+                   fixed = TRUE)
+      expect_match(code, "tok_dur  <- tapply(dat$dur, tok_key, mean)", fixed = TRUE)
       expect_match(code, "dur_at   <- tapply(tok_dur, factor(tok_tone, levels = tone_levels), median)",
                    fixed = TRUE)
       expect_match(code, sprintf("newdat$dur <- as.numeric(dur_at[as.character(newdat$%s)])", by),

@@ -500,7 +500,7 @@ test_that("Visualise's legend, facets and R code use one tone order", {
   }
 })
 
-test_that("Visualise facets by tone in the same order with too many tones to colour", {
+test_that("Visualise facets by tone in the same order past 12 tones, and leaves a column of too many alone", {
   env <- app_env("visualise_ui.R")
   csv <- tone_csv(tone_data(paste0("T", 13:1), n_spk = 1, n_item = 1))
   on.exit(unlink(csv$path))
@@ -510,19 +510,35 @@ test_that("Visualise facets by tone in the same order with too many tones to col
     session$setInputs(dataset_name = csv$name, x_var = "time", y_var = "f0", tone_var = "tone",
                       speaker_var = "speaker", plot_facet = "tone", plot_button = 1,
                       show_code_button = 1)
+    # 13 tones: along a gradient, in tone order, as the panels
     p <- current_plot()
-    expect_null(p$mapping$colour)                                       # one colour
+    expect_identical(colour_limits(p), paste0("T", 1:13))
     expect_identical(as.character(ggplot2::ggplot_build(p)$layout$layout$tone), paste0("T", 1:13))
     code <- code_lines_of(output$r_code_output)
     run <- gg_run_env()
     eval(parse(text = code[2:(which(code == "p") - 1)]), run)
     expect_identical(as.character(ggplot2::ggplot_build(run$p)$layout$layout$tone),
                      paste0("T", 1:13))
-    # Without facets by tone the column is left as it is
-    session$setInputs(plot_facet = "none")
+    expect_identical(ggplot2::ggplot_build(run$p)$data[[1]]$colour,
+                     ggplot2::ggplot_build(p)$data[[1]]$colour)
+  })
+  # 45 tones, too many to colour, all in one: the column is left as it is
+  csv <- tone_csv(tone_data(paste0("T", 45:1), n_spk = 1, n_item = 1))
+  on.exit(unlink(csv$path), add = TRUE)
+  srv <- bind_module(env, "visualise_ui", dataset = shiny::reactiveVal(csv$data),
+                     normalised_data = shiny::reactiveVal(NULL), curated_norm_data = NULL)
+  shiny::testServer(srv, {
+    session$setInputs(dataset_name = csv$name, x_var = "time", y_var = "f0", tone_var = "tone",
+                      speaker_var = "speaker", plot_facet = "none", plot_button = 1,
+                      show_code_button = 1)
+    expect_null(current_plot()$mapping$colour)
     expect_true(is.character(current_plot()$data$tone))
     expect_false(any(grepl("# Convert tone category", code_lines_of(output$r_code_output),
                            fixed = TRUE)))
+    # By-Tone: the panels in tone order
+    session$setInputs(plot_facet = "tone")
+    expect_identical(as.character(ggplot2::ggplot_build(current_plot())$layout$layout$tone),
+                     paste0("T", 1:45))
   })
 })
 

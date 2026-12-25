@@ -109,8 +109,9 @@ its curve to the ends.
 \item \code{duration_by_tone}: \code{TRUE} when the model has the duration terms by
 tone (\code{FALSE} without a duration column).
 \item \code{duration_median}: with a duration column, the median token duration
-of each tone (one value per token, over the rows the model fits), as a
-numeric vector named by tone, in tone level order; else \code{NULL}.
+of each tone (one value per token and tone, over the rows the model
+fits), as a numeric vector named by tone, in tone level order; else
+\code{NULL}.
 \item \code{data_key}: a hash of the f0 values of each token the model is fitted
 to, which \code{\link[=compare_gamm]{compare_gamm()}} checks. \code{predictor_keys} has one for each
 predictor in the model, named by its column.
@@ -254,7 +255,9 @@ with 5 basis functions for duration. \code{\link[=predict_gamm]{predict_gamm()}}
 its own median token duration, with the duration terms kept. Give one
 duration per token, such as \code{token_f0_dur} from \code{\link[=contour_duration]{contour_duration()}}. A
 column that varies within a token counts as its mean over the token's
-rows.
+rows. A token with two or more tones, such as a whole word with a tone
+label per syllable, gives one value for each tone: its mean over that
+tone's rows.
 }
 }
 \examples{

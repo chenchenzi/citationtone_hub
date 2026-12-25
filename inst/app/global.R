@@ -1674,7 +1674,13 @@ trim_word_labels <- function(x) {
 # it does on a vowel tier's <vowel>_t01, but on time_prop, or a word tier's
 # <word>_t01, a syllable's curve covers only part of the axis. "word_labels" and "word_col": the data's labels and
 # their column, so that Summarise marks a syllable with no curve "?", and
-# its R code does the same.
+# its R code does the same. "word_spans": the same labels on any other time
+# (whole words as tokens on <set>_tseq, <set>_tbound, token_t01 or their
+# own time), where each label's rows fill only its syllable's stretch of
+# the axis; the plots draw each curve only there (cut_word_spans()). Not on
+# another tier's <tier>_t01 with two or more of its parts per token (whole
+# words on vowel_t01), where each part has 0 to 1 of its own, nor where the
+# fit's time_coverage has every label over the whole axis.
 fit_word_marks <- function(pdat, d, time, token, tone, sequential = FALSE) {
   if (is.null(pdat)) return(pdat)
   attr(pdat, "pooled") <- t01_fit_pooled(d, time, token, tone, sequential)
@@ -1694,11 +1700,46 @@ fit_word_marks <- function(pdat, d, time, token, tone, sequential = FALSE) {
                                grepl("_[0-9]+$", lab) & !is.na(pl) & pl >= 2L)
           })
   attr(pdat, "word_tones") <- word
+  attr(pdat, "word_spans") <- !word && word_tone_labels(d, tone) &&
+    (!lm || identical(t01_parts(d, time, token), 1L)) && !covers_whole_axis(pdat)
   if (word) {
     attr(pdat, "word_labels") <- unique(as.character(d[[tone]]))
     attr(pdat, "word_col") <- tone
   }
   pdat
+}
+
+# covers_whole_axis(): TRUE when the fit's time_coverage (attr of `pdat`)
+# has every tone from the axis's first time to its last, to 5% of it, so
+# that no curve stops short. FALSE without time_coverage.
+covers_whole_axis <- function(pdat) {
+  cov <- attr(pdat, "time_coverage")
+  if (!is.data.frame(cov) || !nrow(cov) || !all(c("t_first", "t_last") %in% names(cov)))
+    return(FALSE)
+  lo <- min(cov$t_first, na.rm = TRUE); hi <- max(cov$t_last, na.rm = TRUE)
+  if (!is.finite(lo) || !is.finite(hi) || hi <= lo) return(FALSE)
+  all(cov$t_last - cov$t_first >= 0.95 * (hi - lo), na.rm = TRUE)
+}
+
+# cut_word_spans(): with "word_spans" (fit_word_marks()), each curve kept
+# where its label's fitted rows are, from their first time to their last
+# (the fit's time_coverage), to a grid step of slack, so that the curves of
+# a word's syllables meet where their rows do; beyond that the curve is
+# extrapolated. Its attributes are kept. As it is in every other case, and
+# for a fit made by an earlier version (no time_coverage).
+cut_word_spans <- function(pdat) {
+  cov <- attr(pdat, "time_coverage")
+  if (is.null(pdat) || !isTRUE(attr(pdat, "word_spans")) || !is.data.frame(cov) || !nrow(cov) ||
+      !all(c("tone", "t_first", "t_last") %in% names(cov))) return(pdat)
+  i    <- match(as.character(pdat$tone), as.character(cov$tone))
+  grid <- sort(unique(pdat$time))
+  tol  <- if (length(grid) > 1) max(diff(grid)) else 0
+  keep <- is.na(i) | (pdat$time >= cov$t_first[i] - tol & pdat$time <= cov$t_last[i] + tol)
+  out  <- pdat[keep, , drop = FALSE]
+  rownames(out) <- NULL
+  for (a in setdiff(names(attributes(pdat)), c("names", "row.names", "class")))
+    attr(out, a) <- attr(pdat, a)
+  out
 }
 
 # tokens_one_place(): TRUE when every token of `token` holds one place of
@@ -1750,7 +1791,8 @@ split_word_tones <- function(labels) {
 # at two places in the word (so that labels such as S1_T1, speaker and
 # tone, or high-level, do not count), and no more last tones
 # than combo_tone_colours has colours. Attributes: "first_levels" and
-# "last_levels", in the order of sort_tones(), and "n_syl".
+# "last_levels", in the order of sort_tones(), "n_syl", and "word_parts",
+# the tones of each word tone's syllables in order, by word tone.
 # ---------------------------------------------------------------------------
 combo_tone_colours <- c("#E69F00", "#009E73", "#0072B2", "#CC79A7", "#D55E00", "#56B4E9",
                         "#8E6CA8", "#7E9B3E", "#B5654A", "#5566A0", "#999999", "#A88B2D")
@@ -1807,6 +1849,7 @@ tone_combos <- function(labels, word = FALSE) {
   attr(out, "first_levels") <- sort_tones(unique(first))
   attr(out, "last_levels")  <- sort_tones(unique(last))
   attr(out, "n_syl")        <- k[1]
+  attr(out, "word_parts")   <- stats::setNames(parts, wu)
   out
 }
 
@@ -1825,6 +1868,119 @@ combo_tone_cols <- function(last_levels) {
         else seq_along(lv)
   stats::setNames(combo_tone_colours[i], lv)
 }
+# Colours for more tones than a palette has (Visualise past its 12).
+# tone_shades(): `k` shades of one colour, dark to light, in its own hue
+# (polar CIE Luv, base R's hcl()), with less chroma at the light end so
+# that the shade stays calm. A shade out of the sRGB gamut takes less
+# chroma, at the same hue and lightness, rather than the clipping of
+# hcl(fixup = TRUE), which shifts the hue of dark shades. With few shades,
+# the darkest is less dark: there, the hues of many colours draw close.
+tone_shades <- function(hex, k, l = c(if (k <= 3) 40 else if (k == 4) 32 else 28, 76)) {
+  luv <- grDevices::convertColor(t(grDevices::col2rgb(hex)) / 255, from = "sRGB", to = "Luv")
+  h <- atan2(luv[1, 3], luv[1, 2]) * 180 / pi
+  C <- sqrt(luv[1, 2]^2 + luv[1, 3]^2)
+  L <- if (k == 1) luv[1, 1] else seq(l[1], l[2], length.out = k)
+  vapply(L, function(li) {
+    ci <- C * if (li > 65) 0.75 else 1
+    x  <- grDevices::hcl(h, ci, li, fixup = FALSE)
+    while (is.na(x) && ci > 1) { ci <- ci * 0.95; x <- grDevices::hcl(h, ci, li, fixup = FALSE) }
+    if (is.na(x)) grDevices::hcl(h, 0, li) else x
+  }, "")
+}
+# The hue (degrees, polar CIE Luv) and chroma of colours
+tone_hue_chroma <- function(hex) {
+  luv <- grDevices::convertColor(t(grDevices::col2rgb(hex)) / 255, from = "sRGB", to = "Luv")
+  cbind(h = (atan2(luv[, 3], luv[, 2]) * 180 / pi) %% 360, C = sqrt(luv[, 2]^2 + luv[, 3]^2))
+}
+# combo_shade_bases(): the colour whose shades each last tone takes. In the
+# shades, lightness tells the first tones apart, so the hue alone tells the
+# last tones apart: each keeps its By-first-tone colour (combo_tone_cols())
+# while that hue is at least `min_gap` degrees from those kept, else it
+# takes the free colour farthest in hue from them (another of the
+# palette, else a hue of its own). A grey (no hue) is replaced too. Numbered tones are kept in the order T1, T2, ..., then T0,
+# so that T1 to T4 keep their colours; other tones in their order.
+combo_shade_bases <- function(last_levels, min_gap = 30) {
+  base <- combo_tone_cols(last_levels)
+  gap  <- function(h, hs) if (!length(hs)) Inf else min(abs((h - hs + 180) %% 360 - 180))
+  # Free colours: the others of the palette, then hues every 30 degrees,
+  # so that a tone is never left grey
+  pool <- c(setdiff(c(combo_tone_colours, "#2FA89B", "#CB5E84"), base),
+            grDevices::hcl(seq(15, 345, by = 30), 55, 55))
+  pool <- pool[tone_hue_chroma(pool)[, "C"] >= 20]
+  num  <- suppressWarnings(as.integer(sub("^[A-Za-z]*", "", names(base))))
+  ord  <- if (!anyNA(num)) order(num == 0, num) else seq_along(base)
+  kept <- numeric(0)
+  for (i in ord) {
+    x  <- tone_hue_chroma(base[[i]])
+    gx <- if (x[1, "C"] < 20) -1 else gap(x[1, "h"], kept)
+    if (gx < min_gap && length(pool)) {
+      g <- vapply(tone_hue_chroma(pool)[, "h"], gap, 0, hs = kept)
+      j <- which.max(g)
+      if (g[j] > gx) {
+        base[[i]] <- pool[j]; kept <- c(kept, tone_hue_chroma(pool[j])[1, "h"]); pool <- pool[-j]
+        next
+      }
+    }
+    kept <- c(kept, x[1, "h"])
+  }
+  base
+}
+# combo_shade_cols(): a colour for each word tone of tone_combos(), named
+# by `keys`, with `labels` one label of each: a shade of the colour of its
+# last syllable's tone (combo_shade_bases()), dark to light in the order
+# of the tones before it ("first_levels"), the same shade for the same
+# first tones in every colour. NULL past `max_shades` first tones, too
+# many shades of one colour to tell apart, or for a label tone_combos()
+# does not list.
+combo_shade_cols <- function(combos, keys, labels, max_shades = 6) {
+  fl <- attr(combos, "first_levels")
+  k  <- match(labels, combos$tone)
+  if (length(fl) > max_shades || anyNA(k)) return(NULL)
+  base <- combo_shade_bases(attr(combos, "last_levels"))
+  sh   <- lapply(base, tone_shades, k = length(fl))
+  cols <- vapply(k, function(i) sh[[combos$last[i]]][match(combos$first[i], fl)], "")
+  stats::setNames(cols, keys)
+}
+# tone_gradient_cols(): a colour for each of `keys`, in their order, along
+# the viridis gradient (base R's hcl.colors()), short of its pale yellow
+# end, which is faint on a light plot
+tone_gradient_cols <- function(keys) {
+  n <- length(keys)
+  stats::setNames(substr(grDevices::hcl.colors(ceiling(n / 0.88), "viridis")[seq_len(n)], 1, 7), keys)
+}
+# combo_syllable_tone(): the tone of the syllable at `place` (1, 2, ...)
+# of each label's word tone (tone_combos()), as T4 for the second syllable
+# of T1T4; NA where `combos` does not list the label or the word tone has
+# no such syllable.
+combo_syllable_tone <- function(combos, labels, place) {
+  parts <- attr(combos, "word_parts")[combos$word[match(as.character(labels), combos$tone)]]
+  vapply(seq_along(parts), function(i) {
+    p <- parts[[i]]; j <- place[i]
+    if (is.null(p) || is.na(j) || j < 1 || j > length(p)) NA_character_ else p[[j]]
+  }, "")
+}
+# syllable_tone_cols(): a colour for each syllable's tone and place, named
+# "T1, syllable 1": the hue of its tone (combo_shade_bases(), so T1 to T4
+# keep the colours of the By-first-tone plot), darker in the first
+# syllable and lighter in each later one (`n_place` shades). `tones` in
+# their order; the keys run by tone, then place. `unit` names the part
+# (set_unit_word()).
+syllable_tone_key <- function(tone, place, unit) paste0(tone, ", ", unit, " ", place)
+syllable_tone_cols <- function(tones, n_place, unit, l = if (n_place <= 2) c(40, 64) else c(36, 70)) {
+  base <- combo_shade_bases(tones)
+  sh   <- lapply(base, tone_shades, k = n_place, l = l)
+  keys <- syllable_tone_key(rep(tones, each = n_place), rep(seq_len(n_place), length(tones)), unit)
+  stats::setNames(unlist(sh, use.names = FALSE), keys)
+}
+# A named colour vector as R code, `name <- c("T1" = "#...", ...)`, four
+# to a line
+named_cols_code <- function(name, cols) {
+  e    <- paste0(encodeString(names(cols), quote = '"'), ' = "', unname(cols), '"')
+  rows <- vapply(split(e, ceiling(seq_along(e) / 4)), paste, "", collapse = ", ")
+  pre  <- paste0(name, " <- c(")
+  paste0(pre, paste(rows, collapse = paste0(",\n", strrep(" ", nchar(pre)))), ")")
+}
+
 combo_last_word <- function(combos)
   if (identical(attr(combos, "n_syl"), 2L)) "second syllable" else "last syllable"
 combo_panel_label <- function(first) paste(first, "+ \u2026")
@@ -1846,6 +2002,74 @@ combo_columns <- function(d, combos, col = "tone", set = "syllable") {
     d$.place <- factor(place, levels = paste(u, pl))
   }
   d
+}
+
+# combo_end_labels(): for curves each drawn at a duration of its own (`at`,
+# named by tone, as a GAMM with duration x tone draws them), a label for
+# the end of each curve of `d` (after combo_columns()): its duration, with
+# `fmt` for the number. Where labels in one panel would overlap, they are
+# moved apart by `gap` (a share of the y range, the curves' bands included)
+# and kept centred on the curves' ends; labels of curves that end within a
+# third of that of each other (all but tied) stack in the order of the key,
+# the first at the top, and the others keep the order of their curves'
+# ends. Curves with no duration or no end value get no label. NULL with no
+# such curve. With `spans` (the syllables of a word tone in sequence on
+# the axis, cut_word_spans()), one label per word tone, at its last
+# syllable's end: one duration, or each syllable's in turn when they
+# differ ("0.180 + 0.204"). Columns time, y, label, .first, .last, and
+# .place for word tones.
+combo_end_labels <- function(d, at, fmt, gap = 0.06, spans = FALSE) {
+  d <- d[!is.na(d$.first) & is.finite(d$f0_predicted) & is.finite(d$time) &
+           as.character(d$tone) %in% names(at)[is.finite(at)], , drop = FALSE]
+  if (!nrow(d)) return(NULL)
+  ends <- do.call(rbind, lapply(split(d, as.character(d$tone)),
+                                function(x) x[which.max(x$time), , drop = FALSE]))
+  lab <- fmt(at[as.character(ends$tone)])
+  if (isTRUE(spans) && ".place" %in% names(ends)) {
+    wk  <- paste(ends$.first, ends$.last, sep = "\r")
+    pl  <- as.integer(ends$.place)   # "syllable 1", "syllable 2": in order
+    lab <- vapply(seq_len(nrow(ends)), function(j) {
+      v <- lab[wk == wk[j]][order(pl[wk == wk[j]])]
+      if (length(unique(v)) == 1) v[1] else paste(v, collapse = " + ")
+    }, "")
+    last <- vapply(seq_len(nrow(ends)), function(j) pl[j] == max(pl[wk == wk[j]]), TRUE)
+    ends <- ends[last, , drop = FALSE]; lab <- lab[last]
+    ends$.place <- NULL
+  }
+  out <- data.frame(time = ends$time, y = ends$f0_predicted, label = lab, stringsAsFactors = FALSE)
+  out$.first <- ends$.first; out$.last <- ends$.last
+  if (".place" %in% names(ends)) out$.place <- ends$.place
+  band <- if ("se" %in% names(d)) c(d$f0_predicted - 1.96 * d$se, d$f0_predicted + 1.96 * d$se)
+          else d$f0_predicted
+  step <- gap * diff(range(band, na.rm = TRUE))
+  pk <- if (".place" %in% names(out)) paste(out$.first, out$.place) else as.character(out$.first)
+  for (k in unique(pk)) {
+    o  <- which(pk == k)
+    o  <- o[order(out$y[o])]
+    # Runs of all but tied ends: the key's order, the first at the top
+    run <- cumsum(c(TRUE, diff(out$y[o]) >= step / 3))
+    o  <- o[order(run, -as.integer(out$.last[o]))]
+    yy <- sort(out$y[o])
+    for (j in seq_along(yy)[-1]) yy[j] <- max(yy[j], yy[j - 1] + step)
+    out$y[o] <- yy - (mean(yy) - mean(out$y[o]))
+  }
+  out
+}
+
+# combo_end_room(): the room on the right of each panel for the labels of
+# combo_end_labels(), as the right share of expansion(mult =), so that the
+# longest label fits in a panel of `ncol` side by side. It is worked out
+# for the narrower of the plot's two drawings, the 8-inch PNG (the app
+# draws it 800 px wide at 72 dpi, 11.1 in): about 80 pt for the f0 axis
+# and margins, 14 pt between panels, and 6.5 pt per character of a label
+# of size 4 (11.4 pt), drawn from 0.15 of its width to the right of the
+# curve's end. The left share is 0.04.
+combo_end_room <- function(labels, ncol, width_in = 8) {
+  ncol  <- max(1L, as.integer(ncol))
+  panel <- (width_in * 72 - 80 - 14 * (ncol - 1)) / ncol
+  need  <- 1.15 * 6.5 * max(nchar(as.character(labels)), 1L) + 4
+  f     <- min(0.6, need / panel)
+  ceiling(100 * f * 1.04 / (1 - f)) / 100
 }
 
 # The tier of a prediction plot's word-tone labels (<set>_tone, the
@@ -1974,43 +2198,65 @@ pred_tone_keys <- function(levels, word = FALSE) {
   levels <- as.character(levels)
   if (isTRUE(word)) sub("_[0-9]+$", "", levels) else levels
 }
-pred_tone_max <- function(keys) {
-  if (!length(keys)) return(pred_tone_cap)
+pred_tone_max <- function(keys, spans = FALSE, cap = pred_tone_cap) {
+  if (!length(keys)) return(cap)
+  # Word tones whose syllables share a colour (`spans`): a colour each
+  if (isTRUE(spans)) return(min(length(unique(keys)), cap))
   # Every curve has a slot of its own: no cap past the number of choices
-  if (length(keys) <= pred_tone_cap) return(length(unique(keys)))
-  max(1L, pred_tone_cap %/% max(table(keys)))
+  if (length(keys) <= cap) return(length(unique(keys)))
+  max(1L, cap %/% max(table(keys)))
 }
 
 # What a plot of these tone labels (in level order) shows for these picks:
 # shown, the labels kept, in level order; pos, each one's slot in
 # pred_tone_colours (and GAMM's line types), or NULL for no filter (every
 # tone, coloured by thematic as before). Picks that name no tone are
-# dropped, and those past the cap.
-pred_tone_view <- function(levels, picks, word = FALSE) {
+# dropped, and those past the cap. With `spans` ("word_spans",
+# fit_word_marks()), the syllables of a word tone follow each other on the
+# axis, and share its slot.
+pred_tone_view <- function(levels, picks, word = FALSE, spans = FALSE, cap = pred_tone_cap) {
   levels <- as.character(levels)
-  keys   <- pred_tone_keys(levels, word)
+  spans  <- isTRUE(spans)
+  keys   <- pred_tone_keys(levels, word || spans)
   # A word tone with more syllables than the palette has colours: no picks
   # (pred_tone_menu() draws no menu), and every tone shows, as before
-  if (length(keys) && max(table(keys)) > pred_tone_cap) return(list(shown = levels, pos = NULL))
-  picks  <- utils::head(intersect(as.character(picks), unique(keys)), pred_tone_max(keys))
+  if (!spans && length(keys) && max(table(keys)) > cap)
+    return(list(shown = levels, pos = NULL))
+  picks  <- utils::head(intersect(as.character(picks), unique(keys)), pred_tone_max(keys, spans, cap))
   if (!length(picks)) return(list(shown = levels, pos = NULL))
   shown <- levels[keys %in% picks]
-  pos   <- if (length(levels) <= pred_tone_cap) match(shown, levels) else seq_along(shown)
+  pos   <- if (spans) {
+             sk <- keys[keys %in% picks]
+             if (length(unique(keys)) <= cap) match(sk, unique(keys)) else match(sk, unique(sk))
+           } else if (length(levels) <= cap) match(shown, levels) else seq_along(shown)
   list(shown = shown, pos = pos)
 }
 
-# The menu, for a plot's data (its tone column, and attr "word_tones").
-# `kept`: the last picks, kept where the same tones are there. NULL for
-# fewer than two tones, or for a word tone with more syllables than the
-# palette has colours (as a sentence of nine), where the plot shows them all.
-pred_tone_menu <- function(id, pdat, kept = NULL) {
-  word <- isTRUE(attr(pdat, "word_tones"))
-  keys <- pred_tone_keys(unique(as.character(pdat$tone)), word)
+# The menu, for a plot's data (its tone column, and attrs "word_tones" and
+# "word_spans", which both list word tones). `kept`: the last picks, kept
+# where the same tones are there. NULL for fewer than two tones, or for a
+# word tone with more syllables than the palette has colours (as a sentence
+# of nine), where the plot shows them all, unless its syllables share a
+# colour ("word_spans").
+pred_tone_menu <- function(id, pdat, kept = NULL)
+  tone_pick_menu(id, unique(as.character(pdat$tone)), isTRUE(attr(pdat, "word_tones")),
+                 isTRUE(attr(pdat, "word_spans")), kept)
+
+# tone_pick_menu(): the menu itself, for tone `labels` in the plot's order,
+# with `word` and `spans` as above. Its cap counts every label given, as
+# pred_tone_view() does for the same labels. Visualise draws it with a cap
+# of its own palette's 12 colours, in its side panel (`style`), and gives
+# it the labels other than blank ones.
+tone_pick_menu <- function(id, labels, word = FALSE, spans = FALSE, kept = NULL,
+                           cap = pred_tone_cap, style = "margin: 6px 0 2px; max-width: 800px;") {
+  spans  <- isTRUE(spans)
+  word   <- isTRUE(word) || spans
+  keys <- pred_tone_keys(unique(as.character(labels)), word)
   choices <- unique(keys)
-  if (length(choices) < 2 || max(table(keys)) > pred_tone_cap) return(NULL)
-  n_max <- pred_tone_max(keys)
+  if (length(choices) < 2 || (!spans && max(table(keys)) > cap)) return(NULL)
+  n_max <- pred_tone_max(keys, spans, cap)
   what  <- if (word) "word tones" else "tones"
-  tags$div(style = "margin: 6px 0 2px; max-width: 800px;",
+  tags$div(style = style,
     selectizeInput(id, if (word) "Word tones in the plot" else "Tones in the plot",
                    choices = choices, multiple = TRUE, width = "100%",
                    selected = utils::head(intersect(as.character(kept), choices), n_max),
@@ -2019,7 +2265,7 @@ pred_tone_menu <- function(id, pdat, kept = NULL) {
                                                         length(choices), what))),
     if (length(choices) > n_max)
       tags$div(style = "color: #888; font-size: 0.78rem; margin-top: -8px;",
-               if (word)
+               if (word && !spans)
                  sprintf("Up to %d at a time, so that each syllable shown has a colour of its own.",
                          n_max)
                else

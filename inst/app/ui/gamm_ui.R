@@ -1938,15 +1938,24 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
   # two, or with word tones one row per first tone and one column per
   # syllable.
   gamm_combos <- function(pdat) {
-    if (is.null(pdat) || !nrow(pdat) || length(attr(pdat, "duration_at"))) return(NULL)
-    tone_combos(unique(as.character(pdat$tone)), word = isTRUE(attr(pdat, "word_tones")))
+    if (is.null(pdat) || !nrow(pdat)) return(NULL)
+    tone_combos(unique(as.character(pdat$tone)),
+                word = isTRUE(attr(pdat, "word_tones")) || isTRUE(attr(pdat, "word_spans")))
   }
-  gamm_first_on <- function(pdat) isTRUE(input$gamm_first_panels) && !is.null(gamm_combos(pdat))
+  # The box's state, kept here: a reactiveVal changes only with the box, so
+  # the box's first value (FALSE, as it is drawn) does not draw the menu
+  # above the plot again
+  gamm_first_val <- reactiveVal(FALSE)
+  observeEvent(input$gamm_first_panels, gamm_first_val(isTRUE(input$gamm_first_panels)))
+  gamm_first_on <- function(pdat) gamm_first_val() && !is.null(gamm_combos(pdat))
   gamm_plot_height <- function(pdat) {
     if (!gamm_first_on(pdat)) return(600)
     combos <- gamm_combos(pdat)
     n <- length(attr(combos, "first_levels"))
-    if (any(!is.na(combos$place))) 200 + 220 * n else 200 + 300 * combo_grid(n, 2)[2]
+    # A column per syllable, unless the syllables follow each other on the
+    # axis ("word_spans")
+    if (any(!is.na(combos$place)) && !isTRUE(attr(pdat, "word_spans"))) 200 + 220 * n
+    else 200 + 300 * combo_grid(n, 2)[2]
   }
 
   # `show`: the picks of the menu above the plot (pred_tone_view(),
@@ -1968,16 +1977,22 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     # Chinese tone names in their traditional order; ggplot2 would sort the
     # labels by code point.
     pdat$tone <- factor(pdat$tone, levels = unique(as.character(pdat$tone)))
+    # Whole words as tokens with a label per syllable (T1T4_1, T1T4_2):
+    # each curve only where its label's rows are (cut_word_spans(),
+    # global.R), and a word tone's syllables in one colour, one after the
+    # other
+    spans <- isTRUE(attr(pdat, "word_spans"))
+    pdat  <- cut_word_spans(pdat)
     combos <- if (isTRUE(first)) gamm_combos(pdat)
     if (!is.null(combos))
       return(gamm_first_plot(pdat, combos, types, tone_var, time_var, f0_var, seq_axis, n_seg,
                              tier, seg_family))
-    view <- pred_tone_view(levels(pdat$tone), show, isTRUE(attr(pdat, "word_tones")))
+    view <- pred_tone_view(levels(pdat$tone), show, isTRUE(attr(pdat, "word_tones")), spans)
     idx  <- match(view$shown, levels(pdat$tone))
     # With duration x tone, the key gives the duration each tone is drawn at,
     # in brackets: "2 (0.280)" (gamm_dur_caption_text() says so)
     at <- attr(pdat, "duration_at")
-    if (length(at)) {
+    if (length(at) && !spans) {
       lv <- levels(pdat$tone)
       levels(pdat$tone) <- ifelse(lv %in% names(at),
                                   paste0(lv, " (", gamm_sig3(at[lv]), ")"), lv)
@@ -1989,7 +2004,25 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       pdat      <- pdat[as.integer(pdat$tone) %in% idx, , drop = FALSE]
       pdat$tone <- factor(as.character(pdat$tone), levels = shown_lv)
     }
-    p <- ggplot(pdat, aes(x = time, y = f0_predicted, colour = tone, fill = tone))
+    # The key: each tone, or with `spans` each word tone, with its syllables'
+    # durations ("T1T4 (0.383)", or "(0.180 + 0.204)" when they differ).
+    # key_pos: each key's slot in the palette and line types.
+    key_pos <- view$pos
+    if (spans) {
+      wd  <- pred_tone_keys(levels(pdat$tone), TRUE)
+      wl  <- unique(wd)
+      lab <- wl
+      # Each syllable's duration in turn, as combo_end_labels() gives them
+      if (length(at)) lab <- vapply(wl, function(w) {
+        l <- intersect(levels(pdat$tone)[wd == w], names(at)[is.finite(at)])
+        v <- gamm_sig3(at[l[order(suppressWarnings(as.integer(sub("^.*_", "", l))))]])
+        if (!length(v)) w
+        else paste0(w, " (", if (length(unique(v)) == 1) v[1] else paste(v, collapse = " + "), ")")
+      }, "")
+      pdat$.key <- factor(pred_tone_keys(as.character(pdat$tone), TRUE), levels = wl, labels = lab)
+      if (!is.null(key_pos)) key_pos <- key_pos[!duplicated(pred_tone_keys(view$shown, TRUE))]
+    } else pdat$.key <- pdat$tone
+    p <- ggplot(pdat, aes(x = time, y = f0_predicted, colour = .key, fill = .key, group = tone))
     if (seq_axis) {
       if (n_seg > 1) {
         p <- p + geom_vline(xintercept = seq_len(n_seg - 1), linetype = "dashed",
@@ -2004,7 +2037,7 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       geom_ribbon(aes(ymin = f0_predicted - 1.96 * se,
                       ymax = f0_predicted + 1.96 * se),
                   alpha = 0.2, colour = NA) +
-      (if (types) geom_line(aes(linetype = tone), linewidth = 1.2) else geom_line(linewidth = 1.2)) +
+      (if (types) geom_line(aes(linetype = .key), linewidth = 1.2) else geom_line(linewidth = 1.2)) +
       labs(
         x = gamm_x_label(time_var, seq_axis),
         # Same axis title as the other tabs: f₀ with its scale, not the raw
@@ -2013,21 +2046,21 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
         colour = tone_var,
         fill = tone_var
       )
-    if (!is.null(view$pos)) {
-      cols <- stats::setNames(pred_tone_colours[view$pos], levels(pdat$tone))
+    if (!is.null(key_pos)) {
+      cols <- stats::setNames(pred_tone_colours[key_pos], levels(pdat$.key))
       p <- p + scale_colour_manual(values = cols) + scale_fill_manual(values = cols)
     }
     if (types) {
       # A long key, to show the whole pattern
       p <- p + labs(linetype = tone_var) +
-        scale_linetype_manual(values = if (is.null(view$pos))
-                                         rep_len(gamm_line_types, nlevels(pdat$tone))
-                                       else stats::setNames(gamm_line_types[view$pos],
-                                                            levels(pdat$tone))) +
+        scale_linetype_manual(values = if (is.null(key_pos))
+                                         rep_len(gamm_line_types, nlevels(pdat$.key))
+                                       else stats::setNames(gamm_line_types[key_pos],
+                                                            levels(pdat$.key))) +
         theme(legend.key.width = grid::unit(2.6, "lines"))
     }
     # The same rows for colour, fill and line type, so the key stays one
-    rows <- gamm_key_rows(levels(pdat$tone), tone_var, types)
+    rows <- gamm_key_rows(levels(pdat$.key), tone_var, types)
     if (!is.null(rows)) {
       key <- guide_legend(nrow = rows)
       p <- p + do.call(guides, c(list(colour = key, fill = key), if (types) list(linetype = key)))
@@ -2050,7 +2083,16 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
   # ticked, follow the colours.
   gamm_first_plot <- function(pdat, combos, types, tone_var, time_var, f0_var, seq_axis, n_seg,
                               tier, seg_family) {
-    word  <- any(!is.na(combos$place))
+    # With "word_spans" the syllables of each word tone follow each other on
+    # the axis (cut_word_spans(), global.R): one panel per first tone, and a
+    # word tone's syllables in its colour
+    spans <- isTRUE(attr(pdat, "word_spans"))
+    word  <- any(!is.na(combos$place)) && !spans
+    # Duration x tone: each curve is drawn at its word tone's own median
+    # duration, given at the curve's end (gamm_first_ends()), as the plot by
+    # tone gives it in the key
+    fe    <- gamm_first_ends(pdat, combos)
+    ends  <- fe$ends
     pdat  <- combo_columns(pdat, combos, "tone", combo_word_set(pdat))
     ll    <- attr(combos, "last_levels")
     title <- paste0(tone_var, ", ", combo_last_word(combos))
@@ -2085,25 +2127,82 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       key <- guide_legend(nrow = rows)
       p <- p + do.call(guides, c(list(colour = key, fill = key), if (types) list(linetype = key)))
     }
+    if (!is.null(ends))
+      p <- p + geom_text(data = ends, aes(x = time, y = y, label = label, colour = .last),
+                         inherit.aes = FALSE, hjust = -0.15, size = 4, show.legend = FALSE)
     p <- p + (if (word) facet_grid(.first ~ .place)
               else facet_wrap(~ .first, ncol = combo_grid(length(attr(combos, "first_levels")), 2)[1]))
-    if (seq_axis) p <- p + scale_x_continuous(limits = c(0, n_seg), breaks = seq(0, n_seg, by = 0.5))
+    # Room on the right for the durations
+    x_room <- if (!is.null(ends)) expansion(mult = c(0.04, fe$room)) else waiver()
+    if (seq_axis)
+      p <- p + scale_x_continuous(limits = c(0, n_seg), breaks = seq(0, n_seg, by = 0.5), expand = x_room)
+    else if (!is.null(ends)) p <- p + scale_x_continuous(breaks = seq(0, 1, by = 0.25), expand = x_room)
     q <- p + theme(legend.position = "bottom", panel.spacing.x = grid::unit(14, "pt"))
     q + cjk_family_theme(q)
   }
 
+  # The By-first-tone plot's duration labels (combo_end_labels(), global.R)
+  # and the room on the right for them (combo_end_room()), from its curves
+  # (after cut_word_spans()): NULL without duration x tone.
+  gamm_first_ends <- function(pdat, combos) {
+    at <- attr(pdat, "duration_at")
+    if (!length(at) || is.null(combos)) return(NULL)
+    spans <- isTRUE(attr(pdat, "word_spans"))
+    word  <- any(!is.na(combos$place)) && !spans
+    d     <- combo_columns(pdat, combos, "tone", combo_word_set(pdat))
+    ends  <- combo_end_labels(d, at, gamm_sig3, if (word) 0.075 else 0.06, spans)
+    if (is.null(ends)) return(NULL)
+    n_col <- if (word) nlevels(d$.place) else combo_grid(length(attr(combos, "first_levels")), 2)[1]
+    list(ends = ends, room = combo_end_room(ends$label, n_col))
+  }
+
   # The R code of the By-first-tone plot, as gamm_first_plot() draws it, on
   # newdat's predictions: the columns of combo_code_lines() (global.R),
-  # then the panels, each curve coloured by its last syllable's tone.
+  # then the panels, each curve coloured by its last syllable's tone. With
+  # duration x tone (`dur_var`), each curve's duration at its end, moved
+  # apart as combo_end_labels() (global.R) moves them. With `spans`, a word
+  # tone's syllables follow each other in one panel, with one label at the
+  # last one's end.
   gamm_first_code <- function(combos, tone_var, tone_var_pred, set, line_types, seq_axis,
-                              tseq_axis, x_lab, f0_var) {
-    word  <- any(!is.na(combos$place))
+                              tseq_axis, x_lab, f0_var, dur_var = NULL, spans = FALSE,
+                              room = 0.17) {
+    word  <- any(!is.na(combos$place)) && !spans
     ll    <- attr(combos, "last_levels")
     title <- paste0(tone_var, ", ", combo_last_word(combos))
     q     <- function(x) encodeString(x, quote = '"')
+    panel <- if (word) 'paste(ends$first_tone, ends$place)' else 'as.character(ends$first_tone)'
     paste0(
       paste(combo_code_lines(combos, tone_var_pred, "newdat", set), collapse = "\n"), "\n",
       'tone_cols <- ', combo_cols_code(ll), '\n',
+      if (!is.null(dur_var)) paste0(
+      '# Each curve\'s duration at its end, in its colour. Where curves in a panel\n',
+      '# end closer than a label, their labels are moved apart; those that end\n',
+      '# all but tied stack in the order of the key.\n',
+      'lab_rows <- newdat[is.finite(newdat$fit) & is.finite(newdat$', dur_var, '), ]\n',
+      'ends <- do.call(rbind, lapply(split(lab_rows, lab_rows$', tone_var_pred, ', drop = TRUE),\n',
+      '                              function(x) x[which.max(x$time_norm), ]))\n',
+      'ends$label <- sub("[.]$", "", formatC(signif(ends$', dur_var,
+      ', 3), digits = 3, format = "fg", flag = "#"))\n',
+      if (spans) paste0(
+      '# One label per word tone, at its last syllable\'s end: its syllables\'\n',
+      '# durations in turn when they differ\n',
+      'ends <- ends[order(ends$place), ]\n',
+      'wt   <- paste(ends$first_tone, ends$last_tone)\n',
+      'ends$label <- ave(ends$label, wt, FUN = function(v)\n',
+      '  if (length(unique(v)) == 1) v[1] else paste(v, collapse = " + "))\n',
+      'ends <- ends[!duplicated(wt, fromLast = TRUE), ]\n'),
+      'step  <- ', if (word) '0.075' else '0.06',
+      ' * diff(range(c(lab_rows$fit - 1.96 * lab_rows$se, lab_rows$fit + 1.96 * lab_rows$se),\n',
+      '                          na.rm = TRUE))\n',
+      'panel <- ', panel, '\n',
+      'for (k in unique(panel)) {\n',
+      '  o <- which(panel == k)\n',
+      '  o <- o[order(ends$fit[o])]\n',
+      '  o <- o[order(cumsum(c(TRUE, diff(ends$fit[o]) >= step / 3)), -as.integer(ends$last_tone[o]))]\n',
+      '  y <- sort(ends$fit[o])\n',
+      '  for (j in seq_along(y)[-1]) y[j] <- max(y[j], y[j - 1] + step)\n',
+      '  ends$fit[o] <- y - (mean(y) - mean(ends$fit[o]))\n',
+      '}\n'),
       'ggplot(newdat, aes(x = time_norm, y = fit,\n',
       '                   colour = last_tone, fill = last_tone, group = ', tone_var_pred, ')) +\n',
       if (seq_axis) paste0(
@@ -2121,6 +2220,10 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       '  scale_linetype_manual(values = c(',
       paste0(q(ll), ' = "', rep_len(gamm_line_types, length(ll)), '"', collapse = ', '), ')) +\n')
       else '  geom_line(linewidth = 1.2) +\n',
+      if (!is.null(dur_var)) paste0(
+      '  geom_text(data = ends, aes(label = label), hjust = -0.15, size = 4, show.legend = FALSE) +\n',
+      '  # room on the right for the durations\n',
+      '  scale_x_continuous(expand = expansion(mult = c(0.04, ', room, '))) +\n'),
       '  scale_colour_manual(values = tone_cols) + scale_fill_manual(values = tone_cols) +\n',
       if (word) '  facet_grid(first_tone ~ place) +\n'
       else sprintf('  facet_wrap(~ first_tone, ncol = %d) +\n',
@@ -2153,7 +2256,7 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
   output$gamm_plot_options <- renderUI({
     req(gamm_plot_data())
     combos <- gamm_combos(gamm_plot_data())
-    first  <- isTRUE(input$gamm_first_panels) && !is.null(combos)
+    first  <- gamm_first_val() && !is.null(combos)
     tagList(
       if (!first)
         pred_tone_menu("gamm_plot_tones", gamm_plot_data(), isolate(input$gamm_plot_tones)),
@@ -2184,6 +2287,9 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
   gamm_dur_caption_text <- function(pdat, fit) {
     at <- attr(pdat, "duration_at")
     if (is.null(pdat) || !length(at) || is.null(fit)) return(NULL)
+    if (gamm_first_on(pdat))
+      return(sprintf("Each curve is drawn at its word tone's own median duration (%s), given at its end.",
+                     fit$col_names$duration))
     sprintf("Each tone is drawn at its own median duration (%s), in brackets in the key.",
             fit$col_names$duration)
   }
@@ -2729,13 +2835,27 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     tone_view   <- if (!is.null(pd_now) && identical(fit_tone, tone_var) &&
                        all(unique(as.character(pd_now$tone)) %in% data_tones))
                      pred_tone_view(unique(as.character(pd_now$tone)), input$gamm_plot_tones,
-                                    isTRUE(attr(pd_now, "word_tones")))
+                                    isTRUE(attr(pd_now, "word_tones")),
+                                    isTRUE(attr(pd_now, "word_spans")))
+    # Whole words as tokens with a label per syllable: each curve only where
+    # its label's rows are, and a word tone's syllables in one colour, as
+    # the app draws them (cut_word_spans(), global.R)
+    spans       <- !is.null(tone_view) && isTRUE(attr(pd_now, "word_spans"))
+    cut_spans   <- spans && is.data.frame(attr(pd_now, "time_coverage"))
     # The By-first-tone plot, as the app draws it (gamm_first_on()): every
     # tone, so no picks
     first_combos <- if (!is.null(tone_view) && gamm_first_on(pd_now)) gamm_combos(pd_now)
     filtered    <- !is.null(tone_view$pos) && is.null(first_combos)
     q_named     <- function(v) paste0('c(', paste0('"', tone_view$shown, '" = "', v, '"',
                                                    collapse = ', '), ')')
+    # With spans, the colours and line types are named by word tone
+    if (spans) {
+      shown_words <- pred_tone_keys(tone_view$shown, TRUE)
+      q_named <- function(v) {
+        k <- !duplicated(shown_words)
+        paste0('c(', paste0('"', shown_words[k], '" = "', v[k], '"', collapse = ', '), ')')
+      }
+    }
     # The columns in the model besides time: rows without one of them are not
     # fitted
     model_cols  <- c(f0_var, tone_var,
@@ -3039,6 +3159,8 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
 
     # Prediction code — use appropriate tone variable
     tone_var_pred <- if (smooth_type == "separate") tone_var else paste0(tone_var, ".ord")
+    # The plot's key: the tone, or with spans the word tone
+    key_col <- if (spans) 'word_tone' else tone_var_pred
     # The x axis title of the plots, as in the app
     x_lab <- gamm_x_label(time_var, seq_axis)
 
@@ -3115,13 +3237,15 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
     }
 
     if (dur_by_tone) {
-      # As predict_gamm() does it, one duration per token (the mean over its
-      # rows), then each tone's median over its tokens
+      # As predict_gamm() does it, one duration per token and tone (the mean
+      # over its rows), then each tone's median over its tokens
       code_text <- paste0(code_text,
         '\n# Each tone at its own median duration, as the app draws it. One value\n',
-        '# per token (the mean over its rows), then the median over the tone\'s tokens.\n',
-        'tok_dur  <- tapply(dat$', dur_var, ', dat$', token_var, ', mean)\n',
-        'tok_tone <- tapply(as.character(dat$', tone_var, '), dat$', token_var, ', function(x) x[1])\n',
+        '# per token and tone (the mean over its rows; a whole word with a label per\n',
+        '# syllable has one per label), then the median over the tone\'s tokens.\n',
+        'tok_key  <- interaction(dat$', token_var, ', dat$', tone_var, ', drop = TRUE, sep = "\\r")\n',
+        'tok_dur  <- tapply(dat$', dur_var, ', tok_key, mean)\n',
+        'tok_tone <- tapply(as.character(dat$', tone_var, '), tok_key, function(x) x[1])\n',
         'dur_at   <- tapply(tok_dur, factor(tok_tone, levels = tone_levels), median)\n',
         'dur_at\n',
         'newdat$', dur_var, ' <- as.numeric(dur_at[as.character(newdat$', tone_var_pred, ')])\n')
@@ -3137,10 +3261,31 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       '                 se.fit = TRUE)\n',
       'newdat$fit <- preds$fit\n',
       'newdat$se <- preds$se.fit\n\n',
+      if (cut_spans) paste0(
+      '# Each token is a whole word and each syllable has its own label, so a\n',
+      '# label\'s rows fill only its syllable\'s stretch of the axis. Each curve\n',
+      '# is kept from its label\'s first time to its last, to a grid step.\n',
+      't_first   <- tapply(dat$time_norm, dat$', tone_var_pred, ', min)\n',
+      't_last    <- tapply(dat$time_norm, dat$', tone_var_pred, ', max)\n',
+      'grid_step <- diff(sort(unique(newdat$time_norm)))[1]\n',
+      'lab       <- as.character(newdat$', tone_var_pred, ')\n',
+      'newdat_all <- newdat   # the sections after the plot use the whole grid\n',
+      'newdat    <- newdat[newdat$time_norm >= t_first[lab] - grid_step &\n',
+      '                    newdat$time_norm <= t_last[lab] + grid_step, ]\n\n'),
+      if (spans && is.null(first_combos)) paste0(
+      '# A word tone\'s syllables in one colour, one after the other\n',
+      'newdat$word_tone <- factor(sub("_[0-9]+$", "", as.character(newdat$', tone_var_pred, ')),\n',
+      '                           levels = unique(sub("_[0-9]+$", "", tone_levels)))\n'),
       '# Plot predicted smooth curves with 95% CI\n',
       if (!is.null(first_combos)) gamm_first_code(first_combos, tone_var, tone_var_pred,
                                                   combo_word_set(pd_now), line_types, seq_axis,
-                                                  tseq_axis, x_lab, f0_var)
+                                                  tseq_axis, x_lab, f0_var,
+                                                  if (dur_by_tone) dur_var, spans,
+                                                  {
+                                                    fe <- gamm_first_ends(cut_word_spans(pd_now),
+                                                                          first_combos)
+                                                    if (is.null(fe)) 0.17 else fe$room
+                                                  })
       else paste0(
       if (filtered) paste0(
       '# Only the tones picked in the app ("Tones in the plot"), in the colours\n',
@@ -3149,7 +3294,8 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       'tone_cols <- ', q_named(pred_tone_colours[tone_view$pos]), '\n',
       'ggplot(newdat[newdat$', tone_var_pred, ' %in% tones_shown, ], aes(x = time_norm, y = fit,\n')
       else 'ggplot(newdat, aes(x = time_norm, y = fit,\n',
-      '                   colour = ', tone_var_pred, ', fill = ', tone_var_pred, ')) +\n',
+      '                   colour = ', key_col, ', fill = ', key_col,
+      if (spans) paste0(', group = ', tone_var_pred), ')) +\n',
       if (seq_axis) paste0(
       if (tseq_axis) '  # dashed line where one syllable\'s f0 ends and the next begins (1, 2, ...)\n'
       else '  # dashed line at each TextGrid boundary (1, 2, ...)\n',
@@ -3159,11 +3305,11 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       '                  ymax = fit + 1.96 * se),\n',
       '             alpha = 0.2, colour = NA) +\n',
       if (line_types && filtered) paste0(
-      '  geom_line(aes(linetype = ', tone_var_pred, '), linewidth = 1.2) +\n',
+      '  geom_line(aes(linetype = ', key_col, '), linewidth = 1.2) +\n',
       '  # a line type for each tone, for print\n',
       '  scale_linetype_manual(values = ', q_named(gamm_line_types[tone_view$pos]), ') +\n')
       else if (line_types) paste0(
-      '  geom_line(aes(linetype = ', tone_var_pred, '), linewidth = 1.2) +\n',
+      '  geom_line(aes(linetype = ', key_col, '), linewidth = 1.2) +\n',
       '  # a line type for each tone, for print (they repeat after the eighth)\n',
       '  scale_linetype_manual(values = rep_len(c(', paste0('"', gamm_line_types, '"', collapse = ', '), '),\n',
       '                                         length(tone_levels))) +\n')
@@ -3175,7 +3321,10 @@ gamm_ui <- function(input, output, session, dataset, normalised_data, gamm_pred_
       if (line_types) paste0(', linetype = "', tone_var, '"'), ') +\n',
       '  theme_bw(base_size = 14) +\n',
       '  theme(legend.position = "bottom"',
-      if (line_types) ', legend.key.width = grid::unit(2.6, "lines")', ')\n\n'))
+      if (line_types) ', legend.key.width = grid::unit(2.6, "lines")', ')\n\n'),
+      # The differences and duration sections use the whole grid, as the app
+      # does
+      if (cut_spans) '# The whole grid again, for the sections below\nnewdat <- newdat_all\n\n')
 
     # The small-panel plots below get a dashed line at each boundary of a
     # sequential axis too, as in the app

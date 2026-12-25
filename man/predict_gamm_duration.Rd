@@ -41,7 +41,7 @@ The curves show how duration changes each tone's contour.
 }
 \details{
 The durations are those of the tone's tokens, one value per token (its
-mean over the rows the model fits), so a tone is drawn only at durations
+mean over the tone's rows the model fits), so a tone is drawn only at durations
 its own tokens have. The curve at the 50th percentile is the one
 \code{\link[=predict_gamm]{predict_gamm()}} draws. Random effects are left out, and the duration
 terms are kept, as in \code{\link[=predict_gamm]{predict_gamm()}}.

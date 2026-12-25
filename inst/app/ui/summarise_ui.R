@@ -1711,7 +1711,12 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     w <- sum_params()$words$word
     if (length(w) < 2) NULL else tone_combos(w)
   }
-  sum_by_first <- function() identical(input$sum_plot_by, "first") && !is.null(sum_word_combos())
+  # The radio's pick, kept here: a reactiveVal changes only with the radio,
+  # so its first value ("pick", as it is drawn) does not draw the menu again
+  # and drop picks made meanwhile
+  sum_plot_by <- reactiveVal("pick")
+  observeEvent(input$sum_plot_by, sum_plot_by(input$sum_plot_by))
+  sum_by_first <- function() identical(sum_plot_by(), "first") && !is.null(sum_word_combos())
   sum_first_pick <- function() {
     fl <- attr(sum_word_combos(), "first_levels")
     f  <- input$sum_plot_first
