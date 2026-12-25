@@ -1702,7 +1702,7 @@ fit_word_marks <- function(pdat, d, time, token, tone, sequential = FALSE) {
   attr(pdat, "word_tones") <- word
   attr(pdat, "word_spans") <- !word && word_tone_labels(d, tone) &&
     (!lm || identical(t01_parts(d, time, token), 1L)) && !covers_whole_axis(pdat)
-  if (word) {
+  if (word || isTRUE(attr(pdat, "word_spans"))) {
     attr(pdat, "word_labels") <- unique(as.character(d[[tone]]))
     attr(pdat, "word_col") <- tone
   }
@@ -1739,6 +1739,130 @@ cut_word_spans <- function(pdat) {
   rownames(out) <- NULL
   for (a in setdiff(names(attributes(pdat)), c("names", "row.names", "class")))
     attr(out, a) <- attr(pdat, a)
+  out
+}
+
+# cut_fit_coverage(): each tone's curve of a GCA or GAMM fit from the first
+# time of its fitted rows to the last (the fit's time_coverage), with f0 at
+# those two times interpolated: past them the curve is extrapolated. Tones
+# in the order of time_coverage; one with fewer than two rows or no span
+# is left out. Only tone, time and f0_predicted are kept, with the
+# attributes. As it is without time_coverage. Summarise's whole-contour
+# reading uses it, and its R code does the same.
+cut_fit_coverage <- function(pdat) {
+  cov <- attr(pdat, "time_coverage")
+  if (is.null(pdat) || !is.data.frame(cov) || !nrow(cov) ||
+      !all(c("tone", "t_first", "t_last") %in% names(cov))) return(pdat)
+  out <- do.call(rbind, lapply(seq_len(nrow(cov)), function(k) {
+    td <- pdat[as.character(pdat$tone) == as.character(cov$tone[k]) &
+                 is.finite(pdat$time) & is.finite(pdat$f0_predicted), , drop = FALSE]
+    a <- cov$t_first[k]; b <- cov$t_last[k]
+    if (nrow(td) < 2 || !is.finite(a) || !is.finite(b) || b <= a) return(NULL)
+    t <- sort(unique(c(a, td$time[td$time > a & td$time < b], b)))
+    data.frame(tone = as.character(cov$tone[k]), time = t,
+               f0_predicted = stats::approx(td$time, td$f0_predicted, xout = t, ties = mean)$y,
+               stringsAsFactors = FALSE)
+  }))
+  if (is.null(out)) out <- data.frame(tone = character(0), time = numeric(0),
+                                      f0_predicted = numeric(0), stringsAsFactors = FALSE)
+  for (a in setdiff(names(attributes(pdat)), c("names", "row.names", "class")))
+    attr(out, a) <- attr(pdat, a)
+  out
+}
+
+# span_labels_t01(): with "word_spans" (fit_word_marks()), each label's curve
+# cut to its own rows (cut_fit_coverage()) and put on 0 to 1 of its own, so
+# that Summarise reads each syllable's numeral as from a fit on <set>_t01.
+# Only word-tone labels (T1T4_1) are kept. The result is marked
+# "word_tones", on a "unit" axis of one segment, with a time_coverage of 0
+# to 1 for each label. As it is without the mark or time_coverage.
+span_labels_t01 <- function(pdat) {
+  if (is.null(pdat) || !isTRUE(attr(pdat, "word_spans")) ||
+      !is.data.frame(attr(pdat, "time_coverage"))) return(pdat)
+  out <- cut_fit_coverage(pdat)
+  out <- out[grepl("_[0-9]+$", trimws(out$tone)), , drop = FALSE]
+  for (tn in unique(out$tone)) {
+    k <- out$tone == tn
+    out$time[k] <- (out$time[k] - min(out$time[k])) / (max(out$time[k]) - min(out$time[k]))
+  }
+  for (a in setdiff(names(attributes(pdat)), c("names", "row.names", "class")))
+    attr(out, a) <- attr(pdat, a)
+  attr(out, "word_spans") <- FALSE
+  attr(out, "word_tones") <- TRUE
+  attr(out, "time_axis")  <- "unit"
+  attr(out, "n_segments") <- 1L
+  tn <- unique(out$tone)
+  attr(out, "time_coverage") <- data.frame(tone = tn, t_first = rep(0, length(tn)),
+                                           t_last = rep(1, length(tn)),
+                                           stringsAsFactors = FALSE)
+  out
+}
+
+# span_bounds(): a word_spans fit's time_coverage with only word-tone labels
+# (T1T4_1), and where two syllables of a word overlap, as on a time over
+# the whole word such as token_t01 with syllables of different lengths,
+# each cut at the middle of the overlap. Attr "overlap": TRUE when one was.
+span_bounds <- function(cov) {
+  lab <- trimws(as.character(cov$tone))
+  cov <- cov[!is.na(lab) & grepl("_[0-9]+$", lab), , drop = FALSE]
+  lab <- trimws(as.character(cov$tone))
+  word  <- sub("_[0-9]+$", "", lab)
+  place <- suppressWarnings(as.integer(sub("^.*_", "", lab)))
+  cut <- FALSE
+  for (w in unique(word)) {
+    k <- which(word == w); k <- k[order(place[k])]
+    for (j in seq_len(length(k) - 1L)) {
+      a <- k[j]; b <- k[j + 1L]
+      if (isTRUE(cov$t_last[a] > cov$t_first[b])) {
+        cov$t_last[a] <- cov$t_first[b] <- (cov$t_last[a] + cov$t_first[b]) / 2
+        cut <- TRUE
+      }
+    }
+  }
+  attr(cov, "overlap") <- cut
+  cov
+}
+
+# join_word_spans(): with "word_spans", each word-tone label's curve cut to
+# its own rows (cut_fit_coverage(), with span_bounds()) and named by its word
+# tone (T1T4_1 and T1T4_2 as T1T4), so that the syllables of each word tone
+# follow each other on the axis as one contour, for Summarise's
+# whole-contour reading. Where two syllables meet, both rows are kept. A
+# word tone with no curve for one of its syllables (among the fit's labels
+# and the data's, attr "word_labels") is left out, since the rest of it
+# would be read as the whole word: attr "words_left_out" names each, with
+# the numbers of its syllables that have none. Attr "spans_overlap": TRUE
+# when syllables were cut at the middle of an overlap. As
+# cut_fit_coverage() gives it otherwise.
+join_word_spans <- function(pdat) {
+  spans <- isTRUE(attr(pdat, "word_spans"))
+  cov <- attr(pdat, "time_coverage")
+  if (!spans || !is.data.frame(cov) || !nrow(cov) ||
+      !all(c("tone", "t_first", "t_last") %in% names(cov))) return(cut_fit_coverage(pdat))
+  cov <- span_bounds(cov)
+  overlap <- isTRUE(attr(cov, "overlap")); attr(cov, "overlap") <- NULL
+  attr(pdat, "time_coverage") <- cov
+  out <- cut_fit_coverage(pdat)
+  if (is.null(out) || !nrow(out)) return(out)
+  lab   <- trimws(as.character(out$tone))
+  place <- suppressWarnings(as.integer(sub("^.*_", "", lab)))
+  all_lab <- unique(c(lab, trimws(as.character(attr(pdat, "word_labels")))))
+  all_lab <- all_lab[!is.na(all_lab) & grepl("_[0-9]+$", all_lab)]
+  word  <- sub("_[0-9]+$", "", all_lab)
+  part  <- suppressWarnings(as.integer(sub("^.*_", "", all_lab)))
+  miss <- list()
+  for (w in sort_tones(unique(word))) {
+    need <- seq_len(max(part[word == w], na.rm = TRUE))
+    gone <- need[!need %in% place[sub("_[0-9]+$", "", lab) == w]]
+    if (length(gone)) miss[[w]] <- gone
+  }
+  at <- attributes(out)
+  out$tone <- sub("_[0-9]+$", "", lab)
+  out <- out[!out$tone %in% names(miss), , drop = FALSE]
+  rownames(out) <- NULL
+  for (a in setdiff(names(at), c("names", "row.names", "class"))) attr(out, a) <- at[[a]]
+  attr(out, "words_left_out") <- if (length(miss)) miss
+  attr(out, "spans_overlap") <- overlap
   out
 }
 

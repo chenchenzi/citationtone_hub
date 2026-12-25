@@ -414,8 +414,8 @@ test_that("Summarise marks a tone whose contour does not reach 0 or 1 (F5)", {
                             "T1T4_2, and the word tone reads 55-51."), fixed = TRUE)
     expect_match(txt, paste("fit one GAMM on syllable_t01, with syllable_position as the Token ID variable",
                             "and syllable_tone as the Tone category variable."), fixed = TRUE)
-    expect_match(txt, "Summarise cannot read numerals from such a fit, since a Chao numeral describes one syllable.",
-                 fixed = TRUE)
+    expect_match(txt, paste("A Chao numeral describes one syllable, so Summarise reads such a fit with",
+                            "Reading set to Whole contour, as levels across each word."), fixed = TRUE)
     expect_match(guide, '<details class="msg-route">', fixed = TRUE)
     expect_no_match(txt, "is read as one contour", fixed = TRUE)
     expect_no_match(txt, "&lt;tier&gt;", fixed = TRUE)
@@ -1733,4 +1733,317 @@ test_that("a new Run keeps the user's word-tone picks, and makes the app's own p
     data(mk(c(2, 4, 6, 9, 11))); run(5)
     expect_identical(sum_word_show(), five)
   })
+})
+
+# ---- The whole contour: levels at the onset, the turns and the offset --------
+
+# The R code's lines as they run here: the file read from `f`, the library
+# lines left out, and for a fit `pred` given first
+sum_run_code <- function(output, pred = NULL) {
+  lines <- strsplit(sum_code(output$summarise_r_code), "\n", fixed = TRUE)[[1]]
+  lines <- lines[!grepl("^(library\\(|stopifnot\\()", lines)]
+  run <- new.env(parent = globalenv())
+  if (!is.null(pred)) run$pred <- pred
+  suppressWarnings(suppressMessages(utils::capture.output(eval(parse(text = lines), envir = run))))
+  run
+}
+
+test_that("Summarise reads whole words as whole contours, and points Chao numerals away from them", {
+  env <- sum_app_env()
+  d <- sum_disyl_fixture()
+  f <- withr::local_tempfile(fileext = ".csv")
+  utils::write.csv(d, f, row.names = FALSE)
+  srv <- sum_bind(env, dataset = shiny::reactiveVal(d), normalised_data = shiny::reactiveVal(d))
+  shiny::testServer(srv, {
+    session$setInputs(sum_source = "normalised", dataset_name = sub("\\.csv$", "", f),
+                      sum_norm_token_var = "token", sum_norm_f0_var = "f0",
+                      sum_norm_time_var = "syllable_tseq", sum_norm_tone_var = "tone",
+                      sum_boundary_tol = 0.1, sum_turn_threshold = 0.5, sum_reading = "chao")
+    # Chao numerals of whole words on syllable_tseq: a box, and no numerals
+    note <- sum_html(output$sum_norm_t01_note)
+    expect_match(note, paste("Some tokens hold a whole word of up to 2 syllables on",
+                             "<code>syllable_tseq</code>, but a Chao numeral describes one",
+                             "syllable's contour."), fixed = TRUE)
+    expect_match(note, "For the shape across the word, set Reading to Whole contour.", fixed = TRUE)
+    expect_match(sum_html(output$sum_run_note), "Convert gives no numerals", fixed = TRUE)
+    suppressMessages(session$setInputs(sum_button = 1))
+    expect_null(sum_result())
+
+    # The whole contour: no box, and one row per word tone
+    session$setInputs(sum_reading = "whole", sum_max_points = 6)
+    expect_null(output$sum_norm_t01_note$html)
+    expect_null(output$sum_run_note$html)
+    suppressMessages(session$setInputs(sum_button = 2))
+    lv <- sum_result()
+    expect_identical(sum_params()$reading, "whole")
+    expect_identical(lv$tone, c("T1T4", "T2T1"))
+    # T1T4 holds high, then falls; T2T1 rises from 2 (160 Hz, as T4 falls to
+    # 120), then holds high
+    expect_identical(lv$refline, c("5 1", "2 5"))
+    expect_match(lv$times[1], "^0\u2013[0-9]+, 100$")
+    expect_match(lv$times[2], "^0, [0-9]+\u2013100$")
+    html <- sum_html(output$summarise_summary)
+    expect_match(html, "Reading: whole contour", fixed = TRUE)
+    expect_match(sum_html(output$summarise_guide), paste("read each word or phrase as one contour, with the",
+                                                        "level at the onset, at each turn and at the offset,"),
+                 fixed = TRUE)
+    expect_match(html, "Most points per contour: 6", fixed = TRUE)
+    expect_no_match(html, "Shape", fixed = TRUE)
+    # The R code gives the same levels and times
+    session$setInputs(sum_show_code = 1)
+    code <- sum_code(output$summarise_r_code)
+    expect_match(code, "levels <- contour_to_levels(pred, threshold = 0.5, max_points = 6,", fixed = TRUE)
+    run <- sum_run_code(output)
+    expect_identical(run$levels$refline, lv$refline)
+    expect_identical(run$levels$times, lv$times)
+    # The CSV: a row per level
+    csv <- utils::read.csv(output$sum_download_csv, check.names = FALSE)
+    expect_identical(nrow(csv), sum(lv$n_levels))
+    expect_identical(csv$`Ref Level`, c(5L, 1L, 2L, 5L))
+    expect_true(all(csv$`Most points per contour` == 6))
+    # The plot draws, a row of panels for two tones
+    grDevices::pdf(NULL); on.exit(grDevices::dev.off())
+    expect_no_error(draw_sum_plot())
+    expect_identical(sum_whole_rows(), 1)
+    # Read from 15%: the note under Start at names no numerals
+    session$setInputs(sum_start_at = 15)
+    note <- sum_html(output$sum_read_note)
+    expect_match(note, "The plot shows the part left out in a lighter line.", fixed = TRUE)
+    expect_no_match(note, "Compared with the whole contour", fixed = TRUE)
+    session$setInputs(sum_reading = "chao")
+    expect_match(sum_html(output$sum_read_note), "Compared with the whole contour", fixed = TRUE)
+    session$setInputs(sum_reading = "whole", sum_start_at = 0)
+    # Points left out: the advice follows the menu's limit of 8
+    capped <- function(mp) {
+      lv2 <- lv; lv2$capped <- TRUE
+      p2 <- sum_params(); p2$max_points <- mp
+      paste(as.character(sum_whole_summary(lv2, p2, "x", NULL, "")), collapse = " ")
+    }
+    expect_match(capped(6), paste("Tones T1T4, T2T1 have more points than the 6 allowed, so some were",
+                                  "left out. A higher number under Most points per contour reads them."),
+                 fixed = TRUE)
+    expect_match(capped(8), "Most points per contour goes up to 8 here, and contour_to_levels() in R up to 20.",
+                 fixed = TRUE)
+    # A number of points outside 3 to 8 reads nothing
+    toasts_before <- length(env$toasts)
+    suppressMessages(session$setInputs(sum_max_points = 9, sum_button = 4))
+    expect_null(sum_result())
+    expect_match(env$toasts[[length(env$toasts)]], "takes a whole number from 3 to 8", fixed = TRUE)
+  })
+})
+
+test_that("Summarise's whole contour names a time over the whole word, and a Tone of one label per word", {
+  env <- sum_app_env()
+  d <- sum_disyl_fixture()
+  srv <- sum_bind(env, dataset = shiny::reactiveVal(d), normalised_data = shiny::reactiveVal(d))
+  shiny::testServer(srv, {
+    # Whole words on syllable_t01: each syllable starts again at 0
+    session$setInputs(sum_source = "normalised", sum_reading = "whole",
+                      sum_norm_token_var = "token", sum_norm_f0_var = "f0",
+                      sum_norm_time_var = "syllable_t01", sum_norm_tone_var = "tone",
+                      sum_boundary_tol = 0.1, sum_turn_threshold = 0.5)
+    note <- sum_html(output$sum_norm_t01_note)
+    expect_match(note, paste("For the whole contour, pick <code>syllable_tseq</code>, which runs over",
+                             "the whole word, as the time, with a Token ID for each word."), fixed = TRUE)
+    expect_match(sum_html(output$sum_run_note), "Read gives no levels", fixed = TRUE)
+    # A label per syllable with whole words as tokens
+    session$setInputs(sum_norm_time_var = "syllable_tseq", sum_norm_tone_var = "syllable_tone")
+    note <- sum_html(output$sum_norm_word_note)
+    expect_match(note, "For the whole contour, pick a Tone with one label per word.", fixed = TRUE)
+    suppressMessages(session$setInputs(sum_button = 1))
+    expect_null(sum_result())
+    # Syllables as tokens on syllable_tseq, with the word's own tone: the box
+    # asks for a Token ID per word, since the time already runs over it
+    session$setInputs(sum_norm_token_var = "syllable_position", sum_norm_tone_var = "tone")
+    note <- sum_html(output$sum_norm_t01_note)
+    expect_match(note, "For the whole contour, pick a Token ID for each word, so that its syllables form one contour.",
+                 fixed = TRUE)
+    expect_no_match(note, "as the time", fixed = TRUE)
+    # Syllables as tokens with their own labels: each read on its own
+    session$setInputs(sum_norm_tone_var = "syllable_tone", sum_norm_time_var = "syllable_t01")
+    expect_null(output$sum_norm_word_note$html)
+    suppressMessages(session$setInputs(sum_button = 2))
+    expect_setequal(sum_result()$tone, c("T1T4_1", "T1T4_2", "T2T1_1", "T2T1_2"))
+  })
+})
+
+test_that("Summarise reads a fit of whole words with a label per syllable: numerals per syllable, or whole words", {
+  env <- sum_app_env()
+  # Predicted curves on 0 to 2: each label fitted on its own syllable, and
+  # extrapolated over the other
+  labs <- paste0(rep(c("T1T4", "T2T1"), each = 2), "_", 1:2)
+  tt <- seq(0, 2, length.out = 41)
+  shape <- list(T1T4_1 = 250 + 0 * tt, T1T4_2 = 250 - 130 * (tt - 1),
+                T2T1_1 = 150 + 100 * tt, T2T1_2 = 250 + 0 * tt)
+  pred <- do.call(rbind, lapply(labs, function(l)
+    data.frame(time = tt, f0_predicted = shape[[l]], se = 1, tone = l, stringsAsFactors = FALSE)))
+  attr(pred, "word_spans") <- TRUE
+  attr(pred, "word_tones") <- FALSE
+  attr(pred, "time_axis") <- "sequential"
+  attr(pred, "n_segments") <- 2L
+  one <- grepl("_1$", labs)
+  attr(pred, "time_coverage") <- data.frame(tone = labs, t_first = ifelse(one, 0, 1),
+                                            t_last = ifelse(one, 1, 2), stringsAsFactors = FALSE)
+  f <- withr::local_tempfile(fileext = ".csv")
+  utils::write.csv(data.frame(x = 1), f, row.names = FALSE)
+  srv <- sum_bind(env, gamm_pred_data = shiny::reactiveVal(pred))
+  shiny::testServer(srv, {
+    session$setInputs(sum_source = "gamm", dataset_name = sub("\\.csv$", "", f),
+                      sum_boundary_tol = 0.1, sum_turn_threshold = 0.5, sum_reading = "chao")
+    # No box: each label is read on its own syllable, not over the axis in sequence
+    expect_null(output$sum_fit_note$html)
+    suppressMessages(session$setInputs(sum_button = 1))
+    w <- sum_params()$words
+    # (T2T1 rises from 150 Hz, as T4 falls to 120: from 2)
+    expect_identical(stats::setNames(w$refline, w$word), c(T1T4 = "55-51", T2T1 = "25-55"))
+    expect_true(sum_params()$spans)
+    # With no part of a curve past its rows, no contour is marked short
+    expect_no_match(sum_html(output$summarise_summary), "\u2020", fixed = TRUE)
+    session$setInputs(sum_show_code = 1)
+    run <- sum_run_code(output, pred)
+    expect_identical(stats::setNames(run$word_summary$refline, run$word_summary$word_tone),
+                     stats::setNames(w$refline, w$word))
+
+    # The whole contour: each word tone's two syllables joined, on 0 to 1
+    suppressMessages(session$setInputs(sum_reading = "whole", sum_max_points = 6, sum_button = 2))
+    lv <- sum_result()
+    expect_identical(lv$tone, c("T1T4", "T2T1"))
+    expect_identical(lv$refline, c("5 1", "2 5"))
+    expect_identical(lv$times, c("0\u201350, 100", "0, 50\u2013100"))
+    expect_match(sum_html(output$summarise_summary), "joined in order", fixed = TRUE)
+    run <- sum_run_code(output, pred)
+    expect_identical(run$levels$refline, lv$refline)
+    expect_identical(run$levels$times, lv$times)
+    grDevices::pdf(NULL); on.exit(grDevices::dev.off())
+    expect_no_error(draw_sum_plot())
+  })
+
+  # No curve for T2T1's second syllable, a label of the data: "?" in its
+  # numerals, and left out of the whole contour, which would read its first
+  # syllable as the whole word
+  gap <- pred[pred$tone != "T2T1_2", ]
+  for (a in setdiff(names(attributes(pred)), c("names", "row.names", "class"))) attr(gap, a) <- attr(pred, a)
+  cov <- attr(pred, "time_coverage")
+  attr(gap, "time_coverage") <- cov[cov$tone != "T2T1_2", ]
+  attr(gap, "word_labels") <- labs
+  attr(gap, "word_col") <- "syllable_tone"
+  srv <- sum_bind(env, gamm_pred_data = shiny::reactiveVal(gap))
+  shiny::testServer(srv, {
+    session$setInputs(sum_source = "gamm", dataset_name = sub("\\.csv$", "", f),
+                      sum_boundary_tol = 0.1, sum_turn_threshold = 0.5, sum_reading = "chao")
+    suppressMessages(session$setInputs(sum_button = 1))
+    w <- sum_params()$words
+    expect_identical(stats::setNames(w$refline, w$word), c(T1T4 = "55-51", T2T1 = "25-?"))
+    session$setInputs(sum_show_code = 1)
+    run <- sum_run_code(output, gap)
+    expect_identical(stats::setNames(run$word_summary$refline, run$word_summary$word_tone),
+                     stats::setNames(w$refline, w$word))
+    suppressMessages(session$setInputs(sum_reading = "whole", sum_max_points = 6, sum_button = 2))
+    expect_identical(sum_result()$tone, "T1T4")
+    expect_identical(sum_params()$left_out, list(T2T1 = 2L))
+    html <- sum_html(output$summarise_summary)
+    expect_match(html, "Word tones left out:", fixed = TRUE)
+    expect_match(html, "T2T1, with no curve for syllable 2", fixed = TRUE)
+    code <- sum_code(output$summarise_r_code)
+    expect_match(code, 'pred <- pred[!pred$tone %in% "T2T1", ]', fixed = TRUE)
+    run <- sum_run_code(output, gap)
+    expect_identical(run$levels$tone, "T1T4")
+    expect_identical(run$levels$refline, sum_result()$refline)
+  })
+  # With no word tone whole, nothing is read
+  none <- gap[gap$tone == "T1T4_1", ]
+  for (a in setdiff(names(attributes(gap)), c("names", "row.names", "class"))) attr(none, a) <- attr(gap, a)
+  attr(none, "time_coverage") <- cov[1, ]
+  srv <- sum_bind(env, gamm_pred_data = shiny::reactiveVal(none))
+  shiny::testServer(srv, {
+    session$setInputs(sum_source = "gamm", sum_boundary_tol = 0.1, sum_turn_threshold = 0.5,
+                      sum_reading = "whole", sum_max_points = 6)
+    suppressMessages(session$setInputs(sum_button = 1))
+    expect_null(sum_result())
+    expect_match(env$toasts[[length(env$toasts)]], "No word tone has a curve for each of its syllables",
+                 fixed = TRUE)
+  })
+})
+
+# A fit of whole words with a label per syllable: curves `f` (named by
+# label) on the times `tt`, each label's rows from t_first to t_last
+sum_span_fit <- function(f, tt, t_first, t_last, axis = "sequential") {
+  pred <- do.call(rbind, lapply(seq_along(f), function(i)
+    data.frame(time = tt, f0_predicted = f[[i]](tt), se = 1, tone = names(f)[i],
+               stringsAsFactors = FALSE)))
+  attr(pred, "word_spans") <- TRUE
+  attr(pred, "word_tones") <- FALSE
+  attr(pred, "time_axis") <- axis
+  attr(pred, "n_segments") <- if (axis == "sequential") 2L else 1L
+  attr(pred, "time_coverage") <- data.frame(tone = names(f), t_first = t_first, t_last = t_last,
+                                            stringsAsFactors = FALSE)
+  pred
+}
+sum_whole_fit <- function(env, pred) {
+  out <- NULL
+  f <- withr::local_tempfile(fileext = ".csv")
+  utils::write.csv(data.frame(x = 1), f, row.names = FALSE)
+  srv <- sum_bind(env, gamm_pred_data = shiny::reactiveVal(pred))
+  shiny::testServer(srv, {
+    session$setInputs(sum_source = "gamm", dataset_name = sub("\\.csv$", "", f),
+                      sum_boundary_tol = 0.1, sum_turn_threshold = 0.5,
+                      sum_reading = "whole", sum_max_points = 6)
+    note <- output$sum_fit_note$html
+    suppressMessages(session$setInputs(sum_button = 1))
+    out <<- list(lv = sum_result(), params = sum_params(), note = note,
+                 html = if (!is.null(sum_result())) sum_html(output$summarise_summary))
+    if (!is.null(sum_result())) {
+      session$setInputs(sum_show_code = 1)
+      out$run <<- sum_run_code(output, pred)
+    }
+  })
+  out
+}
+
+test_that("Summarise's whole contour joins a word's syllables where their rows overlap, and checks its labels", {
+  env <- sum_app_env()
+  # On 0 to 1, syllable 1's rows end by 0.65 and syllable 2's start at 0.35:
+  # each is cut at 0.5. Past its rows, each curve is extrapolated.
+  f <- list(T1T4_1 = function(t) 250 + 0 * t, T1T4_2 = function(t) 250 - 260 * (t - 0.5),
+            T2T1_1 = function(t) 150 + 200 * t, T2T1_2 = function(t) 250 + 0 * t)
+  pred <- sum_span_fit(f, seq(0, 1, length.out = 41), c(0, 0.35, 0, 0.35), c(0.65, 1, 0.65, 1),
+                       axis = "unit")
+  r <- sum_whole_fit(env, pred)
+  expect_identical(r$lv$refline, c("5 1", "2 5"))
+  expect_identical(r$lv$times, c("0\u201350, 100", "0, 50\u2013100"))
+  expect_match(r$html, "each is cut at the middle of the overlap", fixed = TRUE)
+  expect_identical(r$run$levels$refline, r$lv$refline)
+  expect_identical(r$run$levels$times, r$lv$times)
+
+  # A blank label's curve is left out, on a time in sequence too
+  g <- list(T1T4_1 = function(t) 250 + 0 * t, T2T1_1 = function(t) 150 + 100 * t,
+            T1T4_2 = function(t) 250 - 130 * (t - 1), T2T1_2 = function(t) 250 + 0 * t,
+            function(t) 400 + 0 * t)
+  names(g)[5] <- ""
+  pred <- sum_span_fit(g, seq(0, 2, length.out = 41), c(0, 0, 1, 1, 0), c(1, 1, 2, 2, 2))
+  r <- sum_whole_fit(env, pred)
+  expect_identical(r$lv$tone, c("T1T4", "T2T1"))
+  expect_identical(r$lv$refline[1], "5 1")
+  expect_identical(r$run$levels$refline, r$lv$refline)
+
+  # Places written with a leading zero (T1T4_01) are the same syllables
+  z <- g[1:4]; names(z) <- c("T1T4_01", "T2T1_01", "T1T4_02", "T2T1_02")
+  pred <- sum_span_fit(z, seq(0, 2, length.out = 41), c(0, 0, 1, 1), c(1, 1, 2, 2))
+  r <- sum_whole_fit(env, pred)
+  expect_identical(r$lv$tone, c("T1T4", "T2T1"))
+  expect_null(r$params$left_out)
+  expect_identical(r$run$levels$refline, r$lv$refline)
+
+  # Two blank labels ("" and " ") are no twins: both curves are left out
+  bl <- c(g[1:4], list(function(t) 400 + 0 * t, function(t) 90 + 0 * t)); names(bl)[5:6] <- c("", " ")
+  pred <- sum_span_fit(bl, seq(0, 2, length.out = 41), c(0, 0, 1, 1, 0, 0), c(1, 1, 2, 2, 2, 2))
+  r <- sum_whole_fit(env, pred)
+  expect_null(r$note)
+  expect_identical(r$lv$tone, c("T1T4", "T2T1"))
+  # Labels that differ only in spaces: the box, and nothing read
+  tw <- c(g[1:4], list(function(t) 160 + 0 * t)); names(tw)[5] <- "T1T4_1 "
+  pred <- sum_span_fit(tw, seq(0, 2, length.out = 41), c(0, 0, 1, 1, 0), c(1, 1, 2, 2, 1))
+  r <- sum_whole_fit(env, pred)
+  expect_match(paste(r$note, collapse = " "), "labels that differ only in spaces", fixed = TRUE)
+  expect_null(r$lv)
 })

@@ -590,6 +590,9 @@ test_that("whole words with a label per syllable are marked, and their curves cu
   m <- env$fit_word_marks(pd, d, "syllable_tseq", "token", "syllable_tone", sequential = TRUE)
   expect_true(attr(m, "word_spans"))
   expect_false(attr(m, "word_tones"))
+  # with the data's labels, so that Summarise finds a syllable with no curve
+  expect_setequal(attr(m, "word_labels"), unique(d$syllable_tone))
+  expect_identical(attr(m, "word_col"), "syllable_tone")
   # On the labels' own syllable_t01 each curve is its syllable, on 0 to 1
   m <- env$fit_word_marks(pd, d, "syllable_t01", "token", "syllable_tone")
   expect_false(attr(m, "word_spans"))

@@ -544,3 +544,101 @@ plot_chao_panels <- function(pdat, ref_point_df, int_point_df, tol, base_family 
     heights = grid::unit.c(u(st$tag_pt[["row"]]), u(1, "null"), u(st$tag_pt[["row"]]),
                            u(1, "null"), legend_h))
 }
+
+# ---- Whole contours ---------------------------------------------------------------
+# plot_whole_levels(): the whole-contour reading (contour_to_levels()), one panel
+# per tone on the reference-line scale [1, 5]. Each contour is drawn with the
+# points read (rings), the line through them (dashed), and a chip per level with
+# its time as a percentage of the contour, on the side away from its neighbours.
+# A level held over a span is a grey bar along it. The parts left out (Start at,
+# End at) are lighter. `pdat`: tone (a factor in the table's order), time on 0-1
+# and chao_ref; `lv`: the levels, as contour_to_levels() gives them. Returns a
+# ggplot. base_family = "" leaves the family unset (thematic's font applies).
+plot_whole_levels <- function(pdat, lv, read = c(0, 1), base_family = "", ncol = 4) {
+  st <- .chao_style
+  tones <- as.character(lv$tone)
+  fac <- function(x) factor(x, levels = tones)
+  pc <- function(a, b) {
+    a <- round(100 * a); b <- round(100 * b)
+    paste0(ifelse(a == b, as.character(a), paste0(a, "\u2013", b)), "%")
+  }
+  pts <- do.call(rbind, lapply(seq_len(nrow(lv)), function(i)
+    data.frame(tone = tones[i], time = lv$point_times[[i]], ref = lv$point_ref[[i]],
+               stringsAsFactors = FALSE)))
+  lev <- do.call(rbind, lapply(seq_len(nrow(lv)), function(i) {
+    r <- lv$ref_continuous[[i]]; n <- length(r)
+    # Each level's chip goes on the side away from its neighbours' levels
+    side <- vapply(seq_len(n), function(k) {
+      nb <- r[c(k - 1, k + 1)[c(k > 1, k < n)]]
+      if (!length(nb) || r[k] >= mean(nb)) 1 else -1
+    }, 0)
+    t0 <- lv$t_start[[i]]; t1 <- lv$t_end[[i]]
+    data.frame(tone = tones[i], t0 = t0, t1 = t1, x = (t0 + t1) / 2, ref = r, side = side,
+               digit = strsplit(lv$refline[i], " ", fixed = TRUE)[[1]], tlab = pc(t0, t1),
+               stringsAsFactors = FALSE)
+  }))
+  # A held level's bar runs along the line between its first and last points
+  held <- lev[lev$t1 > lev$t0, , drop = FALSE]
+  if (nrow(held)) {
+    at <- function(tn, t) {
+      p <- pts[pts$tone == tn, , drop = FALSE]
+      stats::approx(p$time, p$ref, xout = t, ties = mean, rule = 2)$y
+    }
+    held$y0 <- mapply(at, held$tone, held$t0); held$y1 <- mapply(at, held$tone, held$t1)
+  }
+  lev$chip_y <- lev$ref + 0.62 * lev$side
+  lev$time_y <- lev$ref + 1.1 * lev$side
+  pts$tone <- fac(pts$tone); lev$tone <- fac(lev$tone)
+  if (nrow(held)) held$tone <- fac(held$tone)
+  pd <- pdat[as.character(pdat$tone) %in% tones, , drop = FALSE]
+  pd$tone <- fac(as.character(pd$tone))
+  pd <- pd[order(pd$tone, pd$time), , drop = FALSE]
+  inside <- pd$time >= read[1] - 1e-9 & pd$time <= read[2] + 1e-9
+  line_col <- st$tones[1]
+  no_border <- if ("border.colour" %in% names(formals(ggplot2::geom_label)))
+    list(border.colour = NA) else list(label.size = 0)   # ggplot2 < 4.0.0
+  fam <- if (is.character(base_family) && length(base_family) == 1L &&
+             !is.na(base_family) && nzchar(base_family)) base_family else ""
+  p <- ggplot2::ggplot() +
+    ggplot2::geom_hline(yintercept = 1:5, colour = st$refline, linewidth = st$lw[["refline"]]) +
+    ggplot2::geom_line(data = pd, ggplot2::aes(.data$time, .data$chao_ref, group = .data$tone),
+                       colour = line_col, alpha = st$alpha[["cut"]], linewidth = st$lw[["contour"]]) +
+    ggplot2::geom_line(data = pd[inside, , drop = FALSE],
+                       ggplot2::aes(.data$time, .data$chao_ref, group = .data$tone),
+                       colour = line_col, linewidth = st$lw[["contour"]]) +
+    ggplot2::geom_line(data = pts, ggplot2::aes(.data$time, .data$ref, group = .data$tone),
+                       linetype = "22", linewidth = 0.45, colour = st$ink_soft)
+  if (nrow(held))
+    p <- p + ggplot2::geom_segment(data = held,
+      ggplot2::aes(x = .data$t0, xend = .data$t1, y = .data$y0, yend = .data$y1),
+      linewidth = 2.4, alpha = 0.22, colour = st$ink_title, lineend = "round")
+  p +
+    ggplot2::geom_point(data = pts, ggplot2::aes(.data$time, .data$ref), shape = 21, size = 2.4,
+                        fill = "white", colour = st$chip_ink, stroke = 1) +
+    do.call(ggplot2::geom_label, c(
+      list(data = lev, mapping = ggplot2::aes(.data$x, .data$chip_y, label = .data$digit),
+           size = 3.7, fill = st$chip_fill, colour = st$chip_ink,
+           label.padding = grid::unit(0.14, "lines"), family = fam, fontface = "bold"),
+      no_border)) +
+    ggplot2::geom_text(data = lev, ggplot2::aes(.data$x, .data$time_y, label = .data$tlab),
+                       size = 2.9, colour = st$ink_soft, family = fam) +
+    ggplot2::facet_wrap(ggplot2::vars(.data$tone), ncol = min(ncol, length(tones))) +
+    ggplot2::scale_x_continuous("Time, as a share of each contour", breaks = c(0, 0.5, 1),
+                                labels = c("0", "0.5", "1"), expand = ggplot2::expansion(mult = 0.07)) +
+    ggplot2::scale_y_continuous("Reference-line scale [1, 5]", breaks = 1:5,
+                                expand = ggplot2::expansion(add = 0)) +
+    ggplot2::coord_cartesian(ylim = c(-0.4, 6.4), clip = "off") +
+    ggplot2::labs(title = "Whole contours",
+                  subtitle = paste("Rings: the points read. Chips: the levels, with their times.",
+                                   "Grey bar: a level held.")) +
+    ggplot2::theme_minimal(base_size = 12, base_family = fam) +
+    ggplot2::theme(panel.grid = ggplot2::element_blank(),
+                   strip.text = ggplot2::element_text(face = "bold", size = 12, colour = st$ink_title),
+                   plot.title = ggplot2::element_text(face = "bold", colour = st$ink_title,
+                                                      size = st$pt[["title"]]),
+                   plot.subtitle = ggplot2::element_text(colour = st$ink_soft, size = st$pt[["subtitle"]]),
+                   plot.title.position = "plot",
+                   axis.title = ggplot2::element_text(colour = st$ink_soft, size = st$pt[["axis_title"]]),
+                   axis.text = ggplot2::element_text(colour = st$ink_tick, size = st$pt[["axis_text"]]),
+                   panel.spacing.y = grid::unit(18, "pt"))
+}

@@ -14,7 +14,8 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
   # --- UI helper: highlight scaled values within `tol` of a reference set ---
   # `dropped`: index of a sampled turning point whose digit is left out of the
   # numeral (it rounds to the same digit as an endpoint); shown in grey brackets.
-  format_scaled_values_html <- function(vals, refs, tol = 0.1, dropped = integer(0)) {
+  format_scaled_values_html <- function(vals, refs, tol = 0.1, dropped = integer(0),
+                                        sep = " \u2192 ") {
     pieces <- vapply(vals, function(v) {
       val_str <- sprintf("%.2f", v)
       if (any(abs(v - refs) < tol, na.rm = TRUE)) {
@@ -27,7 +28,7 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     for (j in dropped)
       pieces[j] <- paste0('<span style="color: #999;" title="Turning point: same digit as an ',
                           'endpoint, so not in the numeral">(', pieces[j], ')</span>')
-    paste(pieces, collapse = " → ")
+    paste(pieces, collapse = sep)
   }
 
   # --- Speaker column for the LZ step on raw f0: the first name that looks
@@ -187,6 +188,11 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
                      "only 11% of the rise or fall is done by the middle, so most of it comes in the second half. An even movement",
                      "gives 0.5. A dash means that the tone has a turning point or moves by less than 0.5 Chao units."))
         ),
+        tags$p(style = note_style,
+          HTML(paste("<strong>Whole contour:</strong> set <em>Reading</em> to it to read each word or phrase as",
+                     "one contour, with the level at the onset, at each turn and at the offset, and their times.",
+                     "GAMM predictions suit it best, since a cubic GCA has at most two turns."))
+        ),
         tags$strong("Data source:"),
         tags$ul(style = "margin-bottom: 0; padding-left: 18px;",
           tags$li(nows(tags$strong("GCA / GAMM predictions"), rec, tags$strong(":"),
@@ -318,8 +324,9 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       tags$div(class = "msg-tip",
         icon("lightbulb"),
         HTML(paste(" To compare whole-word contours, fit a GAMM on", cd("syllable_tbound"), "or",
-                   cd("syllable_tseq"), "with your own token and tone columns. Summarise cannot read",
-                   "numerals from such a fit, since a Chao numeral describes one syllable."))))
+                   cd("syllable_tseq"), "with your own token and tone columns. A Chao numeral describes",
+                   "one syllable, so Summarise reads such a fit with <em>Reading</em> set to Whole contour,",
+                   "as levels across each word."))))
   }
 
   # --- Sidebar UI ---
@@ -444,6 +451,18 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         if (has_cn) norm_panel("curated_norm", "sum_cn", curated_norm_data()),
         tags$hr(),
 
+        # --- What to read: a Chao numeral per contour, or a whole contour ---
+        selectInput("sum_reading", "Reading:",
+                    choices = c("Chao numerals (one syllable each)" = "chao",
+                                "Whole contour (levels and times)" = "whole"),
+                    selected = if (identical(isolate(input$sum_reading), "whole")) "whole" else "chao"),
+        conditionalPanel("input.sum_reading == 'whole'",
+          numericInput("sum_max_points", "Most points per contour:",
+                       value = keep_num("sum_max_points", 6), min = 3, max = 8, step = 1),
+          tags$div(style = "font-size: 0.75rem; color: #888; margin: -8px 0 10px 0;",
+                   paste("Points at the onset, at each turn, at the offset, and at both ends of",
+                         "each level held, for a word or phrase read as one contour."))),
+
         # --- The part of each contour to read ---
         tags$label(class = "control-label", "Part of each contour to read:"),
         tags$div(style = "display: flex; gap: 10px;",
@@ -464,8 +483,13 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         # --- Turning-point threshold: how far a dip or peak must go for a middle digit ---
         numericInput("sum_turn_threshold", "Turning-point threshold (Chao units):",
                      value = keep_num("sum_turn_threshold", 0.5), min = 0, max = 4, step = 0.1),
-        tags$div(style = "font-size: 0.75rem; color: #888; margin: -8px 0 10px 0;",
-                 "A dip or peak beyond both endpoints larger than this can add a middle digit (reference-line scale)."),
+        conditionalPanel("input.sum_reading != 'whole'",
+          tags$div(style = "font-size: 0.75rem; color: #888; margin: -8px 0 10px 0;",
+                   "A dip or peak beyond both endpoints larger than this can add a middle digit (reference-line scale).")),
+        conditionalPanel("input.sum_reading == 'whole'",
+          tags$div(style = "font-size: 0.75rem; color: #888; margin: -8px 0 10px 0;",
+                   paste("A point that lies more than this off the line between its neighbours is read",
+                         "(reference-line scale). A move of less than half of it is a level held."))),
 
         # --- Turning-point search: the margin left out at each end ---
         numericInput("sum_turn_margin", "Turning-point search, margin at each end (%):",
@@ -473,15 +497,16 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         uiOutput("sum_margin_note"),
 
         # --- Which method's numeral the shape name describes ---
-        selectInput("sum_shape_from", "Shape name based on:",
-                    choices = c("Interval numeral" = "interval",
-                                "Reference-line numeral" = "refline"),
-                    selected = if (identical(isolate(input$sum_shape_from), "refline")) "refline"
-                               else "interval"),
+        conditionalPanel("input.sum_reading != 'whole'",
+          selectInput("sum_shape_from", "Shape name based on:",
+                      choices = c("Interval numeral" = "interval",
+                                  "Reference-line numeral" = "refline"),
+                      selected = if (identical(isolate(input$sum_shape_from), "refline")) "refline"
+                                 else "interval")),
 
         # --- Action buttons ---
         uiOutput("sum_run_note"),
-        actionButton("sum_button", "Convert to Chao Digits"),
+        actionButton("sum_button", sum_button_label(isolate(input$sum_reading))),
         div(style = "margin-top: 4px;",
           actionButton("sum_show_code", "Show R code", icon = icon("code"))
         ),
@@ -498,6 +523,21 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       )
     )
   })
+
+  # --- The reading: a Chao numeral per contour ("chao"), or the whole
+  # contour as levels with their times ("whole", contour_to_levels()) ---
+  sum_whole <- function() identical(input$sum_reading, "whole")
+  sum_button_label <- function(reading)
+    if (identical(reading, "whole")) "Read Whole Contours" else "Convert to Chao Digits"
+  observeEvent(input$sum_reading,
+    updateActionButton(session, "sum_button", label = sum_button_label(input$sum_reading)),
+    ignoreInit = TRUE)
+  # Most points per contour: a whole number from 3 to 8, else NULL
+  max_points <- function() {
+    m <- input$sum_max_points
+    if (is.null(m)) return(6)            # not drawn yet
+    if (is.numeric(m) && length(m) == 1 && !is.na(m) && m >= 3 && m <= 8 && m == round(m)) m
+  }
 
   # --- Result storage ---
   sum_result <- reactiveVal(NULL)
@@ -557,6 +597,56 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
                          if (tc %in% miss) sprintf(", with %s as its Tone category", cd(tone)) else "")
     paste0(head, tail)
   }
+  # Whole contour, with a time that starts again at 0 in each part (a
+  # <set>_t01): the parts would be laid over each other, as sum_t01_text()
+  # says for numerals ("token"), or each tone pools the parts of its words
+  # ("tone"). A whole contour needs a time over the whole word.
+  sum_t01_whole_text <- function(d, time, token, why, html = TRUE) {
+    esc <- if (html) htmltools::htmlEscape else identity
+    cd  <- if (html) function(x) sprintf("<code>%s</code>", htmltools::htmlEscape(x)) else identity
+    col <- if (why == "tone" && !is.null(attr(why, "col"))) attr(why, "col") else time
+    set <- sub("_t01$", "", col); u <- set_unit_word(set)
+    us  <- esc(set_unit_plural(u)); wd <- set_unit_whole(u); u <- esc(u)
+    tseq <- paste0(set, "_tseq")
+    over <- if (tseq %in% names(d)) sprintf("%s, which runs over the whole %s,", cd(tseq), wd)
+            else sprintf("a time that runs over the whole %s, such as %s from Normalise,", wd, cd(tseq))
+    head <- if (why == "tone")
+      sprintf(paste("Each token here is one %s, but the Tone is the same on every %s of a %s, so",
+                    "each tone's contour would pool its %s."), u, u, wd, us)
+    else sprintf(paste("%s starts again at 0 in each %s, but some tokens hold several %s, so",
+                       "their %s would be laid over each other."), cd(time), u, us, us)
+    if (why == "tone" && grepl("_(tseq|tbound)$", time))
+      return(sprintf("%s For the whole contour, pick a Token ID for each %s, so that its %s form one contour.",
+                     head, wd, us))
+    sprintf("%s For the whole contour, pick %s as the time, with a Token ID for each %s.",
+            head, over, wd)
+  }
+  # Chao numerals, with whole words as tokens on a time in sequence (a
+  # <set>_tseq or <set>_tbound, whose tokens hold two or more parts) and a
+  # Tone with one label per word: each numeral would describe a whole word.
+  # The words of the box under the Time menu, or NULL. (Word-tone labels
+  # with such tokens have the box of sum_word_token_text().)
+  sum_seq_word_text <- function(d, time, token, tone, html = TRUE) {
+    if (is.null(d) || !is.character(time) || length(time) != 1 || is.na(time) ||
+        !grepl("_(tseq|tbound)$", time) || word_tone_labels(d, tone)) return(NULL)
+    n <- t01_parts(d, time, token)
+    if (!isTRUE(n >= 2L)) return(NULL)
+    esc <- if (html) htmltools::htmlEscape else identity
+    cd  <- if (html) function(x) sprintf("<code>%s</code>", htmltools::htmlEscape(x)) else identity
+    set <- sub("_(tseq|tbound)$", "", time); u <- set_unit_word(set)
+    us  <- esc(set_unit_plural(u)); wd <- set_unit_whole(u); u <- esc(u)
+    cols <- paste0(set, c("_position", "_t01", "_tone"))
+    have <- all(cols %in% names(d))
+    fix <- if (have)
+      sprintf("For one numeral per %s, pick %s as the Token ID, %s as the time and %s as the Tone.",
+              u, cd(cols[1]), cd(cols[2]), cd(cols[3]))
+    else sprintf(paste("For one numeral per %s, normalise time by the %s tier in Normalise, with your",
+                       "tone column as its Tone category, then pick %s, %s and %s."),
+                 u, esc(set), cd(cols[1]), cd(cols[2]), cd(cols[3]))
+    sprintf(paste("Some tokens hold a whole %s of up to %d %s on %s, but a Chao numeral describes",
+                  "one %s's contour. %s For the shape across the %s, set Reading to Whole contour."),
+            wd, n, us, cd(time), u, fix, wd)
+  }
   # The warning box under the menus for picks that cannot give one numeral
   # per syllable. While one shows, Run gives no numerals (no toast: the box
   # says why, and a line by the button points to it).
@@ -571,12 +661,18 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
   # Tone label, its most frequent, so each numeral would describe a whole word
   # under one syllable's label. The words of the box, with what to pick
   # instead (for Curated data, the token is the Start page's), or NULL.
-  sum_word_token_text <- function(d, token, tone, src, html = TRUE) {
+  sum_word_token_text <- function(d, token, tone, src, html = TRUE, whole = FALSE) {
     if (!word_tone_labels(d, tone) || word_tone_labels(d, tone, token)) return(NULL)
     esc <- if (html) htmltools::htmlEscape else identity
     cd  <- if (html) function(x) sprintf("<code>%s</code>", htmltools::htmlEscape(x)) else identity
     set <- word_tone_set(d, tone); u <- set_unit_word(set)
     us  <- esc(set_unit_plural(u)); u <- esc(u)
+    # The whole contour reads one contour per Tone label, and a token's
+    # contour takes one label
+    if (whole)
+      return(sprintf(paste("The Tone labels each %s, but some tokens hold several %s, and a token's",
+                           "contour takes one label. For the whole contour, pick a Tone with one label",
+                           "per %s."), u, us, set_unit_whole(u)))
     pc  <- cd(paste0(set, "_position")); tc <- cd(paste0(set, "_t01"))
     # The columns to pick, if the data has them; else where they come from
     have <- all(paste0(set, c("_position", "_t01")) %in% names(d))
@@ -598,15 +694,19 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
   # columns are set (`src`).
   sum_stop_of <- function(d, time, token, tone, src) {
     if (is.null(d) || is.null(time) || is.null(token) || is.null(tone)) return(NULL)
+    whole <- sum_whole()
+    cur <- function(txt) if (identical(src, "curated"))
+      paste(txt, "Curated data takes its token from the Start page and its Tone from Curate,",
+            "so set them there, or use the Curated + normalised f0 source.") else txt
     why <- sum_t01_mixed(d, time, token, tone)
     if (!is.null(why)) {
-      txt <- sum_t01_text(d, time, token, tone, why)
-      if (identical(src, "curated"))
-        txt <- paste(txt, "Curated data takes its token from the Start page and its Tone from Curate,",
-                     "so set them there, or use the Curated + normalised f0 source.")
-      return(list(kind = "t01", html = txt))
+      txt <- if (whole) sum_t01_whole_text(d, time, token, why)
+             else sum_t01_text(d, time, token, tone, why)
+      return(list(kind = "t01", html = cur(txt)))
     }
-    txt <- sum_word_token_text(d, token, tone, src)
+    txt <- if (!whole) sum_seq_word_text(d, time, token, tone)
+    if (!is.null(txt)) return(list(kind = "t01", html = cur(txt)))
+    txt <- sum_word_token_text(d, token, tone, src, whole = whole)
     if (!is.null(txt)) list(kind = "word", html = txt)
   }
   # The words of the box for a GCA or GAMM fit (`src`), or NULL, in the
@@ -621,21 +721,28 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     if (!is.data.frame(p)) return(NULL)
     model <- toupper(src)
     n_seg <- attr(p, "n_segments")
-    txt <- if (identical(src, "gamm") && identical(attr(p, "time_axis"), "sequential") &&
-               isTRUE(n_seg > 1))
+    whole <- sum_whole()
+    txt <- if (!whole && identical(src, "gamm") && identical(attr(p, "time_axis"), "sequential") &&
+               isTRUE(n_seg > 1) && !isTRUE(attr(p, "word_spans")))
       sprintf(paste("Chao numerals describe one syllable's contour, and this",
                     "GAMM was fit across %d segments in sequence.",
                     "For one numeral per syllable, model each syllable on",
                     "<syllable_tier>_t01, with <syllable_tier>_position as the Token ID",
-                    "and <syllable_tier>_tone as the Tone category (see the guide)."), n_seg)
+                    "and <syllable_tier>_tone as the Tone category (see the guide). For the shape",
+                    "across each word, set Reading to Whole contour."), n_seg)
+    else if (identical(attr(p, "pooled"), "tone") && whole)
+      sprintf(paste("Each tone in this %s pools the syllables of its words, each on 0 to 1 of its",
+                    "own. For the whole contour, fit it again on <syllable_tier>_tseq or token_t01,",
+                    "with a Token ID for each word."), model)
     else if (identical(attr(p, "pooled"), "tone"))
       sprintf(paste("Chao numerals describe one syllable's contour, and each tone in this %s",
                     "pools the syllables of its words. For one numeral per syllable, fit it again",
                     "on <syllable_tier>_t01 with a Tone category that labels each syllable on its",
                     "own, such as <syllable_tier>_tone (see the guide)."), model)
-    else if (isTRUE(attr(p, "word_tones")) && "tone" %in% names(p)) {
+    else if ((isTRUE(attr(p, "word_tones")) || isTRUE(attr(p, "word_spans"))) && "tone" %in% names(p)) {
+      # (blank labels aside: their curves are left out)
       tl <- unique(as.character(p$tone)); tt <- trimws(tl)
-      twin <- tl[!is.na(tt) & tt %in% tt[duplicated(tt)]]
+      twin <- tl[!is.na(tt) & nzchar(tt) & tt %in% tt[duplicated(tt)]]
       if (length(twin))
         sprintf(paste("The %s fit has a curve of its own for each of %s, labels that differ only in",
                       "spaces. Remove the spaces around the labels in the data, then fit again."),
@@ -699,7 +806,8 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     if (!is.null(stop))
       tags$div(style = "font-size: 0.75rem; color: #c0392b; margin: 0 0 6px 0;",
                icon("triangle-exclamation"),
-               " Convert gives no numerals while the warning above shows.")
+               if (sum_whole()) " Read gives no levels while the warning above shows."
+               else " Convert gives no numerals while the warning above shows.")
   })
 
   # A note under each f0 picker when it is not the column the Start page
@@ -759,11 +867,14 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       return(note("color: #a94442; background: #fdf1f0;", icon("triangle-exclamation"), " ", read_limits,
                   " The middle half of each contour is always read."))
     cut <- c(part[1], 1 - part[2]) > 0.1 + 1e-9
+    whole <- identical(input$sum_reading, "whole")
     if (any(cut))
       note("color: #6b5a1e; background: #fff8e1;", icon("triangle-exclamation"),
            paste0(" This leaves out more than 10% at ", if (all(cut)) "both ends" else if (cut[1]) "the start" else "the end",
-                  ". It can remove part of the tone itself, such as the start of a fall. After you convert, check"),
-           tags$strong("Compared with the whole contour"), " below the results table. It shows which tones get another numeral.")
+                  ". It can remove part of the tone itself, such as the start of a fall.",
+                  if (whole) " The plot shows the part left out in a lighter line." else " After you convert, check"),
+           if (!whole) tags$strong("Compared with the whole contour"),
+           if (!whole) " below the results table. It shows which tones get another numeral.")
   })
 
   # compute_mean_contour() is now in R/chao.R (package-level).
@@ -837,12 +948,21 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       clear_result()
       return()
     }
+    whole_read <- sum_whole()
+    max_pts <- max_points()
+    if (whole_read && is.null(max_pts)) {
+      showNotification("Most points per contour takes a whole number from 3 to 8. Nothing was read.",
+                       type = "warning", duration = 8)
+      clear_result()
+      return()
+    }
 
     # --- Step 1: Get the per-tone contours -------------------------------
     src_data <- NULL
     raw_token <- raw_f0 <- raw_tone <- NULL
     lz_info <- NULL
     mean_cols <- NULL   # the columns of the mean contours, for the R code
+    trim_col <- NULL    # a Tone column of word-tone labels, trimmed below
 
     # A fit that cannot give one numeral per syllable (sum_fit_stop_text():
     # a GAMM across segments in sequence, a fit that pools the syllables of
@@ -880,8 +1000,10 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       }
 
       if (sum_t01_stop(src_data, raw_time, raw_token, raw_tone, src)) return()
-      if (word_tone_labels(src_data, raw_tone))
+      if (word_tone_labels(src_data, raw_tone)) {
         src_data[[raw_tone]] <- trim_word_labels(src_data[[raw_tone]])
+        trim_col <- raw_tone
+      }
       # Averaging Hz across speakers mixes higher and lower voices, so first
       # put each speaker's f0 on one scale: LZ (log z-score, Zhu 1999).
       # With no speaker variable, the data are one speaker.
@@ -932,8 +1054,10 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       raw_f0    <- sel("f0")
       raw_tone  <- sel("tone")
       if (sum_t01_stop(src_data, sel("time"), raw_token, raw_tone, src)) return()
-      if (word_tone_labels(src_data, raw_tone))
+      if (word_tone_labels(src_data, raw_tone)) {
         src_data[[raw_tone]] <- trim_word_labels(src_data[[raw_tone]])
+        trim_col <- raw_tone
+      }
       mean_cols <- list(token = raw_token, f0 = raw_f0, time = sel("time"), tone = raw_tone)
       contour_data <- shown(compute_mean_contour(
         src_data,
@@ -945,6 +1069,34 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       contour_data <- NULL
     }
 
+    if (is.null(contour_data) || nrow(contour_data) == 0) {
+      showNotification("No contour data available. Check variable selections or fit a model first.",
+                       type = "warning", duration = 5)
+      clear_result()
+      return()
+    }
+
+    # Whole words as tokens with a label per syllable (attr "word_spans",
+    # fit_word_marks(), global.R): each label's curve only where its rows
+    # are, beyond which it is extrapolated. For numerals, each label is put
+    # on 0 to 1 of its own and read as one syllable (span_labels_t01()). For
+    # the whole contour, the syllables of each word tone are joined in order
+    # (join_word_spans()), and the curves of any other fit are cut to where
+    # each tone's rows are (cut_fit_coverage()).
+    fit_src <- src %in% c("gca", "gamm")
+    spans <- fit_src && isTRUE(attr(contour_data, "word_spans")) &&
+      is.data.frame(attr(contour_data, "time_coverage"))
+    cut_fit <- fit_src && whole_read && is.data.frame(attr(contour_data, "time_coverage"))
+    if (spans && !whole_read) contour_data <- span_labels_t01(contour_data)
+    if (cut_fit) contour_data <- join_word_spans(contour_data)
+    left_out <- attr(contour_data, "words_left_out")
+    if (length(left_out) && (is.null(contour_data) || nrow(contour_data) == 0)) {
+      showNotification(paste("No word tone has a curve for each of its syllables, so nothing was read.",
+                             "Read alone, part of a word would be taken for the whole word."),
+                       type = "warning", duration = 6)
+      clear_result()
+      return()
+    }
     if (is.null(contour_data) || nrow(contour_data) == 0) {
       showNotification("No contour data available. Check variable selections or fit a model first.",
                        type = "warning", duration = 5)
@@ -974,6 +1126,47 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     turn_th <- input$sum_turn_threshold
     if (!is.numeric(turn_th) || length(turn_th) != 1 || is.na(turn_th) || turn_th < 0)
       turn_th <- 0.5
+    boundary_tol <- input$sum_boundary_tol
+    if (!is.numeric(boundary_tol) || length(boundary_tol) != 1 ||
+        is.na(boundary_tol) || boundary_tol < 0) boundary_tol <- 0.1
+
+    # --- The whole contour: levels at the onset, the turns and the offset,
+    # with their times (contour_to_levels()), in place of the numerals ---
+    if (whole_read) {
+      lv <- shown(contour_to_levels(
+        contour_data, tone_col = "tone", time_col = "time", f0_col = "f0_predicted",
+        threshold = turn_th, max_points = max_pts, start_at = part[1], end_at = part[2],
+        turn_margin = margin
+      ), "Whole-contour reading failed")
+      if (is.null(lv)) return()
+      f0_min <- attr(lv, "f0_min"); f0_max <- attr(lv, "f0_max")
+      # The contours as read, each on 0 to 1 (a sequential axis per tone,
+      # as contour_to_levels() reads it), on both scales, for the plot
+      pd <- data.frame(tone = as.character(contour_data$tone),
+                       time = as.numeric(contour_data$time),
+                       f0_predicted = as.numeric(contour_data$f0_predicted),
+                       stringsAsFactors = FALSE)
+      pd <- pd[!is.na(pd$tone) & is.finite(pd$time) & is.finite(pd$f0_predicted), , drop = FALSE]
+      if (any(pd$time > 1 + 1e-8)) {
+        last <- vapply(split(pd$time, pd$tone), max, 0)
+        pd$time <- pd$time / pmax(1, ceiling(last - 1e-6))[match(pd$tone, names(last))]
+      }
+      pd <- pd[pd$tone %in% lv$tone, , drop = FALSE]
+      pd$tone <- factor(pd$tone, levels = lv$tone)
+      span <- f0_max - f0_min
+      pd$chao_ref <- if (span == 0) 3 else (pd$f0_predicted - f0_min) / span * 4 + 1
+      pd$chao_int <- if (span == 0) 2.5 else (pd$f0_predicted - f0_min) / span * 5
+      sum_norm_contours(pd)
+      sum_result(lv)
+      sum_params(list(
+        reading = "whole", source = src, lz = lz_info, cols = mean_cols, trim_col = trim_col,
+        spans = spans, cut_fit = cut_fit, word_fit = fit_src && isTRUE(attr(contour_data, "word_tones")),
+        left_out = left_out, overlap = isTRUE(attr(contour_data, "spans_overlap")),
+        boundary_tol = boundary_tol,
+        turn_threshold = turn_th, turn_margin = margin, max_points = max_pts,
+        start_at = part[1], end_at = part[2], f0_min = f0_min, f0_max = f0_max))
+      return()
+    }
     shape_from <- if (identical(input$sum_shape_from, "refline")) "refline" else "interval"
     chao <- shown(contour_to_chao(
       contour_data,
@@ -1007,9 +1200,6 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     sum_norm_contours(contour_data)
 
     # --- Step 4: Reshape chao result into the wide UI-display format ------
-    boundary_tol <- input$sum_boundary_tol
-    if (!is.numeric(boundary_tol) || length(boundary_tol) != 1 ||
-        is.na(boundary_tol) || boundary_tol < 0) boundary_tol <- 0.1
 
     # A model's time_coverage (fit_gca(), fit_gamm()): per tone, the first and
     # last time of the rows it fits. NULL for mean contours, and for a fit
@@ -1168,6 +1358,8 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     sum_result(res)
 
     sum_params(list(
+      reading      = "chao",
+      spans        = spans,
       words        = words,
       word_parts   = word_parts,
       word_col     = if (word_on && !src %in% c("gca", "gamm")) raw_tone,
@@ -1192,6 +1384,133 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     ))
   })
 
+  # --- The whole contour's table (contour_to_levels()): per tone, its levels
+  # on both scales with their values, the time of each, and the points read.
+  # Notes for contours that used every point allowed, and for those that do
+  # not cover the part read. ---
+  sum_whole_summary <- function(lv, params, src_label, lz_note, f0_unit) {
+    tol <- params$boundary_tol
+    trimmed <- params$start_at > 0 || params$end_at < 1
+    part_txt <- paste(pct(params$start_at), "to", pct(params$end_at))
+    th <- function(css, ...) tags$th(style = paste(
+      "padding: 6px 8px; border-bottom: 2px solid #ddd; text-align: center; font-size: 0.82rem;", css), ...)
+    td <- function(css, ...) tags$td(style = paste(
+      "padding: 5px 8px; text-align: center; font-size: 0.82rem;", css), ...)
+    mono <- "font-family: monospace;"
+    big  <- "font-size: 1rem; font-weight: bold; font-family: monospace; white-space: nowrap;"
+    edge_i <- which(lv$t_first > params$start_at + 1e-8 | lv$t_last < params$end_at - 1e-8)
+    at_txt <- function(x) if (trimmed) pct(x) else sprintf("%.2f", x)
+    rows <- lapply(seq_len(nrow(lv)), function(i) {
+      differ <- lv$refline[i] != lv$interval[i]
+      tags$tr(
+        td("font-weight: bold; border-right: 1px solid #ddd;", lv$tone[i],
+           if (i %in% edge_i) tags$span(style = "color:#b07d00; margin-left:2px;",
+             title = "Its contour does not cover the part read; see the note below the table.",
+             "\u2020")),
+        td(paste("background-color: #f8fbff; text-align: left;", mono),
+           HTML(format_scaled_values_html(lv$ref_continuous[[i]], 1:4 + 0.5, tol, sep = " \u00b7 "))),
+        td(paste("background-color: #f8fbff; border-right: 1px solid #ddd;", big,
+                 if (differ) "background-color: #e8f0fe;"), lv$refline[i]),
+        td(paste("background-color: #fffcf8; text-align: left;", mono),
+           HTML(format_scaled_values_html(lv$int_continuous[[i]], 1:4, tol, sep = " \u00b7 "))),
+        td(paste("background-color: #fffcf8; border-right: 1px solid #ddd;", big,
+                 if (differ) "background-color: #fff3cd;"), lv$interval[i]),
+        td("white-space: nowrap;", lv$times[i]),
+        td(if (isTRUE(lv$capped[i])) "color: #b07d00; font-weight: bold;" else "",
+           title = if (isTRUE(lv$capped[i])) "Every point allowed was used; see the note below the table.",
+           lv$n_points[i]))
+    })
+    capped <- lv$tone[lv$capped %in% TRUE]
+    tagList(
+      tags$div(
+        style = "background-color: #fff8e1; border-left: 4px solid #ffc107; padding: 10px 14px; margin-bottom: 12px; border-radius: 4px; font-size: 0.88rem;",
+        tags$strong("Reading parameters:"),
+        tags$ul(style = "margin-bottom: 8px; padding-left: 18px;",
+          tags$li(paste0("Source: ", src_label)),
+          if (!is.null(lz_note)) tags$li(lz_note),
+          tags$li("Reading: whole contour, as levels at the onset, the turns and the offset"),
+          if (isTRUE(params$spans)) tags$li(paste(
+            "Whole words with a label per syllable. The curves of each word tone's syllables are",
+            "joined in order, each where its label's rows are.",
+            if (isTRUE(params$overlap)) paste("Where two syllables' rows overlap, as on a time over the",
+                                              "whole word, each is cut at the middle of the overlap.")))
+          else if (isTRUE(params$cut_fit)) tags$li(paste(
+            "Each curve is read where the model's fitted rows are. Past them it is extrapolated.")),
+          tags$li(paste0("Part of each contour read: ", part_txt, if (!trimmed) " (all of it)")),
+          tags$li(HTML(paste0("f0 range (lowest and highest points of ", if (trimmed) "this part" else "the contours",
+                              "): ", round(params$f0_min, 2), " \u2013 ", round(params$f0_max, 2), f0_unit,
+                              " &nbsp;(\u0394 = ", round(params$f0_max - params$f0_min, 2), ")"))),
+          tags$li(paste0("Turns searched from ", pct(params$turn_margin), " to ",
+                         pct(1 - params$turn_margin), " of the part read")),
+          tags$li(paste0("Threshold: ", params$turn_threshold, " Chao units (reference-line scale). ",
+                         "A point that lies more than this off the line between its neighbours is read, ",
+                         "and a move of less than half of it is a level held.")),
+          tags$li(paste0("Most points per contour: ", params$max_points, ", the onset and offset included"))
+        ),
+        tags$strong("Whole contours:"),
+        tags$p(style = "font-size: 0.8rem; color: #888; margin: 4px 0 6px 0;",
+          HTML(paste0("Each level in order, with its time as a percentage of the contour. A level held ",
+                      "over a span gives its first and last times. The levels describe the shape across ",
+                      "the contour, not each syllable's tone. <span style='color:#d9534f;font-weight:bold;'>",
+                      "Red</span>: a value within \u00b1", tol, " of a digit boundary (1.5, 2.5, 3.5, 4.5 ",
+                      "on the reference-line scale; 1\u20134 on the interval scale)."))),
+        tags$table(
+          style = "margin-top: 4px; border-collapse: collapse; font-size: 0.84rem; width: 100%;",
+          tags$thead(
+            tags$tr(
+              th("border-right: 1px solid #ddd;", rowspan = 2, "Tone"),
+              th("background-color: #f0f7ff; border-right: 1px solid #ddd;", colspan = 2,
+                 HTML("Reference-line FOR [1, 5]<br><span style='font-weight:normal; font-size:0.72rem; color:#888;'>\u00d7 4 + 1, round()</span>")),
+              th("background-color: #fff8f0; border-right: 1px solid #ddd;", colspan = 2,
+                 HTML("Interval-based FOR (0, 5]<br><span style='font-weight:normal; font-size:0.72rem; color:#888;'>\u00d7 5, ceiling()</span>")),
+              th("", rowspan = 2, HTML("Times<br><span style='font-weight:normal; font-size:0.72rem; color:#888;'>% of the contour</span>")),
+              th("", rowspan = 2, HTML(paste0("Points<br><span style='font-weight:normal; font-size:0.72rem; color:#888;'>of ",
+                                              params$max_points, "</span>")))),
+            tags$tr(
+              th("font-size: 0.76rem; background-color: #f0f7ff;", "Scaled"),
+              th("font-size: 0.76rem; background-color: #f0f7ff; border-right: 1px solid #ddd;", "Levels"),
+              th("font-size: 0.76rem; background-color: #fff8f0;", "Scaled"),
+              th("font-size: 0.76rem; background-color: #fff8f0; border-right: 1px solid #ddd;", "Levels"))),
+          tags$tbody(rows)),
+        if (length(capped))
+          tags$p(style = "margin: 10px 0 0 0; font-size: 0.8rem; color: #6b5a1e;",
+            icon("triangle-exclamation"), sprintf(" %s %s %s more points than the %d allowed, so some were left out. %s",
+              if (length(capped) == 1) "Tone" else "Tones", paste(capped, collapse = ", "),
+              if (length(capped) == 1) "has" else "have", params$max_points,
+              if (params$max_points < 8) "A higher number under Most points per contour reads them."
+              else "Most points per contour goes up to 8 here, and contour_to_levels() in R up to 20.")),
+        if (length(params$left_out))
+          tags$div(style = "margin-top: 10px; font-size: 0.8rem; color: #6b5a1e;",
+            tags$strong("Word tones left out:"),
+            tags$ul(style = "margin: 4px 0 0 0; padding-left: 18px;",
+              lapply(names(params$left_out), function(w) {
+                k <- params$left_out[[w]]
+                tags$li(sprintf("%s, with no curve for syllable%s %s", w, if (length(k) > 1) "s" else "",
+                                if (length(k) == 1) k
+                                else paste(paste(utils::head(k, -1), collapse = ", "), "and", utils::tail(k, 1))))
+              })),
+            tags$p(style = "margin: 4px 0 0 0;",
+              "Read alone, the rest of such a word would be taken for the whole word.")),
+        if (length(edge_i))
+          tags$div(style = "margin-top: 10px; font-size: 0.8rem; color: #6b5a1e;",
+            tags$strong(if (trimmed) paste0("Contours that do not cover the part read, ", part_txt, " (\u2020):")
+                        else "Contours that do not reach 0 or 1 (\u2020):"),
+            tags$ul(style = "margin: 4px 0 0 0; padding-left: 18px;",
+              lapply(edge_i, function(i) tags$li(sprintf("Tone %s runs from %s to %s.", lv$tone[i],
+                                                         at_txt(lv$t_first[i]), at_txt(lv$t_last[i]))))),
+            tags$p(style = "margin: 4px 0 0 0;", paste(
+              "Their first or last level is read at the nearest measured point.",
+              if (params$source %in% c("gca", "gamm"))
+                "The model's fitted rows for them start or stop there."
+              else paste("This happens on a time variable used as it is, such as time_prop. The real",
+                         "time variable, or token_t01 from Normalise, runs each token from its first f0",
+                         "(0) to its last (1).")))),
+        tags$div(style = "margin-top: 10px;",
+          downloadButton("sum_download_csv", "Download table (CSV)"))
+      )
+    )
+  }
+
   # --- Summary box ---
   output$summarise_summary <- renderUI({
     req(sum_result())
@@ -1215,6 +1534,8 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       if (is.na(lz$speaker)) "no speaker variable, so one speaker"
       else paste0(lz$n_speakers, if (lz$n_speakers == 1) " speaker" else " speakers",
                   " (", lz$speaker, ")"))
+    if (identical(params$reading, "whole"))
+      return(sum_whole_summary(result, params, src_label, lz_note, f0_unit))
     # Shared table styles
     th_style <- "padding: 6px 8px; border-bottom: 2px solid #ddd; text-align: center; font-size: 0.82rem;"
     th_group <- "padding: 6px 8px; border-bottom: 1px solid #ccc; text-align: center; font-size: 0.82rem; font-weight: bold;"
@@ -1629,6 +1950,9 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     pdat <- sum_norm_contours()
     result <- sum_result()
     params <- sum_params()
+    # The whole contour: its levels, drawn by plot_whole_levels()
+    if (identical(params$reading, "whole"))
+      return(list(whole = TRUE, pdat = pdat, lv = result, read = c(params$start_at, params$end_at)))
 
     # Sampled points (onset, any turning point, offset) on both scales.
     # `shown` is FALSE for a turning point left out of that scale's numeral.
@@ -1784,6 +2108,13 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
   # Chinese tone names need a CJK font (label_family(), global.R).
   draw_sum_plot <- function(base_family = "") {
     d <- sum_plot_data()
+    if (isTRUE(d$whole)) {
+      fam <- label_family(as.character(d$lv$tone))
+      if (!nzchar(fam)) fam <- base_family
+      grid::grid.newpage()
+      print(plot_whole_levels(d$pdat, d$lv, read = d$read, base_family = fam), newpage = FALSE)
+      return(invisible())
+    }
     # Every name the figure draws: the tones with a contour, and in word mode
     # the word tones of the legend and the Word column, one with no contour
     # included
@@ -1794,10 +2125,18 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
                                      base_family = fam, read = d$read, words = d$words))
   }
 
+  # The whole contour: a row of panels per four tones
+  sum_whole_rows <- function() {
+    p <- sum_params()
+    if (identical(p$reading, "whole") && is.data.frame(sum_result()))
+      ceiling(nrow(sum_result()) / 4)
+  }
   output$summarise_plot <- renderPlot({
     draw_sum_plot()
   }, height = function() {
-    if (is.null(sum_norm_contours())) 1 else if (sum_word_mode()) 800 else 440
+    if (is.null(sum_norm_contours())) 1
+    else if (!is.null(r <- sum_whole_rows())) 90 + 250 * r
+    else if (sum_word_mode()) 800 else 440
   })
 
   # Under the plot, its download
@@ -1813,6 +2152,35 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       req(sum_result())
       # Export clean columns only
       result <- sum_result()
+      # The whole contour: one row per level, with its tone's levels and times
+      if (identical(sum_params()$reading, "whole")) {
+        p <- sum_params()
+        digits <- function(x) as.integer(strsplit(x, " ", fixed = TRUE)[[1]])
+        export <- do.call(rbind, lapply(seq_len(nrow(result)), function(i) {
+          k <- length(result$ref_continuous[[i]])
+          data.frame(Tone = result$tone[i], `Levels, reference line` = result$refline[i],
+                     `Levels, interval` = result$interval[i], `Times (%)` = result$times[i],
+                     Level = seq_len(k),
+                     `Start (%)` = round(100 * result$t_start[[i]], 2),
+                     `End (%)` = round(100 * result$t_end[[i]], 2),
+                     `Ref Scaled [1,5]` = round(result$ref_continuous[[i]], 3),
+                     `Ref Level` = digits(result$refline[i]),
+                     `Int Scaled (0,5]` = round(result$int_continuous[[i]], 3),
+                     `Int Level` = digits(result$interval[i]),
+                     `Points read` = result$n_points[i],
+                     `Points left out` = result$capped[i],
+                     check.names = FALSE, stringsAsFactors = FALSE)
+        }))
+        export$Threshold <- p$turn_threshold
+        export$`Most points per contour` <- p$max_points
+        export$`Turn search margin (%)` <- round(100 * p$turn_margin, 2)
+        export$`Read from (%)` <- round(100 * p$start_at, 2)
+        export$`Read to (%)` <- round(100 * p$end_at, 2)
+        write.csv(export, file, row.names = FALSE)
+        showNotification(paste("Data saved as", paste0(input$sum_filename, ".csv")),
+                         type = "message", duration = 4)
+        return(invisible())
+      }
       # Strip HTML from scaled values for CSV export
       clean_ref_scaled <- gsub("<[^>]+>", "", result$ref_scaled_values)
       clean_int_scaled <- gsub("<[^>]+>", "", result$int_scaled_values)
@@ -1858,7 +2226,7 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       req(sum_norm_contours())
       # ragg + the bundled Open Sans (as in the app); plain png() otherwise.
       # Word tones: two rows of panels, so taller.
-      h <- if (sum_word_mode()) 9 else 5
+      h <- if (!is.null(r <- sum_whole_rows())) 1.2 + 3.2 * r else if (sum_word_mode()) 9 else 5
       fam <- ""
       if (requireNamespace("ragg", quietly = TRUE) &&
           requireNamespace("systemfonts", quietly = TRUE)) {
@@ -1914,10 +2282,13 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     # NA first, as the app does (trim_word_labels(), global.R)
     wmode <- is.data.frame(params$words) && nrow(params$words) > 0
     lab_col <- params$label_col
-    code_trim <- if (wmode && (!is.null(lz) || !is.null(mc)) && !is.null(lab_col)) paste0(
+    whole_on <- identical(params$reading, "whole")
+    trim_on <- if (whole_on) params$trim_col
+               else if (wmode && (!is.null(lz) || !is.null(mc)) && !is.null(lab_col)) lab_col
+    code_trim <- if (!is.null(trim_on)) paste0(
       '# Word tones: the Tone labels without spaces around them, and a blank one as NA\n',
-      'dat[[', dq(lab_col), ']] <- trimws(as.character(dat[[', dq(lab_col), ']]))\n',
-      'dat[[', dq(lab_col), ']][dat[[', dq(lab_col), ']] %in% ""] <- NA\n\n') else ""
+      'dat[[', dq(trim_on), ']] <- trimws(as.character(dat[[', dq(trim_on), ']]))\n',
+      'dat[[', dq(trim_on), ']][dat[[', dq(trim_on), ']] %in% ""] <- NA\n\n') else ""
     curate_note <- paste0(
       '# Curated data: apply the Curate tab\'s relabels and exclusions to dat here,\n',
       '# or read its "Curated CSV (analysis-ready)" download in place of the file\n',
@@ -1958,6 +2329,31 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         '# pred <- shinytone::predict_', fit_fun, '(fit, n = ',
         if (fit_fun == "gamm") 200 else 100, ')\n\n')
     }
+
+    # A fit's curves cut to where each tone's fitted rows are, with f0 at the
+    # two ends interpolated (cut_fit_coverage(), global.R). `rescale`: each
+    # curve then put on 0-1 of its own (span_labels_t01()).
+    code_cut_rows <- function(rescale) paste0(
+      'cov <- attr(pred, "time_coverage")\n',
+      'pred <- do.call(rbind, lapply(seq_len(nrow(cov)), function(k) {\n',
+      '  td <- pred[as.character(pred$tone) == as.character(cov$tone[k]) &\n',
+      '               is.finite(pred$time) & is.finite(pred$f0_predicted), ]\n',
+      '  a <- cov$t_first[k]; b <- cov$t_last[k]\n',
+      '  if (nrow(td) < 2 || !is.finite(a) || !is.finite(b) || b <= a) return(NULL)\n',
+      '  t <- sort(unique(c(a, td$time[td$time > a & td$time < b], b)))\n',
+      '  data.frame(tone = as.character(cov$tone[k]), time = ',
+      if (rescale) '(t - a) / (b - a)' else 't', ',\n',
+      '             f0_predicted = approx(td$time, td$f0_predicted, xout = t, ties = mean)$y)\n',
+      '}))\n')
+    # Numerals from a fit of whole words with a label per syllable: each
+    # label's curve where its rows are, on 0-1 of its own
+    code_spans <- if (isTRUE(params$spans) && !whole_on) paste0(
+      '# Whole words as tokens with a label per syllable (T1T4_1, T1T4_2). Each\n',
+      '# label\'s curve is kept only where its rows are (the fit\'s time_coverage), with\n',
+      '# f0 at its two ends interpolated, and put on 0-1 of its own, so that each label\n',
+      '# is read as one syllable. Past its rows the curve is extrapolated.\n',
+      code_cut_rows(TRUE),
+      'pred <- pred[grepl("_[0-9]+$", trimws(pred$tone)), ]\n\n') else ""
 
     # Start at and End at: cut the contours and put the part left on 0-1, so
     # that the steps below read it as they would a whole contour.
@@ -2036,11 +2432,69 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       '        paste(shinytone::sort_tones(g[[k]]), collapse = ", "), "\\n", sep = "")\n',
       '}\n')
     shape_col <- if (identical(params$shape_from, "refline")) "refline" else "interval"
-    code_text <- paste0(
+    code_text <- if (whole_on) {
+      # The whole contour: the fit's curves where its rows are (and a word
+      # tone's syllables joined), then contour_to_levels()
+      code_cut <- if (isTRUE(params$cut_fit)) paste0(
+        '# Each curve only where the model\'s fitted rows are (the fit\'s time_coverage),\n',
+        '# with f0 at its two ends interpolated. Past them the curve is extrapolated.\n',
+        if (isTRUE(params$spans)) paste0(
+          '# Whole words with a label per syllable (T1T4_1, T1T4_2). Each syllable\'s curve\n',
+          '# is cut to its own rows, then named by its word tone (T1T4), so that the\n',
+          '# syllables of each word follow each other on the axis as one contour.\n'),
+        'time_axis <- attr(pred, "time_axis")\n',
+        if (isTRUE(params$spans)) paste0(
+          '# Only word-tone labels. Where two syllables of a word overlap, as on a time over\n',
+          '# the whole word, each is cut at the middle of the overlap.\n',
+          'cov <- attr(pred, "time_coverage")\n',
+          'cov <- cov[grepl("_[0-9]+$", trimws(cov$tone)), ]\n',
+          'word  <- sub("_[0-9]+$", "", trimws(cov$tone))\n',
+          'place <- as.integer(sub("^.*_", "", trimws(cov$tone)))\n',
+          'for (w in unique(word)) {\n',
+          '  k <- which(word == w); k <- k[order(place[k])]\n',
+          '  for (j in seq_len(length(k) - 1)) {\n',
+          '    a <- k[j]; b <- k[j + 1]\n',
+          '    if (isTRUE(cov$t_last[a] > cov$t_first[b]))\n',
+          '      cov$t_last[a] <- cov$t_first[b] <- (cov$t_last[a] + cov$t_first[b]) / 2\n',
+          '  }\n',
+          '}\n',
+          'attr(pred, "time_coverage") <- cov\n'),
+        code_cut_rows(FALSE),
+        if (isTRUE(params$spans)) 'pred$tone <- sub("_[0-9]+$", "", trimws(pred$tone))\n',
+        if (length(params$left_out)) paste0(
+          '# Word tones with no curve for one of their syllables are left out. Read alone,\n',
+          '# the rest of such a word would be taken for the whole word.\n',
+          'pred <- pred[!pred$tone %in% ',
+          paste(deparse(names(params$left_out), width.cutoff = 60), collapse = ""), ', ]\n'),
+        if (isTRUE(params$word_fit)) paste0(
+          '# Word tones: only the curves of word-tone labels (a blank label has none)\n',
+          'pred <- pred[grepl("_[0-9]+$", trimws(as.character(pred$tone))), ]\n'),
+        'attr(pred, "time_axis") <- time_axis   # an axis in sequence is read per tone\n\n')
+      else if (isTRUE(params$word_fit)) paste0(
+        '# Word tones: only the curves of word-tone labels (a blank label has none)\n',
+        'pred <- pred[grepl("_[0-9]+$", trimws(as.character(pred$tone))), ]\n\n')
+      else ""
+      paste0(
+        'library(shinytone)\n\n',
+        code_read,
+        sub("time (0-1), f0_predicted", "time, f0_predicted", code_lz, fixed = TRUE),
+        code_cut,
+        '# Step 1: Read each contour as one shape, with the level at the onset, at each\n',
+        '# turn and at the offset, and their times as a share of the contour. A point is\n',
+        '# read when it lies more than `threshold` Chao units off the line between its\n',
+        '# neighbours (reference-line scale), and a move of less than half of it is a\n',
+        '# level held. See ?contour_to_levels.\n',
+        'levels <- contour_to_levels(pred, threshold = ', params$turn_threshold,
+        ', max_points = ', params$max_points, ',\n',
+        '                            start_at = ', params$start_at, ', end_at = ', params$end_at,
+        ', turn_margin = ', params$turn_margin, ')\n',
+        'print(levels[, c("tone", "refline", "interval", "times", "n_points")])\n')
+    } else paste0(
       if (!is.null(lz) || !is.null(mc)) 'library(shinytone)\n' else "",
       'library(ggplot2)\n\n',
       code_read,
       code_lz,
+      code_spans,
       code_word_tones,
       code_read_part,
       '# Step 1: Define pitch range\n',

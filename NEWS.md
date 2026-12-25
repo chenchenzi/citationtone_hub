@@ -1,5 +1,35 @@
 # shinytone (development version)
 
+* New `contour_to_levels()` reads a contour as one shape. It gives the
+  level at its onset, at each turn and at its offset, with their times as
+  a share of the contour. A level held over a span gives its first and
+  last times. A point is read when it lies more than `threshold` Chao
+  units off the line between its neighbours, and a move of less than half
+  of it is a level held. A turn is read at its highest or lowest point.
+  `max_points` caps the points read. Past it, points are left out one at
+  a time, keeping as many levels as can be. On an axis in sequence, such
+  as `syllable_tseq`, each tone is read over its own syllables. There, a
+  GAMM or GCA fit's curve is first cut to where the tone's fitted rows
+  are, so the extrapolated part is left out.
+* Summarise has a *Reading* menu. *Whole contour* reads each word or
+  phrase this way, with a table of its levels and times, a plot of a
+  panel per tone, a CSV of a row per level, and R code that gives the
+  same levels. Chao numerals stay the default. For whole words as tokens
+  on a time in sequence, such as `syllable_tseq`, Chao numerals now stop
+  with a box, since a numeral describes one syllable. The box names the
+  columns for one numeral per syllable and points to *Whole contour*.
+* Summarise reads a GAMM or GCA fit of whole words with a label per
+  syllable (Normalise's `syllable_tone` on `syllable_tseq`) per syllable.
+  Each label's curve is cut to where its rows are and put on 0 to 1, so
+  `T1T4_1` and `T1T4_2` each get a numeral, and the word reads `55-51`.
+  Before, Summarise stopped on such a GAMM fit. Under *Whole contour*,
+  each word's syllables are joined in order and read as one contour.
+  Where two syllables' rows overlap, as on `token_t01`, each is cut at
+  the middle of the overlap. A word tone with no curve for one of its
+  syllables shows `?` there as a numeral, and is left out of the whole
+  contour, with a note. Labels that differ only in spaces stop with a box,
+  as for other word tones. The R code takes the same steps.
+
 * Tones of words of two or more syllables, such as `T1T4`, `1-4` or
   Normalise's `T1T4_1`, get a By-first-tone plot. It draws one panel per
   tone of the first syllable, with each word tone coloured by the tone of
