@@ -361,6 +361,28 @@ test_that("GCA and GAMM plots show only the tones picked, each keeping its colou
     b <- ggplot2::ggplot_build(p)$data
     b[[length(b)]]
   }
+  # The keys under a plot
+  n_keys <- function(p) {
+    grDevices::pdf(NULL); on.exit(grDevices::dev.off())
+    g   <- ggplot2::ggplotGrob(p)
+    box <- g$grobs[[which(grepl("^guide-box", g$layout$name) &
+                          !vapply(g$grobs, inherits, TRUE, "zeroGrob"))]]
+    sum(box$layout$name == "guides")
+  }
+  # A fit of n whole words with a label per syllable (W1_1, W1_2, ...) on a
+  # time in sequence: a word tone's two syllables share a key
+  spans_fit <- function(n) {
+    sp <- do.call(rbind, lapply(seq_len(n), function(w) do.call(rbind, lapply(1:2, function(i)
+      data.frame(time = seq(0, 2, length.out = 21), f0_predicted = 100 + 10 * w + i, se = 1,
+                 tone = paste0("W", w, "_", i), stringsAsFactors = FALSE)))))
+    attr(sp, "word_spans") <- TRUE
+    attr(sp, "word_tones") <- FALSE
+    attr(sp, "time_axis") <- "sequential"
+    attr(sp, "n_segments") <- 2L
+    attr(sp, "time_coverage") <- data.frame(tone = unique(sp$tone), t_first = rep(c(0, 1), n),
+                                            t_last = rep(c(1, 2), n))
+    sp
+  }
   gca <- bind_module(env, "gca_ui", dataset = rv(d), normalised_data = rv(), gca_pred_data = rv(),
                      curated_data = NULL, cluster_data = NULL, curated_norm_data = NULL)
   shiny::testServer(gca, {
@@ -390,6 +412,61 @@ test_that("GCA and GAMM plots show only the tones picked, each keeping its colou
                         show = mandarin[c(4, 2)])
     expect_identical(colour_limits(p), mandarin[c(2, 4)])
     expect_setequal(unique(line_layer(p)$colour), env$pred_tone_colours[c(2, 4)])
+
+    # A line type for each tone, as on the GAMM tab: the box, unticked at first
+    opts <- h(output$gca_plot_tones_ui)
+    expect_match(opts, "Different line type for each tone (for print)", fixed = TRUE)
+    expect_no_match(opts, "checked", fixed = TRUE)
+    expect_no_match(opts, "repeat after", fixed = TRUE)
+    plain <- line_layer(gca_build_plot(gca_plot_data(), gca_obs_data(), "tone", "f0", overlay = TRUE))
+    expect_length(unique(plain$linetype), 1)
+    typed <- gca_build_plot(gca_plot_data(), gca_obs_data(), "tone", "f0", overlay = TRUE, types = TRUE)
+    ln <- unique(line_layer(typed)[c("group", "colour", "linetype")])
+    expect_identical(as.character(ln$linetype), env$pred_line_types[seq_along(mandarin)])
+    # The colours are the same with and without, and the points have no line type
+    expect_identical(ln$colour, unique(plain[c("group", "colour")])$colour)
+    expect_null(ggplot2::ggplot_build(typed)$data[[1]]$linetype)
+    # One key for colour and line type, also with observed means of a tone
+    # the fit has no curve for
+    expect_identical(typed$labels$linetype, "tone")
+    expect_identical(n_keys(typed), 1L)
+    expect_identical(n_keys(gca_build_plot(gca_plot_data(), rbind(obs, ex), "tone", "f0",
+                                           overlay = TRUE, types = TRUE)), 1L)
+    # A tone picked keeps the line type of its slot, as it keeps its colour
+    p  <- gca_build_plot(gca_plot_data(), gca_obs_data(), "tone", "f0", overlay = TRUE,
+                         show = mandarin[c(4, 2)], types = TRUE)
+    ln <- unique(line_layer(p)[c("colour", "linetype")])
+    expect_identical(as.character(ln$linetype[match(env$pred_tone_colours[c(2, 4)], ln$colour)]),
+                     env$pred_line_types[c(2, 4)])
+    # GAMM draws the same line types
+    expect_identical(env$pred_line_types, c("solid", "22", "11", "4212", "72", "421212", "44", "7212"))
+    # The download follows the box, which stays ticked with a new fit
+    session$setInputs(gca_filename = "x")
+    before <- readBin(output$gca_download, "raw", 1e7)
+    session$setInputs(gca_line_by_tone = TRUE)
+    expect_false(identical(before, readBin(output$gca_download, "raw", 1e7)))
+    suppressWarnings(suppressMessages(session$setInputs(gca_degree = "3", gca_button = 2)))
+    expect_match(h(output$gca_plot_tones_ui), "checked", fixed = TRUE)
+    # Past eight tones the line types start again, and the page says so
+    many <- do.call(rbind, lapply(1:9, function(i) transform(gca_plot_data(), tone = paste0("T", i))))
+    attr(many, "word_tones") <- FALSE
+    lt <- unique(line_layer(gca_build_plot(many, NULL, "tone", "f0", overlay = FALSE, types = TRUE))[c("group", "linetype")])
+    expect_identical(as.character(lt$linetype), env$pred_line_types[c(1:8, 1)])
+    gca_plot_data(many)
+    session$flushReact()
+    expect_match(h(output$gca_plot_tones_ui),
+                 "The line types repeat after the eighth tone, while all the tones are shown.", fixed = TRUE)
+    # Whole words with a label per syllable: a word tone's syllables share a
+    # line type, so 5 word tones of 10 labels repeat none, and 9 do
+    gca_plot_data(spans_fit(5))
+    session$flushReact()
+    expect_no_match(h(output$gca_plot_tones_ui), "repeat after", fixed = TRUE)
+    lt <- unique(line_layer(gca_build_plot(spans_fit(5), NULL, "tone", "f0", overlay = FALSE,
+                                           types = TRUE))$linetype)
+    expect_identical(as.character(lt), env$pred_line_types[1:5])
+    gca_plot_data(spans_fit(9))
+    session$flushReact()
+    expect_match(h(output$gca_plot_tones_ui), "repeat after", fixed = TRUE)
   })
   gamm_ds <- rv(d)
   gamm <- bind_module(env, "gamm_ui", dataset = gamm_ds, normalised_data = rv(), gamm_pred_data = rv(),
@@ -410,6 +487,16 @@ test_that("GCA and GAMM plots show only the tones picked, each keeping its colou
     ln <- line_layer(p)
     expect_setequal(unique(ln$colour), env$pred_tone_colours[c(1, 3)])
     expect_setequal(unique(as.character(ln$linetype)), gamm_line_types[c(1, 3)])
+    # Whole words with a label per syllable: the note counts word tones
+    old <- gamm_plot_data()
+    gamm_plot_data(spans_fit(5))
+    session$flushReact()
+    expect_no_match(h(output$gamm_plot_options), "repeat after", fixed = TRUE)
+    gamm_plot_data(spans_fit(9))
+    session$flushReact()
+    expect_match(h(output$gamm_plot_options), "repeat after", fixed = TRUE)
+    gamm_plot_data(old)
+    session$flushReact()
     # The R code draws the same tones in the same colours
     session$setInputs(gamm_plot_tones = mandarin[c(3, 1)], gamm_show_code = 1)
     code <- h(output$gamm_r_code)

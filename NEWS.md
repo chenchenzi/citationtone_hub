@@ -1,5 +1,13 @@
 # shinytone (development version)
 
+* GCA's predicted tone contours have the box *Different line type for
+  each tone (for print)*, as GAMM's do. Each tone then has a line type of
+  its own as well as its colour, in the plot, the By-first-tone plot and
+  the PNG. A tone picked under *Tones in the plot* keeps its line type, as
+  it keeps its colour. The types start again after the eighth tone.
+* Unticked tick boxes and radio buttons have a grey edge that shows on a
+  white page. Before, the edge was almost white, so a box such as the one
+  for line types was easy to miss.
 * New `contour_to_levels()` reads a contour as one shape. It gives the
   level at its onset, at each turn and at its offset, with their times as
   a share of the contour. A level held over a span gives its first and

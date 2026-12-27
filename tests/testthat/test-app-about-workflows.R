@@ -115,6 +115,24 @@ test_that("the top menu is a step larger than the sub-tabs, with room between it
                             "margin-left: 16px; \\}"), perl = TRUE)
 })
 
+test_that("unticked tick boxes and radio buttons have an edge that shows on white", {
+  ui <- about_ui()
+  html <- paste(as.character(htmltools::renderTags(ui)$head), as.character(ui), collapse = " ")
+  expect_match(html, ".checkbox input[type=checkbox]:not(:checked),", fixed = TRUE)
+  expect_match(html, ".radio input[type=radio]:not(:checked),", fixed = TRUE)
+  # Options side by side (inline = TRUE) sit in a label of their own class
+  expect_match(html, ".checkbox-inline input[type=checkbox]:not(:checked),", fixed = TRUE)
+  expect_match(html, ".radio-inline input[type=radio]:not(:checked),", fixed = TRUE)
+  expect_match(html, ".form-check-input:not(:checked) { border-color: #86908b; }", fixed = TRUE)
+  # About 3.3:1 against white, past the 3:1 WCAG asks of a control's edge
+  lum <- function(h) {
+    v <- grDevices::col2rgb(h)[, 1] / 255
+    v <- ifelse(v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055)^2.4)
+    sum(c(0.2126, 0.7152, 0.0722) * v)
+  }
+  expect_gt(1.05 / (lum("#86908b") + 0.05), 3)
+})
+
 test_that("the app's header CSS reaches the browser unescaped, child selectors included", {
   ui <- about_ui()
   html <- paste(as.character(htmltools::renderTags(ui)$head), as.character(ui), collapse = " ")

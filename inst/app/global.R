@@ -2315,6 +2315,42 @@ pred_tone_colours <- c("#E69F00", "#009E73", "#0072B2", "#CC79A7",
                        "#999999", "#D55E00", "#F0E442", "#56B4E9")
 pred_tone_cap <- length(pred_tone_colours)
 
+# With "Different line type for each tone (for print)" (GAMM, GCA), each
+# tone has its own line type as well as its colour, for print and for
+# readers who do not see the colours apart. A tone keeps the line type of
+# its slot, as it keeps its colour (pred_tone_view()). The types start again
+# after the eighth.
+pred_line_types <- c("solid", "22", "11", "4212", "72", "421212", "44", "7212")
+
+# The rows of the key under a predicted-contour plot. ggplot2 puts at most
+# five tones in a row; with long tone names, durations in brackets or line
+# types, five can be wider than the saved plot (8 inches), and the key is
+# cut at its edges. ggplot2 centres the key under the panel, which starts
+# right of the y axis, so the key stays inside the image while it is no
+# wider than the panel, about 7 inches. So the key takes as few more rows as
+# keep it within 7 inches, on the page too. The widths are estimates, in
+# inches, for the app's theme (base size 16), at or a little above those
+# that ragg measures: a column of the key takes 0.5 besides its widest
+# label, 0.28 more with line types; a label 0.095 a character and 0.18 a
+# Chinese, Japanese or Korean one; the title 1.25 times as much, and 0.29
+# besides. ggplot2 fills a key column by column. NULL: ggplot2's own rows
+# fit.
+pred_key_rows <- function(labels, title, types) {
+  n <- length(labels)
+  if (n < 2) return(NULL)
+  wide   <- function(x) nchar(gsub("[^\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]", "", x))
+  text_w <- function(x) 0.095 * (nchar(x) - wide(x)) + 0.18 * wide(x)
+  lw     <- text_w(labels)
+  key_w  <- function(rows)
+    0.29 + 1.25 * text_w(title) +
+      sum(vapply(split(lw, ceiling(seq_len(n) / rows)),
+                 function(w) 0.5 + (if (types) 0.28 else 0) + max(w), numeric(1)))
+  first <- ceiling(n / 5)
+  rows  <- first
+  while (rows < n && key_w(rows) > 7) rows <- rows + 1
+  if (rows > first) rows
+}
+
 # The menu's keys for each tone label: the label, or with word tones its
 # word tone. How many picks the cap allows: pred_tone_cap curves, over the
 # syllables of the longest word tone.

@@ -171,18 +171,12 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
         tags$p(style = "margin-bottom: 8px;",
           tags$strong("Item \u00d7 tone"), " (off by default) adds ",
           tags$code(style = code_style, "(1 + ot1 + ot2 | item:tone)"),
-          ", so each item also gets its own height and shape for each tone.",
-          " It is for items that occur with more than one tone, such as ",
-          tags$code(style = code_style, "ipa"), ". A word is then an item in a tone.",
-          " Without it, an item has the same effect in all its tones, and the tone",
-          " differences can look more certain than they are. With Item under Random slopes",
-          " ticked too, the model separates what an item shares across its tones, in height",
-          " and shape, from how it differs in each tone. This is close to Item + Item by Tone",
-          " on the GAMM tab. With only the Item intercept, an item shares just its height",
-          " across its tones. With one tone per item, as in ",
-          tags$code(style = code_style, "char"), ", Item \u00d7 tone is the same as Item under",
-          " Random slopes, so use that box. If an Item box is ticked as well, the fit leaves",
-          " Item \u00d7 tone out and says so above the results."
+          ", so each item gets its own height and shape in each tone. Use it when an item",
+          " occurs with more than one tone, such as a syllable like ", tags$em("ma"),
+          " said with different tones. Without it, an item has the same effect in all its",
+          " tones, so the tone differences can look more certain than they are. When each",
+          " item has one tone, such as a Chinese character, use Item under Random slopes",
+          " instead. If the fit leaves Item \u00d7 tone out, a note says why."
         ),
         tags$p(style = "margin-bottom: 8px;",
           tags$strong("Contrast coding:"), " Treatment (Dummy) Coding is used here."
@@ -1225,8 +1219,11 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
   # which is why predict_gca() and compute_mean_contour() share that schema.
   # `show`: the picks of the menu above the plot (pred_tone_view(),
   # global.R). Empty: every tone. `first`: the By-first-tone plot
-  # (gca_combos()), with every tone.
-  gca_build_plot <- function(pdat, obs, tone_var, f0_var, overlay, show = NULL, first = FALSE) {
+  # (gca_combos()), with every tone. `types`: each tone with a line type of
+  # its own as well as its colour (pred_line_types, global.R), as on the
+  # GAMM tab.
+  gca_build_plot <- function(pdat, obs, tone_var, f0_var, overlay, show = NULL, first = FALSE,
+                             types = FALSE) {
     show_overlay <- isTRUE(overlay) && !is.null(obs) && nrow(obs) > 0
     # Format the f0 axis title the same way the Visualise tab does
     # (f0_axis_label(): "f₀ (Hz)" / "f₀ (st)" / "normalised f₀"). With the
@@ -1247,7 +1244,7 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     pdat    <- cut_word_spans(pdat)
     combos  <- if (isTRUE(first)) gca_combos(pdat)
     if (!is.null(combos))
-      return(gca_first_plot(pdat, if (show_overlay) obs, combos, tone_var, y_lab))
+      return(gca_first_plot(pdat, if (show_overlay) obs, combos, tone_var, y_lab, types))
     # Only the tones picked, each in a colour of its own, named so that
     # hiding a tone does not recolour the others (pred_tone_view()). The
     # fit's tones decide, as in the menu (pred_tone_menu()): a tone with
@@ -1268,8 +1265,8 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     pdat$.key <- key_of(pdat$tone)
     if (show_overlay) obs$.key <- key_of(obs$tone)
     p <- ggplot(pdat, aes(x = time, y = f0_predicted, colour = .key, group = tone))
+    keep <- if (spans) !duplicated(pred_tone_keys(tone_lv, TRUE)) else rep(TRUE, length(tone_lv))
     if (!is.null(view$pos)) {
-      keep <- if (spans) !duplicated(pred_tone_keys(tone_lv, TRUE)) else rep(TRUE, length(tone_lv))
       p <- p + scale_colour_manual(values = stats::setNames(pred_tone_colours[view$pos[keep]],
                                                             levels(pdat$.key)))
     }
@@ -1278,13 +1275,13 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
                           show.legend = FALSE)
     }
     q <- p +
-      geom_line(linewidth = 1.2) +
+      (if (types) geom_line(aes(linetype = .key), linewidth = 1.2) else geom_line(linewidth = 1.2)) +
       labs(
         x = "Normalised time",
         y = y_lab,
         colour = tone_var,
         caption = if (show_overlay)
-                    "Points: observed per-tone means · Line: GCA model fit"
+                    "Points: observed per-tone means \u00b7 Line: GCA model fit"
                   else NULL
       ) +
       # No complete theme here: the app default, theme_bw(base_size = 16) from
@@ -1292,6 +1289,25 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
       # theme_bw() of its own, thematic shrank the tick labels to about 7 pt
       # (rel() sizes compounded) and dropped the app font.
       theme(legend.position = "bottom")
+    if (types) {
+      # Each tone keeps the line type of its slot, as it keeps its colour,
+      # with a long key to show the whole pattern. Every level of the key
+      # stays (drop = FALSE): the colours also count a tone with observed
+      # means and no curve, and the two keys merge only with the same tones.
+      q <- q + labs(linetype = tone_var) +
+        scale_linetype_manual(values = if (is.null(view$pos))
+                                         rep_len(pred_line_types, nlevels(pdat$.key))
+                                       else stats::setNames(pred_line_types[view$pos[keep]],
+                                                            levels(pdat$.key)),
+                              drop = FALSE) +
+        theme(legend.key.width = grid::unit(2.6, "lines"))
+      # The same rows for colour and line type, so the key stays one
+      rows <- pred_key_rows(levels(pdat$.key), tone_var, TRUE)
+      if (!is.null(rows)) {
+        key <- guide_legend(nrow = rows)
+        q <- q + guides(colour = key, linetype = key)
+      }
+    }
     # Chinese labels need a CJK font in the PNG (cjk_family_theme(), global.R)
     q + cjk_family_theme(q)
   }
@@ -1327,7 +1343,7 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
   # and its observed means coloured by its last syllable's tone, the same
   # colour in every panel (combo_tone_cols(), global.R). Every tone with a
   # curve shows; observed means of a tone with no curve are left out.
-  gca_first_plot <- function(pdat, obs, combos, tone_var, y_lab) {
+  gca_first_plot <- function(pdat, obs, combos, tone_var, y_lab, types = FALSE) {
     # With "word_spans" a word tone's syllables follow each other on the
     # axis: one panel per first tone
     word  <- any(!is.na(combos$place)) && !isTRUE(attr(pdat, "word_spans"))
@@ -1342,12 +1358,24 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
       p <- p + geom_point(data = obs, alpha = 0.4, size = 1.5, show.legend = FALSE)
     }
     q <- p +
-      geom_line(linewidth = 1.2) +
+      (if (types) geom_line(aes(linetype = .last), linewidth = 1.2) else geom_line(linewidth = 1.2)) +
       (if (word) facet_grid(.first ~ .place)
        else facet_wrap(~ .first, ncol = combo_grid(length(attr(combos, "first_levels")), 2)[1])) +
       labs(x = "Normalised time", y = y_lab, colour = title,
            caption = if (!is.null(obs)) "Points: observed per-tone means \u00b7 Line: GCA model fit") +
       theme(legend.position = "bottom", panel.spacing.x = grid::unit(14, "pt"))
+    if (types) {
+      # A line type for each last tone, as for its colour
+      ll <- attr(combos, "last_levels")
+      q  <- q + labs(linetype = title) +
+        scale_linetype_manual(values = stats::setNames(rep_len(pred_line_types, length(ll)), ll)) +
+        theme(legend.key.width = grid::unit(2.6, "lines"))
+      rows <- pred_key_rows(ll, title, TRUE)
+      if (!is.null(rows)) {
+        key <- guide_legend(nrow = rows)
+        q <- q + guides(colour = key, linetype = key)
+      }
+    }
     q + cjk_family_theme(q)
   }
 
@@ -1357,14 +1385,15 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
     gca_build_plot(gca_plot_data(), gca_obs_data(),
                    input$gca_tone_var, input$gca_f0_var,
                    isTRUE(input$gca_overlay), input$gca_plot_tones,
-                   gca_first_on(gca_plot_data()))
+                   gca_first_on(gca_plot_data()), isTRUE(input$gca_line_by_tone))
   }, width = 800, height = function() gca_plot_height(gca_plot_data()))
 
   # Above the plot: the tones it shows, all at first (pred_tone_menu(),
   # global.R). The picks are kept while the same tones are there. With
   # tones of words of two or more syllables, a box for the By-first-tone
   # plot (gca_combos()), which shows every tone, so the menu is left out
-  # while it is ticked.
+  # while it is ticked. Then the box for a line type for each tone, as on
+  # the GAMM tab, which stays ticked with a new fit.
   output$gca_plot_tones_ui <- renderUI({
     req(gca_plot_data())
     combos <- gca_combos(gca_plot_data())
@@ -1374,7 +1403,14 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
         pred_tone_menu("gca_plot_tones", gca_plot_data(), isolate(input$gca_plot_tones)),
       if (!is.null(combos))
         checkboxInput("gca_first_panels", paste0("By-first-tone plot: ", combo_plot_words(combos)),
-                      value = first, width = "100%"))
+                      value = first, width = "100%"),
+      checkboxInput("gca_line_by_tone", "Different line type for each tone (for print)",
+                    value = isTRUE(isolate(input$gca_line_by_tone)), width = "100%"),
+      if (!first && length(unique(pred_tone_keys(gca_plot_data()$tone,
+                                                 isTRUE(attr(gca_plot_data(), "word_spans"))))) >
+                      length(pred_line_types))
+        tags$p(style = "font-size: 0.8rem; color: #6b6b6b; margin-top: -10px;",
+               "The line types repeat after the eighth tone, while all the tones are shown."))
   })
 
   # --- Download handler (plot image) ---
@@ -1387,7 +1423,7 @@ gca_ui <- function(input, output, session, dataset, normalised_data, gca_pred_da
       p <- gca_build_plot(gca_plot_data(), gca_obs_data(),
                           input$gca_tone_var, input$gca_f0_var,
                           isTRUE(input$gca_overlay), input$gca_plot_tones,
-                          gca_first_on(gca_plot_data()))
+                          gca_first_on(gca_plot_data()), isTRUE(input$gca_line_by_tone))
       ggsave(file, plot = p, width = 8, height = gca_plot_height(gca_plot_data()) / 100, dpi = 300)
       showNotification(paste("Plot saved as", paste0(input$gca_filename, ".png")),
                        type = "message", duration = 4)

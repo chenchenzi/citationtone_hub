@@ -487,6 +487,12 @@ test_that("GAMM and GCA put word tones in a row per first tone and a column per 
     lay <- ggplot2::ggplot_build(p)$layout$layout
     expect_identical(as.character(lay$.place), rep(c("syllable 1", "syllable 2"), 2))
     expect_identical(tc_limits(p), c("T1", "T2", "T4"))
+    # With a line type for each tone: one per last tone, as for its colour
+    b  <- ggplot2::ggplot_build(gca_build_plot(pdat, NULL, "syllable_tone", "f0", overlay = FALSE,
+                                               first = TRUE, types = TRUE))$data
+    ln <- unique(b[[length(b)]][c("colour", "linetype")])
+    expect_identical(nrow(ln), 3L)
+    expect_setequal(as.character(ln$linetype), env$pred_line_types[1:3])
   })
 })
 

@@ -84,6 +84,14 @@ ui <- fluidPage(
       }
       .tone-letters { font-family: 'Shinytone Tone Letters', 'Charis SIL', 'Doulos SIL', 'Gentium Plus', serif; font-weight: 400; white-space: nowrap; }
       span.tone-letters { font-size: 1.35em; line-height: 0; }
+      /* Tick boxes and radio buttons: Minty draws an unticked one with a
+         #eceeef border, about 1.2:1 against white, so it barely shows. This
+         grey is about 3.3:1, the contrast WCAG asks of a control's edge. */
+      .checkbox input[type=checkbox]:not(:checked),
+      .checkbox-inline input[type=checkbox]:not(:checked),
+      .radio input[type=radio]:not(:checked),
+      .radio-inline input[type=radio]:not(:checked),
+      .form-check-input:not(:checked) { border-color: #86908b; }
       #visualise_guide strong, #normalise_guide strong, #view_guide strong, #inspect_guide strong, #model_guide strong, #model_next strong, #gca_guide strong, #gamm_guide strong, #summarise_guide strong { font-weight: 900; color: #3a3a3a; }
       /* The top menu (About, F0 Analysis, ...) a step larger than the sub-tabs
          below it (14.4 px), and still smaller than the logo. On a full-width
