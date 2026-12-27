@@ -56,7 +56,8 @@ lexical tone production.
   residual ACF, and concurvity.
 - 🧮 **Summarise**: convert contours into Chao tone numerals using two
   FOR methods (reference-line and interval), optionally leaving out the
-  ends of each contour.
+  ends of each contour. Or read a word or phrase as one contour, with
+  its levels and their times.
 
 ## Two ways to use it
 

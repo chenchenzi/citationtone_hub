@@ -179,12 +179,15 @@ diagnostics.
 ## Chao tone numerals
 
 Convert mean or predicted contours into Chao tone numerals
-(reference-line and interval-based FOR methods) and tone letters.
+(reference-line and interval-based FOR methods) and tone letters, or
+read a word or phrase as one contour.
 
 - [`compute_mean_contour()`](https://chenchenzi.github.io/citationtone_hub/reference/compute_mean_contour.md)
   : Compute the per-tone mean f0 contour from long-format data
 - [`contour_to_chao()`](https://chenchenzi.github.io/citationtone_hub/reference/contour_to_chao.md)
   : Convert per-tone contours to Chao tone numerals
+- [`contour_to_levels()`](https://chenchenzi.github.io/citationtone_hub/reference/contour_to_levels.md)
+  : Read a whole contour as levels with their times
 - [`classify_contour()`](https://chenchenzi.github.io/citationtone_hub/reference/classify_contour.md)
   : Classify a Chao tone numeral string as a shape
 - [`chao_to_letters()`](https://chenchenzi.github.io/citationtone_hub/reference/chao_to_letters.md)

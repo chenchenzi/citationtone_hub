@@ -2,6 +2,40 @@
 
 ## shinytone (development version)
 
+- New
+  [`contour_to_levels()`](https://chenchenzi.github.io/citationtone_hub/reference/contour_to_levels.md)
+  reads a contour as one shape. It gives the level at its onset, at each
+  turn and at its offset, with their times as a share of the contour. A
+  level held over a span gives its first and last times. A point is read
+  when it lies more than `threshold` Chao units off the line between its
+  neighbours, and a move of less than half of it is a level held. A turn
+  is read at its highest or lowest point. `max_points` caps the points
+  read. Past it, points are left out one at a time, keeping as many
+  levels as can be. On an axis in sequence, such as `syllable_tseq`,
+  each tone is read over its own syllables. There, a GAMM or GCA fit’s
+  curve is first cut to where the tone’s fitted rows are, so the
+  extrapolated part is left out.
+
+- Summarise has a *Reading* menu. *Whole contour* reads each word or
+  phrase this way, with a table of its levels and times, a plot of a
+  panel per tone, a CSV of a row per level, and R code that gives the
+  same levels. Chao numerals stay the default. For whole words as tokens
+  on a time in sequence, such as `syllable_tseq`, Chao numerals now stop
+  with a box, since a numeral describes one syllable. The box names the
+  columns for one numeral per syllable and points to *Whole contour*.
+
+- Summarise reads a GAMM or GCA fit of whole words with a label per
+  syllable (Normalise’s `syllable_tone` on `syllable_tseq`) per
+  syllable. Each label’s curve is cut to where its rows are and put on 0
+  to 1, so `T1T4_1` and `T1T4_2` each get a numeral, and the word reads
+  `55-51`. Before, Summarise stopped on such a GAMM fit. Under *Whole
+  contour*, each word’s syllables are joined in order and read as one
+  contour. Where two syllables’ rows overlap, as on `token_t01`, each is
+  cut at the middle of the overlap. A word tone with no curve for one of
+  its syllables shows `?` there as a numeral, and is left out of the
+  whole contour, with a note. Labels that differ only in spaces stop
+  with a box, as for other word tones. The R code takes the same steps.
+
 - Tones of words of two or more syllables, such as `T1T4`, `1-4` or
   Normalise’s `T1T4_1`, get a By-first-tone plot. It draws one panel per
   tone of the first syllable, with each word tone coloured by the tone
@@ -20,6 +54,7 @@
   at one separator used in every label, or else before each tone
   (`T1T4`). Labels that do not split this way, such as `T1` to `T13` or
   Chao numerals like `214`, are drawn as before.
+
 - Visualise colours more than 12 tones. Before, they were drawn in one
   colour. Where the plot knows each row’s syllable, each syllable takes
   the colour of its own tone, darker in the first syllable, so that a
@@ -38,6 +73,7 @@
   plot so that it fits. A number column, which looks continuous, and
   more than 40 word tones that are not coloured by syllable are still
   drawn in one colour. The R code draws the same colours.
+
 - Visualise has two more Graph options. *Tones in the plot* shows only
   the tones picked, in every layout. Up to 12 tones shown each have a
   colour of their own, and while all the tones fit the 12 colours, a
@@ -50,6 +86,7 @@
   Normalise run or on another data source, Visualise keeps the tier and
   layout picked, the picks and the plot. Before, the plot went blank
   until the next click and the axis went back to the raw X variable.
+
 - GAMM and GCA fits where each token is a whole word and Tone has a
   label per syllable, such as `syllable_tone` on `syllable_tseq`, draw
   each syllable’s curve only where its label has f0. Before, each curve
@@ -58,12 +95,14 @@
   the menu above the plot lists word tones. The By-first-tone plot is
   offered for these fits too, with one panel per first tone. The R code
   of GAMM cuts and colours the curves in the same way.
+
 - [`fit_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gamm.md)
   with `duration_by_tone = TRUE` takes one duration per token and tone.
   A whole word as a token, with a label per syllable, has one for each
   label. Before, each token took the tone of its first row, so every
   later syllable’s label had no duration and its curve was missing. Fits
   whose tokens each have one tone are unchanged.
+
 - F0 Correction’s speaker and tone filter reads the metadata added in F0
   Extraction, from the filenames or a CSV, so it needs no upload. It has
   its own drawer, *Filter by speaker or tone*, which says where its
@@ -78,6 +117,7 @@
   token. Before, a token with no row in the CSV was hidden as soon as a
   speaker or tone variable was picked. The discard breakdown uses the
   same variables.
+
 - One numeral per syllable, without editing the file. When Normalise
   normalises time by a tier, it now also adds `<tier>_position`, which
   splits each token by syllable (`w01_1`, `w01_2`), and `<tier>_tone`,
@@ -95,6 +135,7 @@
   next to a tier named `syllable` has them as `syllable_tone`).
   Normalise then keeps the column and says so. A box of steps in the
   Summarise guide shows the route with a small example table.
+
 - Summarise puts the syllables of each word back together. With a Tone
   whose labels give each syllable’s place in its word, as `<tier>_tone`
   does (`T1T4_1`, `T1T4_2`), and one syllable per token, as in
@@ -126,6 +167,7 @@
   syllable, so Summarise names the labels and stops. With whole words as
   tokens, a token’s contour would take one syllable’s label for the
   whole word, so Summarise stops and says what to pick instead.
+
 - The GAMM and GCA tabs have a “Tones in the plot” menu above the plot
   of predicted contours. It is empty at first, and the plot shows every
   tone overlaid, as before. Picks show only those tones, up to 8 curves
@@ -136,6 +178,7 @@
   each of its syllables, so past 8 curves in all, up to 4 disyllabic
   word tones at a time. The PNG download and GAMM’s R code follow the
   picks, while the fit’s tones are still in the data.
+
 - Summarise now stops, with a note under the Time menu, when contours on
   a `<tier>_t01` would pool the syllables of a word. This happens with
   whole words as tokens, or with one token per syllable and a tone that
@@ -156,6 +199,7 @@
   decide this, so that many monosyllables do not hide it. With whole
   words as tokens on `<tier>_t01`, the GAMM and GCA tabs add the warning
   under their notes on multisyllabic time axes.
+
 - Summarise says in a warning box, not a toast, why some picks give no
   numerals. The box shows as soon as the picks are made, before *Convert
   to Chao Digits* is clicked. It sits under the Time or Tone menu, or
@@ -163,6 +207,7 @@
   A line above the button points to it, and the button gives no numerals
   while the box shows. Before, Summarise refused a GAMM fit across
   segments in sequence with a toast after the click.
+
 - Normalise: the Tone category menu has a “(none)” entry, for data whose
   tones are not known yet, such as data you will cluster to propose tone
   categories. It is the default when no column is named like a tone.
@@ -174,10 +219,12 @@
   [`normalise_f0()`](https://chenchenzi.github.io/citationtone_hub/reference/normalise_f0.md)
   takes `tone = NULL` with `mean_method = "simple"`, and says why
   `"weighted"` needs a tone column.
+
 - [`compute_mean_contour()`](https://chenchenzi.github.io/citationtone_hub/reference/compute_mean_contour.md)
   leaves out rows with no token ID (`NA`), with a message when they have
   f0 and a time. Before, those rows were averaged in as one more token,
   and rows outside a tier were counted as a dropped token.
+
 - Curate: the plot’s panels keep one shape, about 1.5 times as wide as
   they are tall (a little narrower when the y tick labels are wide),
   with one panel or many (by speaker, by item, or All tones). The plot’s
@@ -198,6 +245,7 @@
   kept. The legend stays at the bottom of the plot, with or without
   facets; when it wraps onto more lines, the plot grows taller and the
   panels keep their size.
+
 - GCA and GAMM: a fit on data with one speaker no longer fails. With the
   default settings, lme4 stopped with “grouping factors must have \> 1
   sampled level” and mgcv with “contrasts not defined for 0 degrees of
@@ -214,6 +262,7 @@
   speaker term left, the note says so and the fit does not run. That
   happens with one speaker, with no speaker box ticked, or with *Speaker
   × tone* as the only speaker box and fewer than 3 speakers.
+
 - GAMM: the box for a line type for each tone is under the title of the
   predicted tone contours, above the plot. With *Duration × tone*, the
   key gives each tone’s median duration in brackets, as “2 (0.280)”, in
@@ -221,9 +270,11 @@
   pixels on the page, 8 × 6 inches when saved. Its download button is
   under it, and the sidebar keeps the file name that the page’s
   downloads share.
+
 - Summarise: the table and the plot each have a download button under
   them, *Download table (CSV)* and *Download plot*. Before, both were in
   the sidebar, where it was not clear what they saved.
+
 - Normalise: a toast names the f0 columns a run replaced when the data
   already had them, as a file saved after an earlier run does. The time
   toast says *Remade* for time columns the data already had. On the
@@ -233,6 +284,7 @@
   drops the old one instead. The time toast no longer names
   `<tier>_tseq` or `<tier>_tbound` columns that a run without a
   `<tier>_i` column leaves as they were.
+
 - GCA: an *Item × tone* box under *Random slopes*, off by default. It
   adds `(1 + ot1 + ot2 | item:tone)`, so each item gets its own height
   and shape for each tone. It is for items that occur with more than one
@@ -252,6 +304,7 @@
   [`fit_gca()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gca.md)
   gains `random_slope_item_tone = FALSE`, and its result gains
   `item_tone` and `item_tone_note`.
+
 - GAMM: the warning “model has repeated 1-d smooths of same variable” is
   now a short grey note. It came up with the tab’s default settings, in
   a yellow box that suggested reducing *k* or removing random smooths.
@@ -263,6 +316,7 @@
   [`fit_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gamm.md)
   returns `repeated_smooths`, and `convergence_warning` holds the other
   warnings.
+
 - GAMM: heatmaps of predicted f0 over time and duration. With *Duration
   × tone* ticked, *How duration changes each tone* now has a heatmap for
   each tone under its curves. It covers every duration from the 5th to
@@ -274,10 +328,12 @@
   gives the predictions, and *Show R code* draws the same heatmaps,
   without the numbers on the lines. The heatmaps and the curves above
   them each have a download button.
+
 - GAMM: with *Speaker × Tone* random smooths, a tone that the first
   speaker has no tokens of now gets its curve. It had no predictions
   before, so it was missing from the plots and from the Chao numerals.
   The model itself was right, and other tones do not change.
+
 - GAMM: *Run model diagnostics* needs far less memory. On a large model
   it could disconnect the online app, which has 1 GB. The concurvity
   check took 1.3 GB for a fit with *Duration × tone* on 36,000 rows, and
@@ -286,6 +342,7 @@
   Where smooths overlap completely, mgcv’s values depend on the order of
   the rows. The app’s do not, and can differ from them, mostly in small
   data sets.
+
 - GAMM: a random smooth for items. Items have a random intercept, so
   they can differ in overall f0 but not in contour shape. The new
   *Random smooths (item)* let them differ in shape too, in place of the
@@ -298,6 +355,7 @@
   shape differ between tones. In R, use `random_smooth_item` in
   [`fit_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/fit_gamm.md).
   The guide now explains what an item is.
+
 - GAMM: model comparison. *Add this model* puts the fitted model in a
   comparison. Change a setting, fit again and add that model too. Each
   model has a card in the sidebar with its AIC. Click it to see its
@@ -309,6 +367,7 @@
   when there is no effect, with figures from the sample data. The table
   can be downloaded as a CSV file. In R, use the new
   [`compare_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/compare_gamm.md).
+
 - The online app now recommends the local version before a GAMM that may
   need more memory than it has (1 GB), and again before the diagnostics
   of such a model. The size is worked out from the rows, the number of
@@ -316,20 +375,25 @@
   disconnected, a card in place of the grey page says why this can
   happen and how to install the local version. The local app shows none
   of these.
+
 - GAMM: the plot of the predicted tone contours has a title, and a box
   under it gives each tone its own line type as well as its colour, for
   print. The line types repeat after the eighth tone. The downloaded
   plot and the R code follow the box.
+
 - GAMM: the diagnostic plots have readable numbers on their axes, and
   one font in all of them. Their download button is now under the plots.
+
 - GAMM: the message under the check of *k* names the smooths it flags.
   It said that time smooths look under-resourced, also when only
   duration terms were flagged. The check shuffles the residuals at
   random, so a flag can come by chance. The message now says so, and how
   to test *k*: raise it, refit and see whether the contours change.
+
 - GAMM: the code from *Show R code* now finds the random effects by
   speaker and item, so its curves still leave them out after the user
   changes those terms.
+
 - Summarise: *Start at* and *End at* set the part of each contour that
   the Chao numerals are read from. The ends of a contour can carry
   effects of the neighbouring consonants and of the voice starting and
@@ -341,11 +405,14 @@
   which tones get another numeral, and the plot draws the parts left out
   in a lighter colour. In R, use `start_at` and `end_at` in
   [`contour_to_chao()`](https://chenchenzi.github.io/citationtone_hub/reference/contour_to_chao.md).
+
 - Summarise: a numeral that two or more tones share by the same method
   is outlined, as that method does not tell those tones apart. A key
   above the table explains the colours.
+
 - Summarise: the note on the data source and the guide now say that the
   predictions of a GCA or GAMM are the best choice, and why.
+
 - Summarise: *Turning-point search* sets the margin left out of the
   search for a turning point at each end of the part read. The default,
   10%, gives a search from 10% to 90% as before, and the margin can be
