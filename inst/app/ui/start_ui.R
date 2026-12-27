@@ -116,7 +116,7 @@ output$instruction_text <- renderUI({
       tab_item("superscript", "Model: Polynomials", "model", "Fit Legendre polynomials to each token\u2019s f0 contour. Returns one row per token with coefficients capturing the shape of contour."),
       tab_item("arrow-trend-up", "Model: GCA", "model", "Run Growth Curve Analysis using a mixed-effects model with orthogonal polynomials and configurable random effects by speaker and item."),
       tab_item("bezier-curve", "Model: GAMM", "model", "Fit Generalised Additive Mixed Models (GAMMs) to f0 contours with configurable basis functions, random effects, and AR1 autocorrelation correction."),
-      tab_item("list-ol", "Summarise", "sum", "Convert tone contours into Chao tone numerals (1\u20135 scale). Compare reference-line and interval-based conversion methods.")
+      tab_item("list-ol", "Summarise", "sum", "Convert tone contours into Chao tone numerals (1\u20135 scale), or read a word or phrase as one contour. Compare reference-line and interval-based conversion methods.")
     ),
     tags$hr(),
     # --- What the data look like (with our sample as a concrete example) ---

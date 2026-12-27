@@ -1108,7 +1108,7 @@ ui <- fluidPage(
                                     showcase_card("analysis", "\U0001F4CA", "Model", "model.png",
                                       "Three modelling approaches: per-token Legendre polynomials, Growth Curve Analysis (GCA) with mixed effects, and Generalised Additive Mixed Models (GAMM) with AR1 correction and built-in model diagnostics."),
                                     showcase_card("analysis", "\U0001F4CB", "Summarise", "summarise.png",
-                                      "Convert tone contours into Chao tone numerals (1–5 scale) for cross-language comparison. Compare reference-line and interval-based methods.")
+                                      "Convert tone contours into Chao tone numerals (1\u20135 scale) for cross-language comparison, or read a word or phrase as one contour. Compare reference-line and interval-based methods.")
                                   )
                                 )
                               ),

@@ -153,10 +153,12 @@ reference:
   - title: Chao tone numerals
     desc: >
       Convert mean or predicted contours into Chao tone numerals
-      (reference-line and interval-based FOR methods) and tone letters.
+      (reference-line and interval-based FOR methods) and tone letters,
+      or read a word or phrase as one contour.
     contents:
       - compute_mean_contour
       - contour_to_chao
+      - contour_to_levels
       - classify_contour
       - chao_to_letters
 

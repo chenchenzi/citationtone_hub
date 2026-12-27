@@ -299,6 +299,28 @@ The `shape` column summarises the contour ("rising", "falling",
 `classify_contour()`. Use `shape_from = "refline"` to take it from the
 reference-line numeral instead.
 
+## Read a word or phrase as one contour
+
+A Chao numeral describes one syllable, so `contour_to_chao()` reads at
+most three points. `contour_to_levels()` reads a contour as one shape.
+It gives the level at its onset, at each turn and at its offset, with
+the time of each as a share of the contour. It suits words and phrases
+of more than one syllable, and also shows where a syllable's tone turns.
+
+```{r}
+whole <- contour_to_levels(mean_contour)
+whole[, c("tone", "refline", "interval", "times")]
+```
+
+Here tones 2 and 6 dip before they rise, at 30% and 25% of the contour.
+A point is read where the contour lies more than `threshold` Chao units
+(0.5 by default) off the line between its neighbours. A move of less
+than half of that is a level held, given with its first and last times,
+such as `40–60`. `max_points` caps the points read per contour, 6 by
+default. On a time in sequence, such as `syllable_tseq`, each tone is
+read over its own syllables. In the app, Summarise gives this reading
+under *Reading*, *Whole contour*.
+
 ## Where to go next
 
 * Browse the [function reference](https://chenchenzi.github.io/citationtone_hub/reference/) for the full API.
