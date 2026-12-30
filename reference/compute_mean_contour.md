@@ -62,7 +62,20 @@ compute_mean_contour(
 ## Value
 
 A data frame with columns `tone`, `time`, `f0_predicted`, one row per
-(tone, time point).
+(tone, time point). On a `<tier>_tseq` or `<tier>_tbound`, attribute
+`segment_bounds` is a named list with one numeric vector per tone. It
+gives where the tone's syllables meet on the 0-1 axis, and is empty for
+a tone of one syllable. A token's f0 spans the syllables from its first
+f0 to its last, and the token puts their boundaries on its own 0-1 axis.
+The tone takes their mean over its tokens whose f0 starts in their first
+syllable, with the most common number of syllables among them. A tone
+has no entry when two or more such numbers are equally common, or when
+no token's f0 starts in its first syllable and some token spans more
+than one. A tone whose tokens are single syllables, such as the second
+syllables of words, has an empty entry.
+[`contour_to_levels()`](https://chenchenzi.github.io/citationtone_hub/reference/contour_to_levels.md)
+uses the boundaries for its turn margin, and reads a tone with no entry
+as one segment.
 
 ## Details
 

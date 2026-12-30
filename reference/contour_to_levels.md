@@ -46,7 +46,11 @@ contour_to_levels(
   [`predict_gamm()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gamm.md)
   and
   [`predict_gca()`](https://chenchenzi.github.io/citationtone_hub/reference/predict_gca.md).
-  The extrapolated part is left out.
+  The extrapolated part is left out. On such an axis the syllables meet
+  at whole numbers. Mean contours from
+  [`compute_mean_contour()`](https://chenchenzi.github.io/citationtone_hub/reference/compute_mean_contour.md)
+  on a `<tier>_tseq` or `<tier>_tbound` run from 0 to 1, and their
+  `segment_bounds` attribute says where the syllables meet.
 
 - tone_col, time_col, f0_col:
 
@@ -76,8 +80,14 @@ contour_to_levels(
 - turn_margin:
 
   The margin at each end of the part read where no turn is searched,
-  from 0 to 0.2, as in
+  from 0 to 0.2, as a share of the part read, as in
   [`contour_to_chao()`](https://chenchenzi.github.io/citationtone_hub/reference/contour_to_chao.md).
+  For a contour of several segments whose boundaries are known, such as
+  a word of several syllables (see `contour_data`), it is a share of the
+  segment where the part read starts and of the one where it ends
+  instead, at most `turn_margin` of the part read. For a word read whole
+  with the default 0.1, no turn is searched in the first 10% of its
+  first syllable or the last 10% of its last.
 
 ## Value
 
@@ -108,7 +118,10 @@ A data frame with one row per tone:
 
 Attributes `f0_min` and `f0_max` give the range of the part read, and
 `threshold`, `max_points`, `start_at`, `end_at` and `turn_margin` the
-settings.
+settings. Attribute `segment_bounds`, for contours whose segments are
+known, is a named list with one numeric vector per tone. It gives where
+the tone's segments meet on the 0-1 axis of the whole contour, and is
+empty for a tone of one segment.
 
 ## Details
 
@@ -119,18 +132,20 @@ the points kept on either side of it, while that point lies more than
 `threshold` Chao units off the line. Turns are searched from
 `turn_margin` to `1 - turn_margin` of the part read, as in
 [`contour_to_chao()`](https://chenchenzi.github.io/citationtone_hub/reference/contour_to_chao.md).
-A point where the contour only bends, falling (or rising) on both sides,
-is no turn and is left out. The points kept are the turns, where the
-contour changes direction, and the ends of levels held. A turn is read
-at the highest or lowest point of the contour between its neighbours.
-Neighbouring points whose values lie less than half of `threshold` apart
-are one level held over a span, read at the mean of their values. At a
-turn, a level held is kept only where one point there would leave the
-contour more than `threshold` off the lines to its neighbours. With more
-than `max_points` points, points are left out one at a time, until
-`max_points` or fewer remain. The search keeps the readings that can
-keep the most levels, and returns the one with the most levels that lies
-closest to the contour. Each level then takes a digit on both scales,
+For a word whose syllables are known, the margin is a share of its first
+and last syllables instead (see `turn_margin`). A point where the
+contour only bends, falling (or rising) on both sides, is no turn and is
+left out. The points kept are the turns, where the contour changes
+direction, and the ends of levels held. A turn is read at the highest or
+lowest point of the contour between its neighbours. Neighbouring points
+whose values lie less than half of `threshold` apart are one level held
+over a span, read at the mean of their values. At a turn, a level held
+is kept only where one point there would leave the contour more than
+`threshold` off the lines to its neighbours. With more than `max_points`
+points, points are left out one at a time, until `max_points` or fewer
+remain. The search keeps the readings that can keep the most levels, and
+returns the one with the most levels that lies closest to the contour.
+Each level then takes a digit on both scales,
 [`round()`](https://rdrr.io/r/base/Round.html) on the reference-line
 scale `[1, 5]` and [`ceiling()`](https://rdrr.io/r/base/Round.html) on
 the interval scale `(0, 5]`.

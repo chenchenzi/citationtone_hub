@@ -89,7 +89,11 @@ number of segments, the whole number at or above its last time, so a
 word of two syllables and one of three are both read on 0 to 1. A fit's
 curves run over the whole axis, so each tone's curve is first cut to
 where its fitted rows are, from the <code>time_coverage</code> attribute of
-<code><a href="predict_gamm.html">predict_gamm()</a></code> and <code><a href="predict_gca.html">predict_gca()</a></code>. The extrapolated part is left out.</p></dd>
+<code><a href="predict_gamm.html">predict_gamm()</a></code> and <code><a href="predict_gca.html">predict_gca()</a></code>. The extrapolated part is left out.
+On such an axis the syllables meet at whole numbers. Mean contours from
+<code><a href="compute_mean_contour.html">compute_mean_contour()</a></code> on a <code>&lt;tier&gt;_tseq</code> or <code>&lt;tier&gt;_tbound</code> run from
+0 to 1, and their <code>segment_bounds</code> attribute says where the syllables
+meet.</p></dd>
 
 
 <dt id="arg-tone-col-time-col-f-col">tone_col, time_col, f0_col<a class="anchor" aria-label="anchor" href="#arg-tone-col-time-col-f-col"></a></dt>
@@ -117,7 +121,14 @@ The times returned are on the 0-1 axis of the whole contour.</p></dd>
 
 <dt id="arg-turn-margin">turn_margin<a class="anchor" aria-label="anchor" href="#arg-turn-margin"></a></dt>
 <dd><p>The margin at each end of the part read where no turn
-is searched, from 0 to 0.2, as in <code><a href="contour_to_chao.html">contour_to_chao()</a></code>.</p></dd>
+is searched, from 0 to 0.2, as a share of the part read, as in
+<code><a href="contour_to_chao.html">contour_to_chao()</a></code>. For a contour of several segments whose
+boundaries are known, such as a word of several syllables (see
+<code>contour_data</code>), it is a share of the segment where the part read
+starts and of the one where it ends instead, at most <code>turn_margin</code> of
+the part read. For a word read whole with the default 0.1, no turn is
+searched in the first 10% of its first syllable or the last 10% of its
+last.</p></dd>
 
 </dl></div>
     <div class="section level2">
@@ -140,7 +151,10 @@ axis of the whole contour), <code>ref_continuous</code> and <code>int_continuous
 <code>point_times</code> and <code>point_ref</code>.</p></li>
 </ul><p>Attributes <code>f0_min</code> and <code>f0_max</code> give the range of the part read, and
 <code>threshold</code>, <code>max_points</code>, <code>start_at</code>, <code>end_at</code> and <code>turn_margin</code> the
-settings.</p>
+settings. Attribute <code>segment_bounds</code>, for contours whose segments are
+known, is a named list with one numeric vector per tone. It gives where
+the tone's segments meet on the 0-1 axis of the whole contour, and is
+empty for a tone of one segment.</p>
     </div>
     <div class="section level2">
     <h2 id="details">Details<a class="anchor" aria-label="anchor" href="#details"></a></h2>
@@ -150,7 +164,9 @@ adds the point that lies farthest above or below the line between the
 points kept on either side of it, while that point lies more than
 <code>threshold</code> Chao units off the line. Turns are searched from
 <code>turn_margin</code> to <code>1 - turn_margin</code> of the part read, as in
-<code><a href="contour_to_chao.html">contour_to_chao()</a></code>. A point where the contour only bends, falling (or
+<code><a href="contour_to_chao.html">contour_to_chao()</a></code>. For a word whose syllables are known, the margin
+is a share of its first and last syllables instead (see <code>turn_margin</code>).
+A point where the contour only bends, falling (or
 rising) on both sides, is no turn and is left out. The points kept are
 the turns, where the contour changes direction, and the ends of levels
 held. A turn is read at the highest or lowest point of the contour

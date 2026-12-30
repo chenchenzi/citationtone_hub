@@ -402,8 +402,9 @@ A point is read where the contour lies more than `threshold` Chao units
 than half of that is a level held, given with its first and last times,
 such as `40–60`. `max_points` caps the points read per contour, 6 by
 default. On a time in sequence, such as `syllable_tseq`, each tone is
-read over its own syllables. In the app, Summarise gives this reading
-under *Reading*, *Whole contour*.
+read over its own syllables, and `turn_margin` is a share of the first
+and last syllables. In the app, Summarise gives this reading under
+*Reading*, *Whole contour*.
 
 ## Where to go next
 
