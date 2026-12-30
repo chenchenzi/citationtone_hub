@@ -27,7 +27,11 @@ number of segments, the whole number at or above its last time, so a
 word of two syllables and one of three are both read on 0 to 1. A fit's
 curves run over the whole axis, so each tone's curve is first cut to
 where its fitted rows are, from the \code{time_coverage} attribute of
-\code{\link[=predict_gamm]{predict_gamm()}} and \code{\link[=predict_gca]{predict_gca()}}. The extrapolated part is left out.}
+\code{\link[=predict_gamm]{predict_gamm()}} and \code{\link[=predict_gca]{predict_gca()}}. The extrapolated part is left out.
+On such an axis the syllables meet at whole numbers. Mean contours from
+\code{\link[=compute_mean_contour]{compute_mean_contour()}} on a \verb{<tier>_tseq} or \verb{<tier>_tbound} run from
+0 to 1, and their \code{segment_bounds} attribute says where the syllables
+meet.}
 
 \item{tone_col, time_col, f0_col}{Names of the tone, time and f0 columns.}
 
@@ -45,7 +49,14 @@ to 1. The range, the points and the times are all taken from this part.
 The times returned are on the 0-1 axis of the whole contour.}
 
 \item{turn_margin}{The margin at each end of the part read where no turn
-is searched, from 0 to 0.2, as in \code{\link[=contour_to_chao]{contour_to_chao()}}.}
+is searched, from 0 to 0.2, as a share of the part read, as in
+\code{\link[=contour_to_chao]{contour_to_chao()}}. For a contour of several segments whose
+boundaries are known, such as a word of several syllables (see
+\code{contour_data}), it is a share of the segment where the part read
+starts and of the one where it ends instead, at most \code{turn_margin} of
+the part read. For a word read whole with the default 0.1, no turn is
+searched in the first 10\% of its first syllable or the last 10\% of its
+last.}
 }
 \value{
 A data frame with one row per tone:
@@ -70,7 +81,10 @@ axis of the whole contour), \code{ref_continuous} and \code{int_continuous}
 
 Attributes \code{f0_min} and \code{f0_max} give the range of the part read, and
 \code{threshold}, \code{max_points}, \code{start_at}, \code{end_at} and \code{turn_margin} the
-settings.
+settings. Attribute \code{segment_bounds}, for contours whose segments are
+known, is a named list with one numeric vector per tone. It gives where
+the tone's segments meet on the 0-1 axis of the whole contour, and is
+empty for a tone of one segment.
 }
 \description{
 Reads each tone's contour as one shape, as for a word or phrase whose
@@ -87,7 +101,9 @@ adds the point that lies farthest above or below the line between the
 points kept on either side of it, while that point lies more than
 \code{threshold} Chao units off the line. Turns are searched from
 \code{turn_margin} to \code{1 - turn_margin} of the part read, as in
-\code{\link[=contour_to_chao]{contour_to_chao()}}. A point where the contour only bends, falling (or
+\code{\link[=contour_to_chao]{contour_to_chao()}}. For a word whose syllables are known, the margin
+is a share of its first and last syllables instead (see \code{turn_margin}).
+A point where the contour only bends, falling (or
 rising) on both sides, is no turn and is left out. The points kept are
 the turns, where the contour changes direction, and the ends of levels
 held. A turn is read at the highest or lowest point of the contour

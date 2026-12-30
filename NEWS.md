@@ -18,11 +18,21 @@
   a time, keeping as many levels as can be. On an axis in sequence, such
   as `syllable_tseq`, each tone is read over its own syllables. There, a
   GAMM or GCA fit's curve is first cut to where the tone's fitted rows
-  are, so the extrapolated part is left out.
+  are, so the extrapolated part is left out. When a word's syllables are
+  known, `turn_margin` is a share of its first and last syllables, so at
+  the default 0.1 no turn is searched in the first 10% of the first
+  syllable or the last 10% of the last. They are known on an axis in
+  sequence, and for mean contours from `compute_mean_contour()` on a
+  `<tier>_tseq` or `<tier>_tbound`, which give where each tone's syllables
+  meet in attribute `segment_bounds`.
 * Summarise has a *Reading* menu. *Whole contour* reads each word or
   phrase this way, with a table of its levels and times, a plot of a
   panel per tone, a CSV of a row per level, and R code that gives the
-  same levels. Chao numerals stay the default. For whole words as tokens
+  same levels. For mean contours or a GAMM fit on a time in sequence, the
+  plot marks where the syllables meet with vertical dashed lines, and
+  each panel's time axis numbers them, one unit per syllable. The times
+  on the plot stay shares of the whole contour. Chao numerals stay the
+  default. For whole words as tokens
   on a time in sequence, such as `syllable_tseq`, Chao numerals now stop
   with a box, since a numeral describes one syllable. The box names the
   columns for one numeral per syllable and points to *Whole contour*.

@@ -552,9 +552,15 @@ plot_chao_panels <- function(pdat, ref_point_df, int_point_df, tol, base_family 
 # its time as a percentage of the contour, on the side away from its neighbours.
 # A level held over a span is a grey bar along it. The parts left out (Start at,
 # End at) are lighter. `pdat`: tone (a factor in the table's order), time on 0-1
-# and chao_ref; `lv`: the levels, as contour_to_levels() gives them. Returns a
-# ggplot. base_family = "" leaves the family unset (thematic's font applies).
-plot_whole_levels <- function(pdat, lv, read = c(0, 1), base_family = "", ncol = 4) {
+# and chao_ref; `lv`: the levels, as contour_to_levels() gives them. Where the
+# syllables meet (its segment_bounds attribute), a dashed line marks each
+# boundary. When they are known for every tone and some tone has two or more,
+# each panel's time axis runs over its syllables, each one unit wide and
+# numbered, as the `unit` ("syllable", or another tier's part). Returns a
+# ggplot.
+# base_family = "" leaves the family unset (thematic's font applies).
+plot_whole_levels <- function(pdat, lv, read = c(0, 1), base_family = "", ncol = 4,
+                              unit = "syllable") {
   st <- .chao_style
   tones <- as.character(lv$tone)
   fac <- function(x) factor(x, levels = tones)
@@ -594,13 +600,59 @@ plot_whole_levels <- function(pdat, lv, read = c(0, 1), base_family = "", ncol =
   pd$tone <- fac(as.character(pd$tone))
   pd <- pd[order(pd$tone, pd$time), , drop = FALSE]
   inside <- pd$time >= read[1] - 1e-9 & pd$time <= read[2] + 1e-9
+  # Where the syllables meet: a dashed line at each boundary. With them known
+  # for every tone, and two or more syllables in some, each panel's time runs
+  # from 0 to its number of syllables, so the syllables can be numbered.
+  sb <- attr(lv, "segment_bounds")
+  sb <- if (is.list(sb) && !is.null(names(sb))) sb[names(sb) %in% tones] else list()
+  sb <- lapply(sb, function(b) {
+    b <- suppressWarnings(as.numeric(b)); sort(unique(b[is.finite(b) & b > 0 & b < 1]))
+  })
+  # A tone's boundaries, found by position ([[""]] finds no element named
+  # "", a blank tone)
+  bnd <- function(tn) { i <- match(tn, names(sb)); if (is.na(i)) NULL else sb[[i]] }
+  by_seg <- length(sb) && all(tones %in% names(sb)) && any(lengths(sb) > 0)
+  if (by_seg) {
+    # Each syllable takes one unit: a time maps piecewise onto 0 to n, so the
+    # boundaries fall on whole numbers and each number sits at the middle of
+    # its syllable. (On a <tier>_tseq the syllables are equal already.)
+    warp <- function(t, tn) {
+      tn <- as.character(tn)
+      for (u in unique(tn)) {
+        w <- which(tn == u); B <- c(0, bnd(u), 1)
+        j <- findInterval(t[w], B, all.inside = TRUE)
+        t[w] <- (j - 1) + (t[w] - B[j]) / (B[j + 1] - B[j])
+      }
+      t
+    }
+    pd$time  <- warp(pd$time, pd$tone)
+    pts$time <- warp(pts$time, pts$tone)
+    lev$t0 <- warp(lev$t0, lev$tone); lev$t1 <- warp(lev$t1, lev$tone)
+    lev$x  <- (lev$t0 + lev$t1) / 2
+    if (nrow(held)) { held$t0 <- warp(held$t0, held$tone); held$t1 <- warp(held$t1, held$tone) }
+    n_syl <- vapply(tones, function(u) length(bnd(u)) + 1, 0, USE.NAMES = FALSE)
+    ends <- data.frame(tone = fac(rep(tones, 2)), x = c(rep(0, length(tones)), n_syl))
+  }
+  bounds <- do.call(rbind, lapply(which(lengths(sb) > 0), function(i)
+    data.frame(tone = names(sb)[i], x = if (by_seg) seq_along(sb[[i]]) else sb[[i]],
+               stringsAsFactors = FALSE)))
+  if (!is.null(bounds)) bounds$tone <- fac(bounds$tone)
+  unit_txt <- if (is.character(unit) && length(unit) == 1L && !is.na(unit) && nzchar(unit))
+    unit else "syllable"
+  expand_x <- 0.07
   line_col <- st$tones[1]
   no_border <- if ("border.colour" %in% names(formals(ggplot2::geom_label)))
     list(border.colour = NA) else list(label.size = 0)   # ggplot2 < 4.0.0
   fam <- if (is.character(base_family) && length(base_family) == 1L &&
              !is.na(base_family) && nzchar(base_family)) base_family else ""
   p <- ggplot2::ggplot() +
-    ggplot2::geom_hline(yintercept = 1:5, colour = st$refline, linewidth = st$lw[["refline"]]) +
+    ggplot2::geom_hline(yintercept = 1:5, colour = st$refline, linewidth = st$lw[["refline"]])
+  if (!is.null(bounds))
+    p <- p + ggplot2::geom_vline(data = bounds, ggplot2::aes(xintercept = .data$x),
+                                 linetype = "22", colour = "grey62", linewidth = 0.45)
+  if (by_seg)   # each panel from 0 to its number of syllables
+    p <- p + ggplot2::geom_blank(data = ends, ggplot2::aes(x = .data$x, y = 3))
+  p <- p +
     ggplot2::geom_line(data = pd, ggplot2::aes(.data$time, .data$chao_ref, group = .data$tone),
                        colour = line_col, alpha = st$alpha[["cut"]], linewidth = st$lw[["contour"]]) +
     ggplot2::geom_line(data = pd[inside, , drop = FALSE],
@@ -622,15 +674,30 @@ plot_whole_levels <- function(pdat, lv, read = c(0, 1), base_family = "", ncol =
       no_border)) +
     ggplot2::geom_text(data = lev, ggplot2::aes(.data$x, .data$time_y, label = .data$tlab),
                        size = 2.9, colour = st$ink_soft, family = fam) +
-    ggplot2::facet_wrap(ggplot2::vars(.data$tone), ncol = min(ncol, length(tones))) +
-    ggplot2::scale_x_continuous("Time, as a share of each contour", breaks = c(0, 0.5, 1),
-                                labels = c("0", "0.5", "1"), expand = ggplot2::expansion(mult = 0.07)) +
+    ggplot2::facet_wrap(ggplot2::vars(.data$tone), ncol = min(ncol, length(tones)),
+                        scales = if (by_seg) "free_x" else "fixed") +
+    (if (by_seg)
+       # Each panel's limits run from 0 to its number of syllables, n, widened
+       # by expand_x at each end. Its labels number the syllables at their
+       # middles.
+       ggplot2::scale_x_continuous(
+         paste0(toupper(substr(unit_txt, 1, 1)), substring(unit_txt, 2),
+                " (the times are shares of the whole contour)"),
+         breaks = function(l) seq_len(round(diff(l) / (1 + 2 * expand_x))) - 0.5,
+         labels = function(b) as.character(ceiling(b)),
+         expand = ggplot2::expansion(mult = expand_x))
+     else
+       ggplot2::scale_x_continuous("Time, as a share of each contour", breaks = c(0, 0.5, 1),
+                                   labels = c("0", "0.5", "1"),
+                                   expand = ggplot2::expansion(mult = expand_x))) +
     ggplot2::scale_y_continuous("Reference-line scale [1, 5]", breaks = 1:5,
                                 expand = ggplot2::expansion(add = 0)) +
     ggplot2::coord_cartesian(ylim = c(-0.4, 6.4), clip = "off") +
     ggplot2::labs(title = "Whole contours",
-                  subtitle = paste("Rings: the points read. Chips: the levels, with their times.",
-                                   "Grey bar: a level held.")) +
+                  subtitle = paste0("Rings: the points read. Chips: the levels, with their times. ",
+                                    "Grey bar: a level held.",
+                                    if (!is.null(bounds)) paste0("\nVertical dashed lines: ", unit_txt,
+                                                                 " boundaries."))) +
     ggplot2::theme_minimal(base_size = 12, base_family = fam) +
     ggplot2::theme(panel.grid = ggplot2::element_blank(),
                    strip.text = ggplot2::element_text(face = "bold", size = 12, colour = st$ink_title),

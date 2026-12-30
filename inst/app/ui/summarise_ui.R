@@ -191,7 +191,9 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         tags$p(style = note_style,
           HTML(paste("<strong>Whole contour:</strong> set <em>Reading</em> to it to read each word or phrase as",
                      "one contour, with the level at the onset, at each turn and at the offset, and their times.",
-                     "GAMM predictions suit it best, since a cubic GCA has at most two turns."))
+                     "GAMM predictions suit it best, since a cubic GCA has at most two turns.",
+                     "For mean contours or a GAMM fit on a time in sequence, the plot numbers the syllables",
+                     "and marks where they meet."))
         ),
         tags$strong("Data source:"),
         tags$ul(style = "margin-bottom: 0; padding-left: 18px;",
@@ -853,9 +855,34 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
                icon("triangle-exclamation"), " ", margin_limits)
     else
       tags$div(style = "font-size: 0.75rem; color: #888; margin: -8px 0 10px 0;",
-               paste0("Turns are searched from ", pct(m), " to ", pct(1 - m), " of the part read."))
+               # contour_to_levels() measures it by the syllables
+               if (sum_whole() && !is.null(tm <- sum_seq_time()))
+                 paste0("On ", tm, ", the margin at each end is ", pct(m), " of the ", seg_unit_word(tm),
+                        " there, at most ", pct(m), " of the part read.")
+               else paste0("Turns are searched from ", pct(m), " to ", pct(1 - m), " of the part read."))
   })
   pct <- function(x) paste0(round(100 * x, 2), "%")
+  # The source's time in sequence (a <set>_tseq or <set>_tbound, or a GAMM
+  # fit on a sequential axis), or NULL. Mean contours and GAMM keep its
+  # parts, so the whole contour measures the turn margin and marks the
+  # plot by them. GCA puts each token on 0 to 1, so its parts are not known.
+  sum_seq_time <- function() {
+    src <- input$sum_source
+    if (!is.character(src) || length(src) != 1L || src %in% c("none", "gca")) return(NULL)
+    if (identical(src, "gamm")) {
+      p <- gamm_pred_data()
+      tc <- attr(p, "time_col")
+      if (!is.data.frame(p) || !identical(attr(p, "time_axis"), "sequential")) return(NULL)
+      return(if (is.character(tc) && length(tc) == 1L && !is.na(tc)) tc else "the GAMM's time")
+    }
+    time <- switch(src,
+      raw_hz = input$sum_raw_time_var, normalised = input$sum_norm_time_var,
+      curated_norm = input$sum_cn_time_var,
+      curated = if (!is.null(curated_data) && !is.null(d <- curated_data())) curated_cols(d)$time,
+      NULL)
+    if (is.character(time) && length(time) == 1L && !is.na(time) &&
+        grepl("_(tseq|tbound)$", time)) time
+  }
 
   # Under the two boxes: the limits when a value is outside them, and a
   # warning when more than 10% is left out at either end.
@@ -1164,7 +1191,12 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         left_out = left_out, overlap = isTRUE(attr(contour_data, "spans_overlap")),
         boundary_tol = boundary_tol,
         turn_threshold = turn_th, turn_margin = margin, max_points = max_pts,
-        start_at = part[1], end_at = part[2], f0_min = f0_min, f0_max = f0_max))
+        start_at = part[1], end_at = part[2], f0_min = f0_min, f0_max = f0_max,
+        # what the parts of the time are called, for the plot, and the time
+        # in sequence, if any
+        unit = seg_unit_word(if (fit_src) attr(contour_data, "time_col")
+                             else if (!is.null(lz_info)) lz_info$time else mean_cols$time),
+        seq_time = sum_seq_time()))
       return()
     }
     shape_from <- if (identical(input$sum_shape_from, "refline")) "refline" else "interval"
@@ -1421,6 +1453,12 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
            lv$n_points[i]))
     })
     capped <- lv$tone[lv$capped %in% TRUE]
+    # On a time in sequence, the tones whose parts were not placed: their
+    # tokens' f0 spans different numbers of them, equally often, or none has
+    # f0 in its first (compute_mean_contour())
+    sb <- attr(lv, "segment_bounds")
+    unplaced <- if (!is.null(params$seq_time)) lv$tone[!lv$tone %in% names(sb)]
+    u <- if (is.null(params$unit)) "syllable" else params$unit
     tagList(
       tags$div(
         style = "background-color: #fff8e1; border-left: 4px solid #ffc107; padding: 10px 14px; margin-bottom: 12px; border-radius: 4px; font-size: 0.88rem;",
@@ -1440,8 +1478,11 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
           tags$li(HTML(paste0("f0 range (lowest and highest points of ", if (trimmed) "this part" else "the contours",
                               "): ", round(params$f0_min, 2), " \u2013 ", round(params$f0_max, 2), f0_unit,
                               " &nbsp;(\u0394 = ", round(params$f0_max - params$f0_min, 2), ")"))),
-          tags$li(paste0("Turns searched from ", pct(params$turn_margin), " to ",
-                         pct(1 - params$turn_margin), " of the part read")),
+          if (any(lv$tone %in% names(sb)))
+            tags$li(paste0("Turn margin at each end: ", pct(params$turn_margin), " of the ", u,
+                           " there, at most ", pct(params$turn_margin), " of the part read"))
+          else tags$li(paste0("Turns searched from ", pct(params$turn_margin), " to ",
+                              pct(1 - params$turn_margin), " of the part read")),
           tags$li(paste0("Threshold: ", params$turn_threshold, " Chao units (reference-line scale). ",
                          "A point that lies more than this off the line between its neighbours is read, ",
                          "and a move of less than half of it is a level held.")),
@@ -1479,6 +1520,17 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
               if (length(capped) == 1) "has" else "have", params$max_points,
               if (params$max_points < 8) "A higher number under Most points per contour reads them."
               else "Most points per contour goes up to 8 here, and contour_to_levels() in R up to 20.")),
+        if (length(unplaced)) {
+          one <- length(unplaced) == 1
+          tags$p(style = "margin: 10px 0 0 0; font-size: 0.8rem; color: #6b5a1e;",
+            icon("triangle-exclamation"), sprintf(paste(
+              " The %s of %s %s are not placed. Either the tokens' f0 spans different numbers of",
+              "%s, equally often, or no token has f0 in its first %s. The plot then numbers no",
+              "panel's %s, and %s turn margin is %s of the part read."),
+              set_unit_plural(u), if (one) "tone" else "tones", paste(unplaced, collapse = ", "),
+              set_unit_plural(u), u, set_unit_plural(u),
+              if (one) "its" else "their", pct(params$turn_margin)))
+        },
         if (length(params$left_out))
           tags$div(style = "margin-top: 10px; font-size: 0.8rem; color: #6b5a1e;",
             tags$strong("Word tones left out:"),
@@ -1952,7 +2004,8 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
     params <- sum_params()
     # The whole contour: its levels, drawn by plot_whole_levels()
     if (identical(params$reading, "whole"))
-      return(list(whole = TRUE, pdat = pdat, lv = result, read = c(params$start_at, params$end_at)))
+      return(list(whole = TRUE, pdat = pdat, lv = result, read = c(params$start_at, params$end_at),
+                  unit = params$unit))
 
     # Sampled points (onset, any turning point, offset) on both scales.
     # `shown` is FALSE for a turning point left out of that scale's numeral.
@@ -2112,7 +2165,8 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
       fam <- label_family(as.character(d$lv$tone))
       if (!nzchar(fam)) fam <- base_family
       grid::grid.newpage()
-      print(plot_whole_levels(d$pdat, d$lv, read = d$read, base_family = fam), newpage = FALSE)
+      print(plot_whole_levels(d$pdat, d$lv, read = d$read, base_family = fam, unit = d$unit),
+            newpage = FALSE)
       return(invisible())
     }
     # Every name the figure draws: the tones with a contour, and in word mode
@@ -2174,6 +2228,16 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         export$Threshold <- p$turn_threshold
         export$`Most points per contour` <- p$max_points
         export$`Turn search margin (%)` <- round(100 * p$turn_margin, 2)
+        # Where each tone's parts meet, and so what the margin is a share of
+        sb <- attr(result, "segment_bounds")
+        b_txt <- vapply(as.character(export$Tone), function(tn) {
+          i <- match(tn, names(sb))
+          if (is.na(i)) "" else paste(round(100 * sb[[i]], 2), collapse = ", ")
+        }, "", USE.NAMES = FALSE)
+        u <- if (is.null(p$unit)) "syllable" else p$unit
+        export[[paste0("Turn margin of the", " ", u, " at each end")]] <-
+          as.character(export$Tone) %in% names(sb)
+        export[[paste0(toupper(substr(u, 1, 1)), substring(u, 2), " boundaries (%)")]] <- b_txt
         export$`Read from (%)` <- round(100 * p$start_at, 2)
         export$`Read to (%)` <- round(100 * p$end_at, 2)
         write.csv(export, file, row.names = FALSE)
@@ -2488,7 +2552,11 @@ summarise_ui <- function(input, output, session, dataset, normalised_data, gca_p
         ', max_points = ', params$max_points, ',\n',
         '                            start_at = ', params$start_at, ', end_at = ', params$end_at,
         ', turn_margin = ', params$turn_margin, ')\n',
-        'print(levels[, c("tone", "refline", "interval", "times", "n_points")])\n')
+        'print(levels[, c("tone", "refline", "interval", "times", "n_points")])\n',
+        if (!is.null(params$seq_time)) paste0(
+          '# Where each tone\'s ', set_unit_plural(params$unit), ' meet, on 0 to 1. The turn margin is a\n',
+          '# share of the ', params$unit, ' at each end of the part read, at most `turn_margin` of it.\n',
+          'str(attr(levels, "segment_bounds"))\n'))
     } else paste0(
       if (!is.null(lz) || !is.null(mc)) 'library(shinytone)\n' else "",
       'library(ggplot2)\n\n',

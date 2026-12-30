@@ -43,7 +43,19 @@ a warning.}
 }
 \value{
 A data frame with columns \code{tone}, \code{time}, \code{f0_predicted},
-one row per (tone, time point).
+one row per (tone, time point). On a \verb{<tier>_tseq} or \verb{<tier>_tbound},
+attribute \code{segment_bounds} is a named list with one numeric vector per
+tone. It gives where the tone's syllables meet on the 0-1 axis, and is
+empty for a tone of one syllable. A token's f0 spans the syllables
+from its first f0 to its last, and the token puts their boundaries on
+its own 0-1 axis. The tone takes their mean over its tokens whose f0
+starts in their first syllable, with the most common number of
+syllables among them. A tone has no entry when two or more such numbers
+are equally common, or when no token's f0 starts in its first syllable
+and some token spans more than one. A tone whose tokens are single
+syllables, such as the second syllables of words, has an empty entry.
+\code{\link[=contour_to_levels]{contour_to_levels()}} uses the boundaries for its turn margin, and
+reads a tone with no entry as one segment.
 }
 \description{
 Aggregates a long-format f0 dataset into a per-tone mean contour

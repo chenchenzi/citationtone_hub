@@ -1737,6 +1737,129 @@ test_that("a new Run keeps the user's word-tone picks, and makes the app's own p
 
 # ---- The whole contour: levels at the onset, the turns and the offset --------
 
+test_that("Summarise's whole contour of single syllables on syllable_tseq places each as one", {
+  # Each token one syllable (syllable_position), the second ones from 1 to 2
+  # on the axis: each tone is one syllable, with no note about them
+  env <- sum_app_env()
+  d <- sum_disyl_fixture()
+  f <- withr::local_tempfile(fileext = ".csv")
+  utils::write.csv(d, f, row.names = FALSE)
+  srv <- sum_bind(env, dataset = shiny::reactiveVal(d), normalised_data = shiny::reactiveVal(d))
+  shiny::testServer(srv, {
+    session$setInputs(sum_source = "normalised", dataset_name = sub("\\.csv$", "", f),
+                      sum_norm_token_var = "syllable_position", sum_norm_f0_var = "f0",
+                      sum_norm_time_var = "syllable_tseq", sum_norm_tone_var = "syllable_tone",
+                      sum_boundary_tol = 0.1, sum_turn_threshold = 0.5, sum_reading = "whole",
+                      sum_max_points = 6)
+    suppressMessages(session$setInputs(sum_button = 1))
+    lv <- sum_result()
+    expect_true(length(lv$tone) >= 4)
+    sb <- attr(lv, "segment_bounds")
+    expect_setequal(names(sb), lv$tone)
+    expect_true(all(lengths(sb) == 0))
+    expect_no_match(sum_html(output$summarise_summary), "are not placed", fixed = TRUE)
+  })
+})
+
+test_that("the Whole contour plot marks where the syllables meet, and numbers them when it can", {
+  env <- sum_app_env()
+  t <- seq(0, 1, length.out = 41)
+  mc <- data.frame(tone = rep(c("A", "B"), each = 41), time = rep(t, 2),
+                   f0_predicted = c(150 + 40 * sin(3 * pi * t), 150 + 40 * cos(2 * pi * t)))
+  attr(mc, "segment_bounds") <- list(A = c(1, 2) / 3, B = numeric(0))
+  lv <- contour_to_levels(mc)
+  pd <- mc; pd$chao_ref <- (pd$f0_predicted - attr(lv, "f0_min")) /
+    (attr(lv, "f0_max") - attr(lv, "f0_min")) * 4 + 1
+  pd$tone <- factor(pd$tone, levels = lv$tone)
+  grDevices::pdf(NULL); on.exit(grDevices::dev.off())
+  vlines <- function(p) Filter(function(l) inherits(l$geom, "GeomVline"), p$layers)
+  # Known for both: A's three syllables and B's one, each panel numbered
+  p <- env$plot_whole_levels(pd, lv, unit = "word")
+  expect_identical(p$scales$get_scales("x")$name, "Word (the times are shares of the whole contour)")
+  expect_match(p$labels$subtitle, "Vertical dashed lines: word boundaries.", fixed = TRUE)
+  b <- ggplot2::ggplot_build(p)
+  pp <- b$layout$panel_params
+  expect_identical(pp[[1]]$x$get_labels(), c("1", "2", "3"))
+  expect_identical(pp[[2]]$x$get_labels(), "1")
+  expect_equal(vlines(p)[[1]]$data$x, c(1, 2))
+  # The rings, the chips and their times are on the same axis as the
+  # contour: A's run from 0 to 3, at three times their share of the word
+  layer_x <- function(cls) {
+    i <- which(vapply(p$layers, function(l) inherits(l$geom, cls), NA))
+    do.call(rbind, lapply(i, function(k) b$data[[k]][, c("PANEL", "x")]))
+  }
+  rings <- layer_x("GeomPoint"); chips <- layer_x("GeomLabel")
+  expect_equal(range(rings$x[rings$PANEL == 1]), c(0, 3))
+  expect_equal(sort(rings$x[rings$PANEL == 1]), sort(3 * lv$point_times[[1]]))
+  expect_equal(sort(chips$x[chips$PANEL == 1]),
+               sort(3 * (unlist(lv$t_start[1]) + unlist(lv$t_end[1])) / 2))
+  expect_lte(max(rings$x[rings$PANEL == 2]), 1)
+  expect_no_error(print(p))
+  # Syllables of unequal length (as on syllable_tbound, with f0 late in the
+  # first): each takes one unit, so the boundary is on 1 and the number 1
+  # sits inside the first syllable
+  uneven <- lv; attr(uneven, "segment_bounds") <- list(A = c(0.2, 0.6), B = numeric(0))
+  pu <- env$plot_whole_levels(pd, uneven)
+  expect_equal(vlines(pu)[[1]]$data$x, c(1, 2))
+  bu <- ggplot2::ggplot_build(pu)
+  expect_equal(bu$layout$panel_params[[1]]$x$breaks, c(0.5, 1.5, 2.5))
+  ring_u <- bu$data[[which(vapply(pu$layers, function(l) inherits(l$geom, "GeomPoint"), NA))]]
+  # (a time of 0.2 is at 1, 0.4 at 1.5 and 0.8 at 2.5)
+  warp <- function(t) ifelse(t <= 0.2, t / 0.2, ifelse(t <= 0.6, 1 + (t - 0.2) / 0.4, 2 + (t - 0.6) / 0.4))
+  expect_equal(sort(ring_u$x[ring_u$PANEL == 1]), sort(warp(lv$point_times[[1]])))
+  # The contour itself runs over the same axis
+  line_u <- bu$data[[which(vapply(pu$layers, function(l) inherits(l$geom, "GeomLine"), NA))[1]]]
+  expect_equal(range(line_u$x[line_u$PANEL == 1]), c(0, 3))
+  # Levels held over 0% to 20%, 40% to 60% and 80% to 100% of a word of
+  # three syllables: their grey bars run over the same stretches of the
+  # syllable axis (40% to 60% is 1.2 to 1.8, within the second syllable)
+  th <- seq(0, 1, length.out = 101)
+  hd <- data.frame(tone = "H", time = th,
+                   f0_predicted = 150 + 60 * pmin(1, pmax(0, (th - 0.2) / 0.2), pmax(0, (0.8 - th) / 0.2)))
+  attr(hd, "segment_bounds") <- list(H = c(1, 2) / 3)
+  lvh <- contour_to_levels(hd)
+  expect_identical(lvh$times, "0\u201320, 40\u201360, 80\u2013100")
+  pdh <- hd; pdh$chao_ref <- (hd$f0_predicted - 150) / 60 * 4 + 1; pdh$tone <- factor("H")
+  ph <- env$plot_whole_levels(pdh, lvh)
+  bh <- ggplot2::ggplot_build(ph)
+  bar <- bh$data[[which(vapply(ph$layers, function(l) inherits(l$geom, "GeomSegment"), NA))]]
+  expect_equal(bar$x, c(0, 1.2, 2.4))
+  expect_equal(bar$xend, c(0.6, 1.8, 3))
+  # A blank tone ("") is found by position: its panel runs over its syllables
+  blank <- mc; blank$tone[blank$tone == "B"] <- ""
+  attr(blank, "segment_bounds") <- list(A = c(1, 2) / 3, c(1, 2) / 3)
+  names(attr(blank, "segment_bounds"))[2] <- ""
+  lvb <- contour_to_levels(blank)
+  pdb <- pd; pdb$tone <- factor(ifelse(as.character(pd$tone) == "B", "", as.character(pd$tone)),
+                                levels = lvb$tone)
+  pb <- env$plot_whole_levels(pdb, lvb)
+  ppb <- ggplot2::ggplot_build(pb)$layout$panel_params
+  expect_identical(ppb[[2]]$x$get_labels(), c("1", "2", "3"))
+  expect_no_error(print(pb))
+  sq <- data.frame(tone = blank$tone, time = blank$time * 2, f0_predicted = blank$f0_predicted)
+  attr(sq, "time_axis") <- "sequential"
+  lvq <- contour_to_levels(sq)
+  pdq <- pdb; pdq$tone <- factor(as.character(pdq$tone), levels = lvq$tone)
+  expect_no_error(print(env$plot_whole_levels(pdq, lvq)))
+  # One tone's syllables unknown: the shares of the contour, with A's lines
+  sb <- attr(lv, "segment_bounds"); sb$B <- NULL; attr(lv, "segment_bounds") <- sb
+  p2 <- env$plot_whole_levels(pd, lv)
+  expect_identical(p2$scales$get_scales("x")$name, "Time, as a share of each contour")
+  expect_equal(vlines(p2)[[1]]$data$x, c(1, 2) / 3)
+  expect_no_error(print(p2))
+  # None known: no lines, and the subtitle says nothing of them
+  attr(lv, "segment_bounds") <- NULL
+  p3 <- env$plot_whole_levels(pd, lv)
+  expect_length(vlines(p3), 0)
+  expect_no_match(p3$labels$subtitle, "Dashed", fixed = TRUE)
+  # The parts' name, from the time column
+  expect_identical(env$seg_unit_word("syllable_tseq"), "syllable")
+  expect_identical(env$seg_unit_word("word_tbound"), "word")
+  expect_identical(env$seg_unit_word("ipa_tseq"), "ipa part")
+  expect_identical(env$seg_unit_word("time"), "segment")
+  expect_identical(env$seg_unit_word(NULL), "segment")
+})
+
 # The R code's lines as they run here: the file read from `f`, the library
 # lines left out, and for a fit `pred` given first
 sum_run_code <- function(output, pred = NULL) {
@@ -1796,15 +1919,52 @@ test_that("Summarise reads whole words as whole contours, and points Chao numera
     run <- sum_run_code(output)
     expect_identical(run$levels$refline, lv$refline)
     expect_identical(run$levels$times, lv$times)
+    # Where the syllables meet: from the mean contours, here and in the R code
+    expect_equal(attr(lv, "segment_bounds"), list(T1T4 = 0.5, T2T1 = 0.5))
+    expect_equal(attr(run$levels, "segment_bounds"), attr(lv, "segment_bounds"))
+    expect_identical(sum_params()$unit, "syllable")
+    expect_identical(sum_params()$seq_time, "syllable_tseq")
+    expect_match(sum_html(output$sum_margin_note),
+                 "On syllable_tseq, the margin at each end is 10% of the syllable there, at most 10% of the part read.",
+                 fixed = TRUE)
+    expect_no_match(sum_html(output$sum_margin_note), "Turns are searched", fixed = TRUE)
+    # The summary gives the same rule
+    expect_match(sum_html(output$summarise_summary),
+                 "Turn margin at each end: 10% of the syllable there, at most 10% of the part read",
+                 fixed = TRUE)
+    expect_match(sum_html(output$summarise_guide),
+                 paste("For mean contours or a GAMM fit on a time in sequence, the plot numbers the",
+                       "syllables and marks where they meet."), fixed = TRUE)
+    # Every tone's syllables are placed: no note about them
+    expect_no_match(sum_html(output$summarise_summary), "are not placed", fixed = TRUE)
     # The CSV: a row per level
     csv <- utils::read.csv(output$sum_download_csv, check.names = FALSE)
     expect_identical(nrow(csv), sum(lv$n_levels))
     expect_identical(csv$`Ref Level`, c(5L, 1L, 2L, 5L))
     expect_true(all(csv$`Most points per contour` == 6))
+    # Where the syllables meet, and so what the margin is a share of
+    expect_identical(as.character(csv$`Syllable boundaries (%)`), rep("50", 4))
+    expect_true(all(csv$`Turn margin of the syllable at each end`))
+    # The R code prints them too
+    expect_match(code, 'str(attr(levels, "segment_bounds"))', fixed = TRUE)
     # The plot draws, a row of panels for two tones
     grDevices::pdf(NULL); on.exit(grDevices::dev.off())
     expect_no_error(draw_sum_plot())
     expect_identical(sum_whole_rows(), 1)
+    # Each panel runs over its syllables, numbered, with a dashed line where they meet
+    pd <- sum_plot_data()
+    p <- env$plot_whole_levels(pd$pdat, pd$lv, read = pd$read, unit = pd$unit)
+    expect_identical(p$scales$get_scales("x")$name,
+                     "Syllable (the times are shares of the whole contour)")
+    expect_match(p$labels$subtitle, "Vertical dashed lines: syllable boundaries.", fixed = TRUE)
+    expect_true(any(vapply(p$layers, function(l) inherits(l$geom, "GeomVline"), NA)))
+    pp <- ggplot2::ggplot_build(p)$layout$panel_params
+    expect_equal(pp[[1]]$x$breaks, c(0.5, 1.5))
+    expect_identical(pp[[1]]$x$get_labels(), c("1", "2"))
+    # Not in the margin note for Chao numerals
+    session$setInputs(sum_reading = "chao")
+    expect_no_match(sum_html(output$sum_margin_note), "first syllable", fixed = TRUE)
+    session$setInputs(sum_reading = "whole")
     # Read from 15%: the note under Start at names no numerals
     session$setInputs(sum_start_at = 15)
     note <- sum_html(output$sum_read_note)
@@ -1824,6 +1984,26 @@ test_that("Summarise reads whole words as whole contours, and points Chao numera
                  fixed = TRUE)
     expect_match(capped(8), "Most points per contour goes up to 8 here, and contour_to_levels() in R up to 20.",
                  fixed = TRUE)
+    # A tone whose syllables were not placed, as when its tokens tie on
+    # their number: a note says so
+    lv3 <- lv; attr(lv3, "segment_bounds") <- attr(lv, "segment_bounds")["T1T4"]
+    un <- paste(as.character(sum_whole_summary(lv3, sum_params(), "x", NULL, "")), collapse = " ")
+    expect_match(un, paste("The syllables of tone T2T1 are not placed. Either the tokens' f0 spans",
+                           "different numbers of syllables, equally often, or no token has f0 in its",
+                           "first syllable. The plot then numbers no panel's syllables, and its turn",
+                           "margin is 10% of the part read."), fixed = TRUE)
+    # Not on a time on 0 to 1, where no syllables are placed for any tone,
+    # and the margin is the part read's
+    p3 <- sum_params(); p3$seq_time <- NULL
+    lv0 <- lv; attr(lv0, "segment_bounds") <- NULL
+    s0 <- paste(as.character(sum_whole_summary(lv0, p3, "x", NULL, "")), collapse = " ")
+    expect_no_match(s0, "are not placed", fixed = TRUE)
+    expect_match(s0, "Turns searched from 10% to 90% of the part read", fixed = TRUE)
+    # The margin note names the syllables only on a time in sequence
+    session$setInputs(sum_norm_time_var = "token_t01")
+    expect_no_match(sum_html(output$sum_margin_note), "syllable", fixed = TRUE)
+    session$setInputs(sum_norm_time_var = "syllable_tseq")
+    expect_match(sum_html(output$sum_margin_note), "On syllable_tseq", fixed = TRUE)
     # A number of points outside 3 to 8 reads nothing
     toasts_before <- length(env$toasts)
     suppressMessages(session$setInputs(sum_max_points = 9, sum_button = 4))
@@ -1979,22 +2159,30 @@ sum_span_fit <- function(f, tt, t_first, t_last, axis = "sequential") {
                                             stringsAsFactors = FALSE)
   pred
 }
-sum_whole_fit <- function(env, pred) {
+sum_whole_fit <- function(env, pred, src = "gamm") {
   out <- NULL
   f <- withr::local_tempfile(fileext = ".csv")
   utils::write.csv(data.frame(x = 1), f, row.names = FALSE)
-  srv <- sum_bind(env, gamm_pred_data = shiny::reactiveVal(pred))
+  srv <- if (src == "gca") sum_bind(env, gca_pred_data = shiny::reactiveVal(pred))
+         else sum_bind(env, gamm_pred_data = shiny::reactiveVal(pred))
   shiny::testServer(srv, {
-    session$setInputs(sum_source = "gamm", dataset_name = sub("\\.csv$", "", f),
+    session$setInputs(sum_source = src, dataset_name = sub("\\.csv$", "", f),
                       sum_boundary_tol = 0.1, sum_turn_threshold = 0.5,
                       sum_reading = "whole", sum_max_points = 6)
     note <- output$sum_fit_note$html
     suppressMessages(session$setInputs(sum_button = 1))
     out <<- list(lv = sum_result(), params = sum_params(), note = note,
+                 margin = sum_html(output$sum_margin_note),
                  html = if (!is.null(sum_result())) sum_html(output$summarise_summary))
     if (!is.null(sum_result())) {
       session$setInputs(sum_show_code = 1)
       out$run <<- sum_run_code(output, pred)
+      # The unit the app's plot is drawn with
+      real <- env$plot_whole_levels; got <- NULL
+      env$plot_whole_levels <- function(...) { got <<- list(...)$unit; real(...) }
+      grDevices::pdf(NULL); try(draw_sum_plot(), silent = TRUE); grDevices::dev.off()
+      env$plot_whole_levels <- real
+      out$plot_unit <<- got
     }
   })
   out
@@ -2008,8 +2196,14 @@ test_that("Summarise's whole contour joins a word's syllables where their rows o
             T2T1_1 = function(t) 150 + 200 * t, T2T1_2 = function(t) 250 + 0 * t)
   pred <- sum_span_fit(f, seq(0, 1, length.out = 41), c(0, 0.35, 0, 0.35), c(0.65, 1, 0.65, 1),
                        axis = "unit")
+  attr(pred, "time_col") <- "token_t01"
   r <- sum_whole_fit(env, pred)
   expect_identical(r$lv$refline, c("5 1", "2 5"))
+  # On a 0-1 axis no syllables are known: none promised in the notes
+  expect_null(r$params$seq_time)
+  expect_match(r$margin, "Turns are searched from 10% to 90% of the part read.", fixed = TRUE)
+  expect_no_match(r$html, "are not placed", fixed = TRUE)
+  expect_null(attr(r$lv, "segment_bounds"))
   expect_identical(r$lv$times, c("0\u201350, 100", "0, 50\u2013100"))
   expect_match(r$html, "each is cut at the middle of the overlap", fixed = TRUE)
   expect_identical(r$run$levels$refline, r$lv$refline)
@@ -2025,6 +2219,43 @@ test_that("Summarise's whole contour joins a word's syllables where their rows o
   expect_identical(r$lv$tone, c("T1T4", "T2T1"))
   expect_identical(r$lv$refline[1], "5 1")
   expect_identical(r$run$levels$refline, r$lv$refline)
+  # The syllables meet at 1 on the axis, half way, here and in the R code.
+  # With no time column known, the plot calls them segments; the fit's own
+  # (fit_word_marks()) names them.
+  expect_equal(attr(r$lv, "segment_bounds"), list(T1T4 = 0.5, T2T1 = 0.5))
+  expect_equal(attr(r$run$levels, "segment_bounds"), attr(r$lv, "segment_bounds"))
+  expect_identical(r$params$unit, "segment")
+  expect_no_match(r$margin, "syllable", fixed = TRUE)
+  expect_match(r$margin, "On the GAMM's time, the margin at each end is 10% of the segment there,",
+               fixed = TRUE)
+  attr(pred, "time_col") <- "syllable_tseq"
+  r2 <- sum_whole_fit(env, pred)
+  expect_identical(r2$params$unit, "syllable")
+  expect_identical(r2$params$seq_time, "syllable_tseq")
+  expect_match(r2$margin, "On syllable_tseq, the margin at each end is 10% of the syllable there,",
+               fixed = TRUE)
+  # The plot is drawn with the parts' name, from the fit's time column
+  expect_identical(r2$plot_unit, "syllable")
+  attr(pred, "time_col") <- "word_tseq"
+  r3 <- sum_whole_fit(env, pred)
+  expect_identical(r3$params$unit, "word")
+  expect_identical(r3$plot_unit, "word")
+  expect_match(r3$margin, "10% of the word there", fixed = TRUE)
+  # GCA puts each token on 0 to 1, so its syllables are not known: no note
+  # about them, and no syllables in the reading
+  gp <- pred; gp$time <- gp$time / 2
+  for (a in c("time_axis", "n_segments")) attr(gp, a) <- NULL
+  attr(gp, "time_coverage")$t_first <- attr(gp, "time_coverage")$t_first / 2
+  attr(gp, "time_coverage")$t_last <- attr(gp, "time_coverage")$t_last / 2
+  rg <- sum_whole_fit(env, gp, src = "gca")
+  expect_identical(rg$lv$tone, c("T1T4", "T2T1"))
+  expect_null(rg$params$seq_time)
+  expect_no_match(rg$margin, "syllable", fixed = TRUE)
+  expect_null(attr(rg$lv, "segment_bounds"))
+  marked <- env$fit_word_marks(data.frame(tone = "a", time = 0, f0_predicted = 1),
+                               data.frame(token = "x", tone = "a", syllable_tseq = 0),
+                               "syllable_tseq", "token", "tone", sequential = TRUE)
+  expect_identical(attr(marked, "time_col"), "syllable_tseq")
 
   # Places written with a leading zero (T1T4_01) are the same syllables
   z <- g[1:4]; names(z) <- c("T1T4_01", "T2T1_01", "T1T4_02", "T2T1_02")

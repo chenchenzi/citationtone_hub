@@ -1426,6 +1426,13 @@ set_unit_plural <- function(u) {
 # The unit that holds the parts in the notes' words: a word, or an
 # utterance when the parts are themselves words or phrases
 set_unit_whole <- function(u) if (tolower(u) %in% c("word", "phrase")) "utterance" else "word"
+# The parts of a time in sequence (<set>_tseq or <set>_tbound), in the words
+# of set_unit_word(); "segment" for any other time
+seg_unit_word <- function(time) {
+  if (!is.character(time) || length(time) != 1L || is.na(time) ||
+      !grepl("_(tseq|tbound)$", time)) return("segment")
+  set_unit_word(sub("_(tseq|tbound)$", "", time))
+}
 
 # ---------------------------------------------------------------------------
 # t01_word_labels(): on a <set>_t01, each part of each word with its tone:
@@ -1684,6 +1691,7 @@ trim_word_labels <- function(x) {
 fit_word_marks <- function(pdat, d, time, token, tone, sequential = FALSE) {
   if (is.null(pdat)) return(pdat)
   attr(pdat, "pooled") <- t01_fit_pooled(d, time, token, tone, sequential)
+  attr(pdat, "time_col") <- time   # Summarise names the parts by it (seg_unit_word())
   # The labels' own <set>_t01, whatever the token; else (another tier's
   # <tier>_t01 too, as a vowel tier inside the syllables) one syllable per
   # token, each put on 0-1. On another tier's <tier>_t01 each token must

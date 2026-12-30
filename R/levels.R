@@ -18,7 +18,9 @@
 #' points kept on either side of it, while that point lies more than
 #' `threshold` Chao units off the line. Turns are searched from
 #' `turn_margin` to `1 - turn_margin` of the part read, as in
-#' [contour_to_chao()]. A point where the contour only bends, falling (or
+#' [contour_to_chao()]. For a word whose syllables are known, the margin
+#' is a share of its first and last syllables instead (see `turn_margin`).
+#' A point where the contour only bends, falling (or
 #' rising) on both sides, is no turn and is left out. The points kept are
 #' the turns, where the contour changes direction, and the ends of levels
 #' held. A turn is read at the highest or lowest point of the contour
@@ -51,6 +53,10 @@
 #'   curves run over the whole axis, so each tone's curve is first cut to
 #'   where its fitted rows are, from the `time_coverage` attribute of
 #'   [predict_gamm()] and [predict_gca()]. The extrapolated part is left out.
+#'   On such an axis the syllables meet at whole numbers. Mean contours from
+#'   [compute_mean_contour()] on a `<tier>_tseq` or `<tier>_tbound` run from
+#'   0 to 1, and their `segment_bounds` attribute says where the syllables
+#'   meet.
 #' @param tone_col,time_col,f0_col Names of the tone, time and f0 columns.
 #' @param threshold How far, in Chao units on the reference-line scale, a
 #'   point must lie off the line between its neighbours to be read. Points
@@ -63,7 +69,14 @@
 #'   to 1. The range, the points and the times are all taken from this part.
 #'   The times returned are on the 0-1 axis of the whole contour.
 #' @param turn_margin The margin at each end of the part read where no turn
-#'   is searched, from 0 to 0.2, as in [contour_to_chao()].
+#'   is searched, from 0 to 0.2, as a share of the part read, as in
+#'   [contour_to_chao()]. For a contour of several segments whose
+#'   boundaries are known, such as a word of several syllables (see
+#'   `contour_data`), it is a share of the segment where the part read
+#'   starts and of the one where it ends instead, at most `turn_margin` of
+#'   the part read. For a word read whole with the default 0.1, no turn is
+#'   searched in the first 10% of its first syllable or the last 10% of its
+#'   last.
 #'
 #' @return A data frame with one row per tone:
 #'   * `tone`.
@@ -85,7 +98,10 @@
 #'
 #' Attributes `f0_min` and `f0_max` give the range of the part read, and
 #' `threshold`, `max_points`, `start_at`, `end_at` and `turn_margin` the
-#' settings.
+#' settings. Attribute `segment_bounds`, for contours whose segments are
+#' known, is a named list with one numeric vector per tone. It gives where
+#' the tone's segments meet on the 0-1 axis of the whole contour, and is
+#' empty for a tone of one segment.
 #'
 #' @seealso [contour_to_chao()] for one Chao numeral per syllable, and its
 #'   references for the two scales.
@@ -189,6 +205,23 @@ contour_to_levels <- function(contour_data,
   }
   all_t <- cd[c("tone", "time")]
 
+  # --- Where each tone's segments meet, on its 0-1 axis ----------------------
+  # From the segment_bounds attribute (compute_mean_contour() on a
+  # <tier>_tseq or <tier>_tbound), else on a sequential axis at each whole
+  # number. A tone with none known is read as one segment. (Looked up by
+  # match(), since [[""]] finds no element named "", a blank tone.)
+  by_name <- function(l, nm) { i <- match(nm, names(l)); if (is.na(i)) NULL else l[[i]] }
+  bounds <- list()
+  sb <- attr(contour_data, "segment_bounds")
+  if (is.list(sb) && length(sb) && !is.null(names(sb))) {
+    for (tv in intersect(names(sb), tone_levels)) {
+      b <- suppressWarnings(as.numeric(by_name(sb, tv)))
+      bounds[[tv]] <- sort(unique(b[is.finite(b) & b > 0 & b < 1]))
+    }
+  } else if (sequential) {
+    for (i in seq_along(last)) bounds[[names(last)[i]]] <- seq_len(n_seg[i] - 1) / n_seg[i]
+  }
+
   # --- The part to read, put on a 0-1 axis of its own (as contour_to_chao) ---
   whole <- start_at == 0 && end_at == 1
   if (!whole) {
@@ -227,10 +260,20 @@ contour_to_levels <- function(contour_data,
     ifelse(a == b, as.character(a), paste0(a, "\u2013", b))
   }
   fine <- seq(0, 1, length.out = 401)
-  inner <- fine >= turn_margin - 1e-9 & fine <= 1 - turn_margin + 1e-9
   rows <- list(); short <- character(0)
   for (tv in tone_levels) {
     if (tv %in% few) next
+    # Turns are searched from turn_margin to 1 - turn_margin of the part
+    # read. For a contour of several segments, the margin at each end is
+    # turn_margin of the segment where the part read starts or ends, at
+    # most turn_margin of the part. (A boundary within 1e-8 of an end, as
+    # a mean of k/n can be, is on it.)
+    B <- c(0, by_name(bounds, tv), 1)
+    seg_len <- function(at) { j <- findInterval(at, B, all.inside = TRUE); B[j + 1] - B[j] }
+    part <- end_at - start_at
+    m0 <- turn_margin * min(1, seg_len(start_at + 1e-8) / part)
+    m1 <- turn_margin * min(1, seg_len(end_at - 1e-8) / part)
+    inner <- fine >= m0 - 1e-9 & fine <= 1 - m1 + 1e-9
     td <- cd[cd$tone == tv, , drop = FALSE]
     td <- td[order(td$time), , drop = FALSE]
     t_end <- range(all_t$time[all_t$tone == tv])
@@ -435,5 +478,6 @@ contour_to_levels <- function(contour_data,
   attr(out, "start_at") <- start_at
   attr(out, "end_at") <- end_at
   attr(out, "turn_margin") <- turn_margin
+  attr(out, "segment_bounds") <- if (length(bounds)) bounds[names(bounds) %in% out$tone]
   out
 }

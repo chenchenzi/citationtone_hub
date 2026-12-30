@@ -94,7 +94,19 @@
 #'   a warning.
 #'
 #' @return A data frame with columns `tone`, `time`, `f0_predicted`,
-#'   one row per (tone, time point).
+#'   one row per (tone, time point). On a `<tier>_tseq` or `<tier>_tbound`,
+#'   attribute `segment_bounds` is a named list with one numeric vector per
+#'   tone. It gives where the tone's syllables meet on the 0-1 axis, and is
+#'   empty for a tone of one syllable. A token's f0 spans the syllables
+#'   from its first f0 to its last, and the token puts their boundaries on
+#'   its own 0-1 axis. The tone takes their mean over its tokens whose f0
+#'   starts in their first syllable, with the most common number of
+#'   syllables among them. A tone has no entry when two or more such numbers
+#'   are equally common, or when no token's f0 starts in its first syllable
+#'   and some token spans more than one. A tone whose tokens are single
+#'   syllables, such as the second syllables of words, has an empty entry.
+#'   [contour_to_levels()] uses the boundaries for its turn margin, and
+#'   reads a tone with no entry as one segment.
 #'
 #' @seealso [contour_to_chao()] for converting mean contours to Chao
 #'   numerals. [predict_gca()] and [predict_gamm()] for model-based
@@ -223,6 +235,56 @@ compute_mean_contour <- function(data,
   }))
   out <- out[is.finite(out$f0_predicted), , drop = FALSE]
   rownames(out) <- NULL
+  # On a <tier>_tseq or <tier>_tbound: where each tone's syllables meet on
+  # its 0-1 axis, for contour_to_levels()
+  if (!is.null(seg)) {
+    tv <- suppressWarnings(as_time_numeric(data[[time]], time))
+    attr(out, "segment_bounds") <-
+      mean_segment_bounds(tv, by_token, tok_tone, unique(out$tone))
+  }
+  out
+}
+
+# mean_segment_bounds(): for compute_mean_contour() on a <tier>_tseq or
+# <tier>_tbound, where each tone's segments meet on the 0-1 axis of its mean
+# contour. `tv` is the time column, `by_token` the rows of each token used
+# and `tok_tone` its tone. Segments meet at whole numbers, so a token whose
+# f0 runs from time lo to hi spans the segments from floor(lo) to
+# ceiling(hi), with boundaries at the whole numbers between, which it puts
+# on its own 0-1 axis, from its first f0 to its last. Only tokens whose f0
+# starts in the first segment count, so that the segments are numbered from
+# the word's first (a token with no f0 in it is stretched over the rest). A
+# tone takes their mean over those tokens with their most common number of
+# segments; with two such numbers, equally common, it is left out. A tone
+# of one segment has none, and so has one whose tokens are all single
+# segments, wherever they are (the second syllables of words, as tokens).
+# With no token in the first segment and some over more than one, the tone
+# is left out.
+mean_segment_bounds <- function(tv, by_token, tok_tone, tones) {
+  span <- vapply(by_token, function(i) {
+    t <- tv[i]; t <- t[is.finite(t)]
+    if (length(t)) c(min(t), max(t)) else c(NA_real_, NA_real_)
+  }, numeric(2))
+  first <- floor(span[1, ] + 1e-6)
+  n_tok <- ceiling(span[2, ] - 1e-6) - first
+  out <- list()
+  for (tn in tones) {
+    k <- which(!is.na(tok_tone) & tok_tone == tn & is.finite(n_tok) & n_tok >= 1 &
+                 span[2, ] > span[1, ])
+    if (!length(k)) next
+    if (all(n_tok[k] == 1)) { out[[tn]] <- numeric(0); next }
+    k <- k[first[k] == 0]
+    if (!length(k)) next
+    tab <- table(n_tok[k])
+    top <- as.numeric(names(tab)[tab == max(tab)])
+    if (length(top) != 1L) next
+    k <- k[n_tok[k] == top]
+    if (top == 1) { out[[tn]] <- numeric(0); next }
+    pos <- vapply(k, function(j)
+      pmin(pmax((first[j] + seq_len(top - 1) - span[1, j]) / (span[2, j] - span[1, j]), 0), 1),
+      numeric(top - 1))
+    out[[tn]] <- rowMeans(matrix(pos, nrow = top - 1))
+  }
   out
 }
 

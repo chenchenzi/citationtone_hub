@@ -294,3 +294,170 @@ test_that("contour_to_levels keeps levels that fit past the cap, and cuts a one-
   expect_equal(lv$t_first[1], 0.3)
   expect_equal(attr(lv, "f0_max"), 185)
 })
+
+test_that("contour_to_levels measures the turn margin by the first and last syllables", {
+  # Four syllables on a sequential axis, with peaks at 7% and 93% of the
+  # word (28% into its first syllable and 72% into its last). The default
+  # margin is 10% of a syllable, 2.5% of the word, so both are read at their
+  # tops. As a share of the whole word they would be read at 10% and 90%.
+  t <- seq(0, 4, length.out = 401)
+  f0 <- 150 + 60 * exp(-((t - 0.28) / 0.12)^2) + 60 * exp(-((t - 3.72) / 0.12)^2) -
+    40 * exp(-((t - 2) / 0.5)^2)
+  seq4 <- data.frame(tone = "w", time = t, f0_predicted = f0)
+  attr(seq4, "time_axis") <- "sequential"
+  lv <- contour_to_levels(seq4)
+  pt <- lv$point_times[[1]]
+  expect_equal(pt[2], 0.07, tolerance = 0.006)
+  expect_equal(pt[length(pt) - 1], 0.93, tolerance = 0.006)
+  expect_equal(attr(lv, "segment_bounds"), list(w = c(0.25, 0.5, 0.75)))
+  # The same contour on 0 to 1, with no syllables known: a share of the word
+  one <- data.frame(tone = "w", time = t / 4, f0_predicted = f0)
+  lv1 <- contour_to_levels(one)
+  pt1 <- lv1$point_times[[1]]
+  expect_equal(pt1[2], 0.1, tolerance = 1e-9)
+  expect_equal(pt1[length(pt1) - 1], 0.9, tolerance = 1e-9)
+  expect_null(attr(lv1, "segment_bounds"))
+  # With the syllables given as an attribute (as compute_mean_contour()
+  # gives them), as on the sequential axis
+  attr(one, "segment_bounds") <- list(w = c(0.25, 0.5, 0.75))
+  expect_equal(contour_to_levels(one)$point_times, lv$point_times)
+  # Unequal syllables: the margin follows the first and the last. A first
+  # syllable of 90% of the word leaves no turn before 9%, and a last of 3%
+  # keeps the late peak at its top.
+  attr(one, "segment_bounds") <- list(w = c(0.9, 0.95, 0.97))
+  pt2 <- contour_to_levels(one)$point_times[[1]]
+  expect_equal(pt2[2], 0.09, tolerance = 1e-9)
+  expect_equal(pt2[length(pt2) - 1], 0.93, tolerance = 0.006)
+  # A part read, 20% to 80%, with peaks at 23.5% and 76.5%: the margin is
+  # turn_margin of the syllable where the part starts (0 to 25%) and of the
+  # one where it ends (75% to 100%). At 0.2 that is 5% of the word, so no
+  # turn is searched before 25% or after 75%, and the peaks are read there.
+  # (A share of the part read, 12% of the word, would keep them out to 32%
+  # and 68%. A share of the part's own first syllable, 20% to 25%, would
+  # read them at their tops.)
+  tp <- seq(0, 1, length.out = 401)
+  fp <- 150 + 60 * exp(-((tp - 0.235) / 0.03)^2) + 60 * exp(-((tp - 0.765) / 0.03)^2) -
+    40 * exp(-((tp - 0.5) / 0.12)^2)
+  pk <- data.frame(tone = "w", time = tp, f0_predicted = fp)
+  attr(pk, "segment_bounds") <- list(w = c(0.25, 0.5, 0.75))
+  ptp <- contour_to_levels(pk, start_at = 0.2, end_at = 0.8, turn_margin = 0.2)$point_times[[1]]
+  expect_lt(abs(ptp[2] - 0.25), 0.003)
+  expect_lt(abs(ptp[length(ptp) - 1] - 0.75), 0.003)
+  # At most turn_margin of the part read: a word of one long syllable, as
+  # with no syllables known
+  attr(pk, "segment_bounds") <- list(w = numeric(0))
+  expect_equal(contour_to_levels(pk, start_at = 0.2, end_at = 0.8, turn_margin = 0.2)$point_times,
+               {pk0 <- pk; attr(pk0, "segment_bounds") <- NULL
+                contour_to_levels(pk0, start_at = 0.2, end_at = 0.8, turn_margin = 0.2)$point_times})
+  # A boundary on Start at or End at, give or take the rounding of a mean
+  # (6 means of 0.8 give 0.79999999999999993), is on it: the part starts in
+  # the next syllable, as with the boundaries exact
+  # Syllables of 20%, 30%, 30% and 20% of the word, read from 20% to 80%:
+  # the part starts in the second and ends in the third, both 30% long, so
+  # with turn_margin 0.2 no turn is searched before 26% or after 74%. The
+  # peaks at 23.5% and 76.5% are read there. (Taken from the first and last
+  # syllables, 20% long, the margins would end at 24% and 76%.)
+  four <- pk; attr(four, "segment_bounds") <- list(w = c(0.2, 0.5, 0.8))
+  pt4 <- contour_to_levels(four, start_at = 0.2, end_at = 0.8, turn_margin = 0.2)$point_times[[1]]
+  expect_lt(abs(pt4[2] - 0.26), 0.003)
+  expect_lt(abs(pt4[length(pt4) - 1] - 0.74), 0.003)
+  attr(four, "segment_bounds") <- list(w = c(0.2 + 4e-17, 0.5, rowMeans(matrix(rep(0.8, 6), nrow = 1))))
+  expect_lt(attr(four, "segment_bounds")$w[3], 0.8)
+  expect_equal(contour_to_levels(four, start_at = 0.2, end_at = 0.8, turn_margin = 0.2)$point_times[[1]],
+               pt4)
+  # The margin of a contour of one segment is turn_margin of the part read,
+  # as in contour_to_chao(): a narrow dip at 19%, read from 10% to 90%,
+  # lies past the margin of 8% of the part (18% of the contour)
+  dip <- data.frame(tone = "w", time = tp, f0_predicted = 214 - 64 * exp(-((tp - 0.19) / 0.004)^2))
+  lvd <- contour_to_levels(dip, start_at = 0.1, end_at = 0.9)
+  expect_identical(lvd$refline, "5 1 5")
+  expect_identical(nchar(contour_to_chao(dip, start_at = 0.1, end_at = 0.9)$refline), 3L)
+  # Bounds that are no boundaries (outside 0 to 1, or not numbers) are left out
+  attr(one, "segment_bounds") <- list(w = c(-1, NA, 1.5))
+  lv3 <- contour_to_levels(one)
+  expect_equal(lv3$point_times, lv1$point_times)
+  expect_equal(attr(lv3, "segment_bounds"), list(w = numeric(0)))
+})
+
+test_that("compute_mean_contour says where the syllables meet on a time in sequence", {
+  # Words of three syllables on syllable_tseq: f0 from 0 to 3 in each token
+  mk <- function(tok, tone, n, lo = 0, hi = n) {
+    t <- seq(lo, hi, length.out = 10 * n + 1)
+    data.frame(token = tok, tone = tone, syllable_tseq = t, f0 = 150 + 20 * sin(t))
+  }
+  d <- rbind(mk("a1", "A", 3), mk("a2", "A", 3), mk("b1", "B", 2), mk("c1", "C", 1))
+  mc <- suppressMessages(compute_mean_contour(d, time = "syllable_tseq"))
+  expect_equal(attr(mc, "segment_bounds"), list(A = c(1, 2) / 3, B = 0.5, C = numeric(0)))
+  # On syllable_tbound, with the gap kept: each token's boundaries on its own
+  # 0-1 axis, from its first f0 to its last, then their mean
+  names(d)[3] <- "syllable_tbound"
+  d2 <- rbind(transform(mk("a1", "A", 3, lo = 0.2, hi = 2.9), syllable_tbound = syllable_tseq),
+              transform(mk("a2", "A", 3, lo = 0, hi = 3), syllable_tbound = syllable_tseq))
+  d2$syllable_tseq <- NULL
+  mc2 <- suppressMessages(compute_mean_contour(d2, time = "syllable_tbound"))
+  expect_equal(attr(mc2, "segment_bounds")$A,
+               ((c(1, 2) - 0.2) / 2.7 + c(1, 2) / 3) / 2)
+  # The most common number of syllables counts; a tie leaves the tone out
+  d3 <- rbind(mk("a1", "A", 3), mk("a2", "A", 3), mk("a3", "A", 2),
+              mk("b1", "B", 3), mk("b2", "B", 2))
+  mc3 <- suppressMessages(compute_mean_contour(d3, time = "syllable_tseq"))
+  expect_equal(attr(mc3, "segment_bounds"), list(A = c(1, 2) / 3))
+  # Only tokens whose f0 starts in the first syllable count, so the
+  # syllables are numbered from the word's first: a token with no f0 in it
+  # spans the other two, and is left out of the count
+  d4 <- rbind(mk("a1", "A", 3), mk("a2", "A", 3, lo = 1, hi = 3), mk("a3", "A", 3, lo = 1, hi = 3))
+  expect_equal(attr(suppressMessages(compute_mean_contour(d4, time = "syllable_tseq")),
+                    "segment_bounds"), list(A = c(1, 2) / 3))
+  # With no token's f0 in its first syllable, a tone over more than one
+  # has no entry
+  d4b <- rbind(mk("a2", "A", 3, lo = 1, hi = 3), mk("b1", "B", 2))
+  expect_equal(attr(suppressMessages(compute_mean_contour(d4b, time = "syllable_tseq")),
+                    "segment_bounds"), list(B = 0.5))
+  # Single syllables as tokens, wherever they are in the word (the second
+  # syllables here, from 1 to 2), are one syllable each
+  d4s <- rbind(mk("s1", "S", 2, lo = 1, hi = 2), mk("s2", "S", 2, lo = 1, hi = 2), mk("f1", "F", 1))
+  expect_equal(attr(suppressMessages(compute_mean_contour(d4s, time = "syllable_tseq")),
+                    "segment_bounds"), list(F = numeric(0), S = numeric(0)))
+  # A syllable with no f0 in the middle still counts: f0 spans syllables 1 to 3
+  mid <- mk("m1", "M", 3); mid <- mid[mid$syllable_tseq <= 1 | mid$syllable_tseq >= 2, ]
+  expect_equal(attr(suppressMessages(compute_mean_contour(rbind(mid, mk("m2", "M", 3)),
+                                                          time = "syllable_tseq")), "segment_bounds"),
+               list(M = c(1, 2) / 3))
+  # A token whose last syllable has no f0 spans the first two
+  d4c <- rbind(mk("a1", "A", 3, lo = 0, hi = 2), mk("a2", "A", 3, lo = 0, hi = 2), mk("a3", "A", 3))
+  expect_equal(attr(suppressMessages(compute_mean_contour(d4c, time = "syllable_tseq")),
+                    "segment_bounds"), list(A = 0.5))
+  # A time on 0 to 1 has none
+  d5 <- transform(mk("a1", "A", 3), time = syllable_tseq / 3)
+  expect_null(attr(suppressMessages(compute_mean_contour(d5, time = "time")), "segment_bounds"))
+  # contour_to_levels() takes them from the mean contours
+  lv <- contour_to_levels(mc)
+  expect_equal(attr(lv, "segment_bounds"), attr(mc, "segment_bounds"))
+})
+
+test_that("contour_to_levels reads a tone with no syllables known as one, and finds a blank tone's", {
+  # Two tones of the same shape, a peak at 6% of a three-syllable word
+  t <- seq(0, 1, length.out = 301)
+  f0 <- 150 + 60 * exp(-((t - 0.06) / 0.03)^2) - 40 * exp(-((t - 0.5) / 0.15)^2)
+  d <- data.frame(tone = rep(c("A", "B"), each = 301), time = rep(t, 2), f0_predicted = rep(f0, 2))
+  # B is left out of the attribute, as when its tokens tie on the number of
+  # syllables: it is read as one segment, with no turn before 10%
+  attr(d, "segment_bounds") <- list(A = c(1, 2) / 3)
+  lv <- contour_to_levels(d)
+  expect_lt(abs(lv$point_times[[1]][2] - 0.06), 0.003)
+  expect_gte(lv$point_times[[2]][2], 0.1 - 1e-9)
+  expect_identical(names(attr(lv, "segment_bounds")), "A")
+  # A blank tone ("") keeps its syllables, from the attribute and on a
+  # sequential axis, and the attribute gives those used
+  d$tone[d$tone == "B"] <- ""
+  attr(d, "segment_bounds") <- list(A = c(1, 2) / 3, c(1, 2) / 3)
+  names(attr(d, "segment_bounds"))[2] <- ""
+  lv <- contour_to_levels(d)
+  expect_equal(lv$point_times[[2]], lv$point_times[[1]])
+  expect_equal(unname(attr(lv, "segment_bounds")), list(c(1, 2) / 3, c(1, 2) / 3))
+  sq <- data.frame(tone = d$tone, time = d$time * 3, f0_predicted = d$f0_predicted)
+  attr(sq, "time_axis") <- "sequential"
+  lvs <- contour_to_levels(sq)
+  expect_equal(lvs$point_times[[2]], lvs$point_times[[1]])
+  expect_lt(abs(lvs$point_times[[2]][2] - 0.06), 0.003)
+})
