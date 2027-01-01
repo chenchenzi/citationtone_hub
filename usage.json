@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-31T11:07:16Z",
+ "updated": "2027-01-01T11:14:16Z",
  "github": {
   "repo": "chenchenzi/citationtone_hub",
   "stars": 4,
@@ -13,7 +13,7 @@
  "zenodo": {
   "concept_doi": "10.5281/zenodo.22632508",
   "latest_version": "1.1.0",
-  "views": 39,
+  "views": 40,
   "downloads": 3,
   "history": [
    {
@@ -349,6 +349,11 @@
    {
     "date": "2026-12-31",
     "views": 39,
+    "downloads": 3
+   },
+   {
+    "date": "2027-01-01",
+    "views": 40,
     "downloads": 3
    }
   ]
